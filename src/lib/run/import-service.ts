@@ -9,9 +9,10 @@
 // bundle 导入编排（design.md §5）：校验 → manifest 落盘 → 会话全量立即导入
 // （用户决策 #2）→ import.json 汇总。分钟级导入不做同步长请求——job 化 +
 // 进度轮询（对齐 opsbot upload-to-lake 先例）；manifest 先落盘 + 会话导入
-// 幂等 = 崩溃/重启后重新发起即续传。会话枚举走 lake 双记录布局约定
-// （<sid>.native/ 目录，sessionFolderOf/parseSessionFolder 语义），逐会话复用
-// 现有 importSession 管线（exportDeclaredFramework 通路回原生 framework 行）。
+// 幂等 = 崩溃/重启后重新发起即续传。会话枚举与正文文件识别在 bundle-payload
+// （lake 双记录布局 <sid>.native/，jsonl / sqlite 两族载荷，源类型经 registry
+// 内容纠偏），本模块只做编排：逐会话以识别出的 sourceType 复用现有
+// importSession 管线（(taskId, framework) 幂等合并）。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +23,7 @@ import { parseManifest, buildIndex, type RunIndex } from './reader';
 import { MANIFEST_FILENAMES, WORKFLOW_SCHEMA_FILE, type RunManifest } from './model';
 import { validateWithBundleSchema } from './schema-validate';
 import { saveRun, runsRoot, readRun, isSafeRunId } from './run-store';
+import { enumerateBundleSessions, type BundleSessionEntry } from './bundle-payload';
 import { invalidateObservationCaches } from '@/lib/observe/invalidation';
 import { BUNDLE_REPORT_FILE } from '../lake/bundle-layout';
 
@@ -202,44 +204,6 @@ export function createImportJob(
   return jobId;
 }
 
-// ── 会话目录枚举（lake 双记录布局：<sid>.native/，容错无后缀目录）────
-
-export interface BundleSessionEntry {
-  sid: string;
-  dir: string;
-  jsonlPath: string | null;     // null = 目录里没有可导入的 jsonl（.jsonl/.gz/.7z 三形态）
-}
-
-const NATIVE_SUFFIX = '.native';
-
-function findJsonlIn(dir: string, sid: string): string | null {
-  for (const name of [`${sid}.jsonl`, `${sid}.jsonl.gz`, `${sid}.jsonl.7z`]) {
-    const p = path.join(dir, name);
-    if (fs.existsSync(p)) return p;
-  }
-  return null;
-}
-
-export function enumerateBundleSessions(sessionsDir: string): BundleSessionEntry[] {
-  const entries: BundleSessionEntry[] = [];
-  let dirents: fs.Dirent[];
-  try {
-    dirents = fs.readdirSync(sessionsDir, { withFileTypes: true });
-  } catch {
-    return entries;
-  }
-  for (const entry of dirents) {
-    if (!entry.isDirectory()) continue;
-    const sid = entry.name.endsWith(NATIVE_SUFFIX)
-      ? entry.name.slice(0, -NATIVE_SUFFIX.length)
-      : entry.name; // 容错：无 .native 后缀的目录按 parseSessionFolder 语义视为捕获位
-    if (sid.length === 0) continue;
-    const dir = path.join(sessionsDir, entry.name);
-    entries.push({ sid, dir, jsonlPath: findJsonlIn(dir, sid) });
-  }
-  return entries.sort((a, b) => a.sid.localeCompare(b.sid));
-}
-
 /** manifest 引用的 sid 优先（run 视图尽快完整），未引用目录随后（照样导入）。 */
 export function orderSessionsByManifest(
   entries: BundleSessionEntry[],
@@ -334,16 +298,18 @@ export async function runImportJob(
   const failures: { sid: string; error: string }[] = [];
   for (const entry of ordered) {
     state.currentSid = entry.sid;
-    if (!entry.jsonlPath) {
+    if (!entry.payload) {
       state.missingFile += 1;
-      warnings.push(`会话 ${entry.sid} 目录无 jsonl，跳过`);
+      warnings.push(`会话 ${entry.sid} 目录无可导入正文（jsonl / sqlite），跳过`);
       continue;
     }
     try {
-      // 现有管线：claude-jsonl 适配器 + readCcSessionMeta 的 insight-export
-      // framework 声明通路（回原生 framework 行）；(taskId, framework) 唯一
-      // 索引保证重导入幂等
-      const result = await importSession(entry.jsonlPath, entry.sid, opts?.prisma, entry.jsonlPath, 'claude-jsonl');
+      // 现有管线：载荷按 bundle-payload 识别出的 sourceType 走对应适配器
+      // （claude-jsonl 经 readCcSessionMeta 的 insight-export framework 声明回
+      // 原生 framework 行；sqlite 族走 opencode-db / context-insight）；
+      // (taskId, framework) 唯一索引保证重导入幂等
+      const { path: payloadPath, sourceType } = entry.payload;
+      const result = await importSession(payloadPath, entry.sid, opts?.prisma, payloadPath, sourceType);
       if (result.imported) {
         state.imported += 1;
       } else {
@@ -357,6 +323,12 @@ export async function runImportJob(
           where: { taskId: entry.sid },
           select: { taskId: true, framework: true, sourcePath: true },
         });
+        // 导入后无落库行 = 载荷里没有这个会话（如切片库缺该 sid：适配器读
+        // 到零条不报错）。不能记成 existing——按失败登记，成员正文缺失可定位
+        if (rows.length === 0) {
+          state.existing -= 1;
+          throw new Error(`载荷内不含会话 ${entry.sid}（${sourceType}: ${payloadPath}）`);
+        }
         for (const row of rows) {
           // 路径边界：`sessions/` 旁的同名前缀目录（sessions-export/ 等）不得误收编——
           // 必须是 sessionsDir 自身或其直接子路径（startsWith 前缀匹配会漏掉分隔符边界）

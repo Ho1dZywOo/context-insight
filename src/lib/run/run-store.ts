@@ -30,7 +30,7 @@ export interface RunImportMeta {
       total: number;
       imported: number;      // 本次新导入
       existing: number;      // 已存在幂等跳过
-      missingFile: number;   // 目录里没有可导入的 jsonl
+      missingFile: number;   // 目录里没有可导入的正文文件（jsonl / sqlite）
       failed: number;
     };
     failures: { sid: string; error: string }[];

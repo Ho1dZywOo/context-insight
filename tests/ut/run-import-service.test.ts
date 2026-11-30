@@ -19,15 +19,18 @@ import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import { PrismaClient } from '@prisma/client';
 import { parseManifest, buildIndex } from '@/lib/run/reader';
 import {
   runImportJob,
   validateBundleDir,
-  enumerateBundleSessions,
   orderSessionsByManifest,
   type ImportJobState,
 } from '@/lib/run/import-service';
+import { enumerateBundleSessions, resolveSessionPayload } from '@/lib/run/bundle-payload';
+import { materializeV1Fixture } from '../helpers/materialize-v1-fixture';
+import { exportSession } from '@/lib/ingest/export-service';
 import { readRun } from '@/lib/run/run-store';
 import { excludedSessionIds, deleteOwnedSessionRows } from '@/lib/run/session-scope';
 import { listSubagentSessions } from '@/lib/ingest/adapters/claude-jsonl';
@@ -157,12 +160,14 @@ describe('validateBundleDir：入口校验', () => {
 });
 
 describe('会话枚举与排序（lake 双记录布局）', () => {
-  it('枚举 <sid>.native 目录并按 sid 定位 jsonl', () => {
+  it('枚举 <sid>.native 目录并按 sid 定位 jsonl 载荷（jsonl 族 → claude-jsonl 布局）', () => {
     const entries = enumerateBundleSessions(path.join(BUNDLE, 'sessions'));
     expect(entries.map(e => e.sid).sort()).toEqual([...MINI_SIDS].sort());
-    expect(entries.find(e => e.sid === 'ses_mini_a')!.jsonlPath).toBe(
-      path.join(BUNDLE, 'sessions/ses_mini_a.native/ses_mini_a.jsonl'),
-    );
+    expect(entries.find(e => e.sid === 'ses_mini_a')!.payload).toEqual({
+      path: path.join(BUNDLE, 'sessions/ses_mini_a.native/ses_mini_a.jsonl'),
+      format: 'jsonl',
+      sourceType: 'claude-jsonl',
+    });
   });
 
   it('manifest 引用优先 + 未引用殿后 + 包内缺失清单', () => {
@@ -232,7 +237,7 @@ describe('runImportJob：全量导入端到端（test.db）', () => {
     expect(stored.meta?.data.sessions).toMatchObject({ total: 4, imported: 0, existing: 4 });
   });
 
-  it('会话目录存在但无 jsonl：missingFile 计数 + sid 收进 warnings（可定位缺正文会话）', async () => {
+  it('会话目录存在但无正文文件：missingFile 计数 + sid 收进 warnings（可定位缺正文会话）', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'insight-missingfile-bundle-'));
     try {
       fs.mkdirSync(path.join(dir, 'sessions', 'ses_empty.native'), { recursive: true });
@@ -266,7 +271,7 @@ describe('runImportJob：全量导入端到端（test.db）', () => {
       expect(state.imported).toBe(0);
       expect(state.failed).toBe(0);
       // 缺正文的 sid 必须可定位（对照 missingOnDisk 的 warning 行为）
-      expect(state.warnings.some(w => w.includes('ses_empty') && w.includes('无 jsonl'))).toBe(true);
+      expect(state.warnings.some(w => w.includes('ses_empty') && w.includes('无可导入正文'))).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -506,5 +511,198 @@ describe('bundle 子代理发现（会话目录布局：subagents/ 与主 jsonl 
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// ── sqlite 载荷：opencode 单会话切片库 / context-insight 导出件 ──────────────
+// bundle 的会话正文不限于 jsonl（bundle-payload）：sessions/<sid>.native/<sid>.db
+// 按内容识别为 opencode-db 走原生适配器；导出件按自身规范命名
+// （context_session_<taskId>.db）时靠目录内唯一候选容错认领，并纠偏到
+// context-insight 容器源。数据流：切片库 → 枚举识别 → importSession(opencode-db)
+// → test.db 断言（framework / sourcePath / turns）→ owned 收编。
+describe('sqlite 载荷（opencode 切片库 / context-insight 导出件）', () => {
+  const SAMPLE_MAIN_SID = 'ses_2051a32a4ffevX0jGBWVDDEqCk';
+  const OC_SID = 'ses_ocbundle01main';
+  const GHOST_SID = 'ses_ocbundle01ghost';
+  const SRC_DB = materializeV1Fixture('run-bundle', {
+    replaceSid: { from: SAMPLE_MAIN_SID, to: OC_SID },
+  });
+  const SQLITE_ROOT = fs.mkdtempSync(path.join(TMP_ROOT, 'sqlite-payload-'));
+
+  /** 从共享库切出单会话：schema 原样 + 带 session_id 列的表按会话过滤 */
+  function sliceSession(srcDb: string, dstDb: string, sid: string): void {
+    const src = new Database(srcDb, { readonly: true });
+    const dst = new Database(dstDb);
+    try {
+      const tables = src.prepare(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL",
+      ).all() as Array<{ name: string; sql: string }>;
+      // 引用序：session → message → 其余（part 等经 session_id/message_id 外键指回）
+      const ordered = [...tables].sort((a, b) => rank(a.name) - rank(b.name));
+      dst.pragma('foreign_keys = OFF');
+      dst.exec('BEGIN');
+      for (const { sql } of ordered) dst.exec(sql);
+      for (const { name } of ordered) {
+        const cols = (src.prepare(`PRAGMA table_info("${name}")`).all() as Array<{ name: string }>).map(c => c.name);
+        if (name === 'session') {
+          const rows = src.prepare('SELECT * FROM session WHERE id = ?').all(sid);
+          if (rows.length > 0) insertRows(dst, 'session', cols, rows);
+        } else if (cols.includes('session_id')) {
+          insertRows(dst, name, cols, src.prepare(`SELECT * FROM "${name}" WHERE session_id = ?`).all(sid));
+        }
+      }
+      dst.exec('COMMIT');
+    } finally {
+      src.close();
+      dst.close();
+    }
+  }
+
+  const rank = (t: string) => (t === 'session' ? 0 : t === 'message' ? 1 : 2);
+
+  function insertRows(db: Database.Database, table: string, cols: string[], rows: unknown[]): void {
+    if (rows.length === 0) return;
+    const stmt = db.prepare(
+      `INSERT INTO "${table}" (${cols.map(c => `"${c}"`).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+    );
+    for (const row of rows) stmt.run(...cols.map(c => (row as Record<string, unknown>)[c]));
+  }
+
+  function writeManifest(dir: string, runId: string, members: unknown[]): void {
+    fs.writeFileSync(
+      path.join(dir, 'workflow.json'),
+      JSON.stringify({
+        schema: 'workflow-bundle', version: 1, id: runId, kind: 'workflow', name: runId,
+        startedAt: null, finishedAt: null,
+        data: { exportDataComplete: true, members, relations: [] },
+      }),
+    );
+    writeBundleSchema(dir);
+  }
+
+  function sessionMember(id: string, sid: string): Record<string, unknown> {
+    return {
+      id, kind: 'session', name: id, startedAt: null, finishedAt: null,
+      sessionId: sid, location: `sessions/${sid}.native`,
+      nodeId: 'n1', generation: 0, attempt: 1, executionState: 'finished',
+      annotation: { role: 'execute' },
+    };
+  }
+
+  function putSlice(bundle: string, sid: string, srcSid: string = sid): string {
+    const dir = path.join(bundle, 'sessions', `${sid}.native`);
+    fs.mkdirSync(dir, { recursive: true });
+    const dbPath = path.join(dir, `${sid}.db`);
+    sliceSession(SRC_DB, dbPath, srcSid);
+    return dbPath;
+  }
+
+  afterAll(() => {
+    fs.rmSync(path.dirname(SRC_DB), { recursive: true, force: true });
+  });
+
+  it('枚举：<sid>.native/<sid>.db 识别为 sqlite 族 → opencode-db', () => {
+    const bundle = fs.mkdtempSync(path.join(SQLITE_ROOT, 'enum-'));
+    putSlice(bundle, OC_SID);
+    const entries = enumerateBundleSessions(path.join(bundle, 'sessions'));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ sid: OC_SID });
+    expect(entries[0].payload).toEqual({
+      path: path.join(bundle, 'sessions', `${OC_SID}.native`, `${OC_SID}.db`),
+      format: 'sqlite',
+      sourceType: 'opencode-db',
+    });
+  });
+
+  it('jsonl 与 sqlite 混装：两种载荷各走各的适配器，行归属与正文都正确，重跑幂等', async () => {
+    const bundle = fs.mkdtempSync(path.join(SQLITE_ROOT, 'mixed-'));
+    putSlice(bundle, OC_SID);
+    const jsonlDir = path.join(bundle, 'sessions', 'ses_ocbundle01jsonl.native');
+    fs.mkdirSync(jsonlDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(jsonlDir, 'ses_ocbundle01jsonl.jsonl'),
+      fs.readFileSync(path.join(BUNDLE, 'sessions/ses_mini_b.native/ses_mini_b.jsonl')),
+    );
+    writeManifest(bundle, 'mixedpayload01', [
+      sessionMember('M_JSONL', 'ses_ocbundle01jsonl'),
+      sessionMember('M_SQLITE', OC_SID),
+    ]);
+    const manifest = parseManifest(JSON.parse(fs.readFileSync(path.join(bundle, 'workflow.json'), 'utf-8')));
+    const root = path.join(TMP_ROOT, 'mixed-payload');
+    const state = freshState(manifest.id, bundle);
+    await runImportJob(state, bundle, manifest, { prisma, root });
+
+    expect(state.step).toBe('done');
+    expect(state.imported).toBe(2);
+    expect(state.failed).toBe(0);
+    expect(state.missingFile).toBe(0);
+    const rows = await prisma.session.findMany({
+      where: { taskId: { in: [OC_SID, 'ses_ocbundle01jsonl'] } },
+      select: { taskId: true, framework: true, sourcePath: true, turns: { select: { id: true } } },
+    });
+    expect(rows).toHaveLength(2);
+    const oc = rows.find(r => r.taskId === OC_SID)!;
+    expect(oc.framework).toBe('opencode');
+    expect(oc.sourcePath).toBe(path.join(bundle, 'sessions', `${OC_SID}.native`, `${OC_SID}.db`));
+    expect(oc.turns.length).toBeGreaterThan(0);
+    expect(rows.find(r => r.taskId === 'ses_ocbundle01jsonl')!.framework).toBe('claude-code');
+    const owned = readRun(manifest.id, root)?.meta?.data.ownedSessions ?? [];
+    expect(owned).toEqual(expect.arrayContaining([
+      { sid: OC_SID, framework: 'opencode' },
+      { sid: 'ses_ocbundle01jsonl', framework: 'claude-code' },
+    ]));
+
+    const rerun = freshState(manifest.id, bundle);
+    await runImportJob(rerun, bundle, manifest, { prisma, root });
+    expect(rerun.imported).toBe(0);
+    expect(rerun.existing).toBe(2);
+    expect(await prisma.session.count({ where: { taskId: { in: [OC_SID, 'ses_ocbundle01jsonl'] } } })).toBe(2);
+  });
+
+  it('切片库缺该 sid：记 failed 而非 existing（成员正文缺失可定位）', async () => {
+    const bundle = fs.mkdtempSync(path.join(SQLITE_ROOT, 'ghost-'));
+    putSlice(bundle, GHOST_SID, OC_SID); // 库里只有 OC_SID
+    writeManifest(bundle, 'ghostpayload01', [sessionMember('M_GHOST', GHOST_SID)]);
+    const manifest = parseManifest(JSON.parse(fs.readFileSync(path.join(bundle, 'workflow.json'), 'utf-8')));
+    const state = freshState(manifest.id, bundle);
+    await runImportJob(state, bundle, manifest, { prisma, root: path.join(TMP_ROOT, 'ghost-payload') });
+
+    expect(state.step).toBe('done');
+    expect(state.failed).toBe(1);
+    expect(state.existing).toBe(0);
+    expect(state.imported).toBe(0);
+    expect(await prisma.session.count({ where: { taskId: GHOST_SID } })).toBe(0);
+    const stored = readRun(manifest.id, path.join(TMP_ROOT, 'ghost-payload'))!;
+    expect(stored.meta?.data.failures).toEqual([
+      expect.objectContaining({ sid: GHOST_SID, error: expect.stringContaining('载荷内不含会话') }),
+    ]);
+  });
+
+  it('context_session_<taskId>.db（非 sid 命名）：目录内唯一候选认领 + 内容纠偏到 context-insight', async () => {
+    const bundle = fs.mkdtempSync(path.join(SQLITE_ROOT, 'export-'));
+    const dir = path.join(bundle, 'sessions', `${OC_SID}.native`);
+    fs.mkdirSync(dir, { recursive: true });
+    const exportPath = path.join(dir, `context_session_${OC_SID}.db`);
+    await exportSession(OC_SID, exportPath, prisma, 'opencode');
+    const payload = resolveSessionPayload(dir, OC_SID);
+    expect(payload).toMatchObject({ path: exportPath, format: 'sqlite', sourceType: 'context-insight' });
+
+    // 全链：导出件作为载荷导入 → 回既有 opencode 行（容器源按件内声明归身份）
+    writeManifest(bundle, 'exportpayload01', [sessionMember('M_EXPORT', OC_SID)]);
+    const manifest = parseManifest(JSON.parse(fs.readFileSync(path.join(bundle, 'workflow.json'), 'utf-8')));
+    const state = freshState(manifest.id, bundle);
+    await runImportJob(state, bundle, manifest, { prisma, root: path.join(TMP_ROOT, 'export-payload') });
+    expect(state.failed).toBe(0);
+    expect(state.existing).toBe(1);
+    expect(await prisma.session.count({ where: { taskId: OC_SID } })).toBe(1);
+  });
+
+  it('负向：目录内多个候选且无 <sid> 同名文件 → 身份不明不认领（missingFile）', () => {
+    const bundle = fs.mkdtempSync(path.join(SQLITE_ROOT, 'ambiguous-'));
+    const dir = path.join(bundle, 'sessions', `${OC_SID}.native`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'a.db'), 'not sqlite');
+    fs.writeFileSync(path.join(dir, 'b.jsonl'), '{}\n');
+    expect(resolveSessionPayload(dir, OC_SID)).toBeNull();
   });
 });
