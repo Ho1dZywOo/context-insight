@@ -59,6 +59,7 @@ context-insight            # first run: auto-build + migrate (~30s-2min), then s
 - `ctxi --stop` stops every instance of your data directory — including leftovers after the launcher was `kill -9`'d. It only stops processes proven to belong to that data directory; anything else on the port is reported (with its PID) and left alone
 - CLI subcommands pass through: `context-insight upload --file … --list` / `sessions`; short alias `ctxi`
 - Python 3 optional (starts the smart-agent analysis backend when present)
+- Audit engine: `npm install -g context-sift` installs the `sift` command (prebuilt binary, no Python needed); the first `sift` run installs the sift-guide skill for Claude Code / opencode. cannbot users: `npm install -g cannbot-sift` (same `sift` command, install either one)
 - Alternate brand: `npm install -g cannbot-insight` — the same tool published under the CANNBot-Insight name (commands `cannbot-insight` / `cbi`, data dir `~/.cannbot-insight/`); session data is fully interchangeable with context-insight (shared format identity)
 
 | Flag | Effect |
