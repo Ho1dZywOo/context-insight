@@ -13,19 +13,27 @@
 //   [返回 · 品牌]（左翼） [tab 导航]（中段，按内容宽度） [同步 chip · 动作簇]（右翼）
 // 居中不靠中段 margin auto（那只会在两翼之间的空隙里居中——右翼 chip 一出
 // 现 tab 条就横移），而是两翼等权（flex: 1 1 0）平分「页头宽 − 中段宽」，中段
-// 即落在页头正中，右翼内容增减不牵动 tab 条位置；某一翼内容超出自己那半份
-// 时（下限 = 自身内容宽），中段才向另一侧让位。
+// 即落在页头正中。
+// 两翼的让位责任分明：左翼恒等于自己那半份（下限只是「返回 + 图标」，不以内容
+// 宽为下限），品牌区按左翼自身宽度决定显示到哪一层（见 BrandLockup）——tab
+// 导航是页头主职能，不因品牌区变宽（长版本号）而让位；右翼是一排不可裁的钮
+// （下限 = 内容宽），内容超出自己那半份时中段才向左让位。
 // 页面三个状态共用本组件，chrome 即时成型：加载态 = 返回 + 品牌 + tab 条
 // （pending：真身作骨架）+ 动作占位；错误态 = 仅品牌（错误卡自带返回 / 重试）；
 // 就绪态 = 全量。本组件是 @container：同排各件按页头自身宽度（而非视口）
-// 决定密度，让位顺序 = 动作文字 → 品牌字标 + 紧凑间距（< 1100px：图标钮
-// 与两翼留白各收一档，1024 宽的 9 个 tab 才放得下）→ tab 条横滚。导航是
-// 页头主职能，让位顺序不可倒。
+// 决定密度，右区让位顺序 = 动作文字 → 像素间距（< 1100px：图标钮与两翼留白
+// 各收一档，1024 宽的 9 个 tab 才放得下）→ tab 条横滚。导航是页头主职能，
+// 让位顺序不可倒。
 
 import type { ReactNode } from "react";
 import { BrandLockup } from "@/components/BrandLockup";
 import { RunTabBar, type RunTabBarProps } from "@/components/run/RunTabBar";
 import { RunBackButton } from "@/components/run/header/RunBackButton";
+
+/** 左翼下限 = 返回钮 32 + 间距 4 + 品牌区下限 42 + 翼内留白 12（与文字无关：
+ *  左翼窄到这里品牌区必然只剩图标）。空间不够时让的是中段（tab 条横滚），
+ *  不是左翼——没有它，基准为 0 的左翼在收缩阶段先被压没，品牌图标被 tab 条盖住 */
+const HEADER_LEADING_MIN = "min-w-[90px]";
 
 /** 右区密度的单点：页头（@container）宽于 1420px 时同步 chip 与上传钮显示
  *  文字，窄于此只留图标——空间让给同行 tab 导航（动作文字是次职能）。阈值
@@ -55,11 +63,16 @@ export function RunWorkbenchHeader({ back, nav, actions, actionsPending = false 
       data-run-header
       className="@container flex shrink-0 animate-in fade-in slide-in-from-top-2 items-center duration-300"
     >
-      {/* 两翼 flex: 1 1 0（平分剩余空间）、下限 = 自身内容宽（min-w-max）；中段
-          按内容宽度、放不下才收缩（min-w-0）→ 轨道横滚 */}
-      <div data-run-header-zone="leading" className="flex min-w-max flex-1 items-center gap-1 pr-3 @max-[1100px]:pr-2">
+      {/* 左翼 flex: 1 1 0 = 恒等于自己那半份（不设内容宽下限，品牌区再宽也不外推），
+          下限见 HEADER_LEADING_MIN；自身是 @container（品牌区按它的宽度让位，文字
+          层可截断）；中段按内容宽度、放不下才收缩（min-w-0）→ 轨道横滚；右翼下限
+          = 自身内容宽（min-w-max） */}
+      <div
+        data-run-header-zone="leading"
+        className={`@container flex flex-1 items-center gap-1 pr-3 @max-[1100px]:pr-2 ${HEADER_LEADING_MIN}`}
+      >
         {back ? <RunBackButton canBack={back.canBack} onBack={back.onBack} /> : null}
-        <BrandLockup responsive />
+        <BrandLockup />
       </div>
       {nav ? (
         <div data-run-header-zone="nav" className="min-w-0">

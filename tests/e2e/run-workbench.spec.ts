@@ -15,6 +15,7 @@
 import { expect, test } from "./fixtures";
 import { E2E_RUN_ID } from "./constants";
 import { RunWorkbenchPO, RUN_TAB_LABELS, type RunTabKey } from "./support/pom/RunWorkbenchPO";
+import { VERSION_DISPLAY, VERSION_DISPLAY_COMPACT } from "../../src/lib/version";
 
 test.describe("Run 工作台", () => {
   test("默认落在 Overview：9 个可见 tab（wire/replay 高级门内）", async ({ page }) => {
@@ -86,10 +87,11 @@ test.describe("Run 工作台", () => {
 });
 
 // 页头单行应用栏：返回 · 品牌 → tab 导航 → 动作簇同排（原两行 chrome 合并），
-// tab 导航居页头正中（左右两翼等权）。密度按页头自身宽度（容器查询）分三档
+// tab 导航居页头正中（左右两翼等权）。右区密度按页头自身宽度（容器查询）分三档
 // 让位，导航最后才让：①够宽——上传钮带文字；②较窄——上传钮 / 同步 chip 只留
-// 图标；③窄——品牌字标也收起、间距收一档（图标钮与两翼留白）；再窄 tab 条才
-// 横滚（活跃项自动滚入视野）。
+// 图标；③窄——图标钮与两翼留白各收一档；再窄 tab 条才横滚（活跃项自动滚入
+// 视野）。左翼与页头宽度无关：它恒等于自己那半份，品牌区按左翼自身宽度决定
+// 显示到哪一层（图标 → +字标 → +版本，版本先让），tab 条不被品牌区推离正中。
 // 几何断言只能在真实浏览器量（happy-dom 无布局）。
 test.describe("页头单行应用栏", () => {
   const DEFAULT_TABS: RunTabKey[] = ["overview", "graph", "turns", "context", "audit", "perf", "skills", "files", "score"];
@@ -100,13 +102,15 @@ test.describe("页头单行应用栏", () => {
     await run.expectTabActive("overview");
 
     await run.expectSingleRow();
-    // 左翼（返回 + 品牌 253px）略超自己那半份（235px）：tab 条向右让 18px
-    await run.expectTabsCentered(24);
+    // 左翼半份 235px：放得下「返回 + 图标 + 字标」（197px），放不下版本 chip（283px）
+    await run.expectTabsCentered();
     await run.expectTabsUnclipped();
+    await run.expectBrandIntact();
     await run.expectContentBelowHeader();
     await run.expectNoHorizontalOverflow();
     await expect(run.header()).toHaveCount(1);
     await expect(run.brandWordmark()).toBeVisible();
+    await expect(run.brandVersion()).toBeHidden();
     // 该宽度下动作区是紧凑档：上传钮只留图标，全称在 title
     await expect(run.uploadButton()).toBeVisible();
     await expect(run.uploadLabel()).toBeHidden();
@@ -114,15 +118,15 @@ test.describe("页头单行应用栏", () => {
     for (const tab of DEFAULT_TABS) await expect(run.tabButton(tab)).toBeVisible();
   });
 
-  // centerTolerance：某一翼内容超出自己那半份时中段向另一侧让位的量（实测；0 = 不量）
-  for (const { width, height, wordmark, uploadText, tabsUnclipped, centerTolerance } of [
-    { width: 1920, height: 1080, wordmark: true, uploadText: true, tabsUnclipped: true, centerTolerance: 1.5 },
-    { width: 1536, height: 864, wordmark: true, uploadText: true, tabsUnclipped: true, centerTolerance: 1.5 },
-    { width: 1440, height: 900, wordmark: true, uploadText: false, tabsUnclipped: true, centerTolerance: 1.5 },
-    { width: 1024, height: 768, wordmark: false, uploadText: false, tabsUnclipped: true, centerTolerance: 24 },
-    { width: 800, height: 600, wordmark: false, uploadText: false, tabsUnclipped: false, centerTolerance: 0 },
+  // centerTolerance：右翼（一排不可裁的钮）超出自己那半份时中段向左让位的量（实测；0 = 不量）
+  for (const { width, height, wordmark, version, uploadText, tabsUnclipped, centerTolerance } of [
+    { width: 1920, height: 1080, wordmark: true, version: true, uploadText: true, tabsUnclipped: true, centerTolerance: 1.5 },
+    { width: 1536, height: 864, wordmark: true, version: true, uploadText: true, tabsUnclipped: true, centerTolerance: 1.5 },
+    { width: 1440, height: 900, wordmark: true, version: true, uploadText: false, tabsUnclipped: true, centerTolerance: 1.5 },
+    { width: 1024, height: 768, wordmark: false, version: false, uploadText: false, tabsUnclipped: true, centerTolerance: 1.5 },
+    { width: 800, height: 600, wordmark: false, version: false, uploadText: false, tabsUnclipped: false, centerTolerance: 0 },
   ]) {
-    test(`${width}×${height}：仍是单行，品牌字标${wordmark ? "在" : "收起"}，上传钮${uploadText ? "带文字" : "纯图标"}，tab ${tabsUnclipped ? "不裁切" : "横滚但活跃项可见"}`, async ({ page }) => {
+    test(`${width}×${height}：仍是单行，品牌字标${wordmark ? "在" : "收起"}，版本${version ? "在" : "收起"}，上传钮${uploadText ? "带文字" : "纯图标"}，tab ${tabsUnclipped ? "不裁切" : "横滚但活跃项可见"}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       const run = new RunWorkbenchPO(page);
       await run.goto(E2E_RUN_ID);
@@ -131,8 +135,17 @@ test.describe("页头单行应用栏", () => {
       await run.expectSingleRow();
       if (centerTolerance > 0) await run.expectTabsCentered(centerTolerance);
       await run.expectNoHorizontalOverflow();
+      await run.expectBrandIntact();
       if (wordmark) await expect(run.brandWordmark()).toBeVisible();
       else await expect(run.brandWordmark()).toBeHidden();
+      if (version) {
+        // 版本 chip：紧凑形态（与 version.ts 同源），完整号在 title
+        await expect(run.brandVersion()).toBeVisible();
+        await expect(run.brandVersion()).toHaveText(VERSION_DISPLAY_COMPACT);
+        await expect(run.brandVersion()).toHaveAttribute("title", VERSION_DISPLAY);
+      } else {
+        await expect(run.brandVersion()).toBeHidden();
+      }
       if (uploadText) await expect(run.uploadLabel()).toBeVisible();
       else await expect(run.uploadLabel()).toBeHidden();
       if (tabsUnclipped) {
@@ -147,6 +160,54 @@ test.describe("页头单行应用栏", () => {
       }
     });
   }
+
+  test("左翼内容变宽（如 beta 长版本号）不推 tab 条：文字层截断，tab 条仍居中不裁切", async ({ page }) => {
+    // 版本号是构建期常量，页面里换不掉；把品牌区的文字换成远超左翼半份的长串，
+    // 锁住结构保证——左翼恒等于自己那半份，内容再宽也只在品牌区内截断
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const run = new RunWorkbenchPO(page);
+    await run.goto(E2E_RUN_ID);
+    await run.expectTabActive("overview");
+    await run.expectTabsCentered();
+
+    await run.brandLockup().evaluate((lockup) => {
+      const wordmark = lockup.querySelector("[data-brand-wordmark]") as HTMLElement;
+      const version = lockup.querySelector("[data-brand-version]") as HTMLElement;
+      wordmark.textContent = "Context Insight Context Insight Context Insight";
+      version.style.display = "block";
+      version.textContent = "v1.0.9-beta.20261128.45.2-v1.0.9-beta.20261128.45.2";
+    });
+
+    await run.expectTabsCentered();
+    await run.expectTabsUnclipped();
+    await run.expectBrandIntact();
+    await expect(run.tabButton("score")).toBeInViewport();
+  });
+
+  test("?a 高级门展开 11 个 tab（1280）：品牌区按左翼半份收成图标，tab 条居中且不裁切", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const run = new RunWorkbenchPO(page);
+    await run.goto(E2E_RUN_ID, "a");
+    await run.expectTabActive("overview");
+
+    await expect(run.tabButton("wire")).toBeVisible();
+    await expect(run.tabButton("replay")).toBeVisible();
+    // 左翼半份 145px：放不下字标（197px）→ 只留图标；11 个 tab 整条放得下
+    await expect(run.brandWordmark()).toBeHidden();
+    await expect(run.brandVersion()).toBeHidden();
+    await run.expectBrandIntact();
+    await run.expectTabsCentered();
+    await run.expectTabsUnclipped();
+    await run.expectNoHorizontalOverflow();
+
+    // 收窄到 1024：11 个 tab 放不下 → 该让的是 tab 条（横滚，活跃项可见），
+    // 左翼守住「返回 + 图标」的底线，品牌图标不被 tab 条盖住
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect.poll(() => run.trackMask()).not.toBe("none");
+    await run.expectActiveTabVisible("overview");
+    await run.expectBrandIntact();
+    await expect(run.backButton()).toBeInViewport();
+  });
 
   test("加载态 → 就绪态（1280）：tab 条位置不动", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -187,7 +248,7 @@ test.describe("页头单行应用栏", () => {
     await expect(run.uploadButton()).toBeVisible();
     // 渐隐撤掉（节流旗标不复位的回归锁：首算之后的重算曾被全部吞掉）
     await expect.poll(() => run.trackMask()).toBe("none");
-    await run.expectTabsCentered(24);
+    await run.expectTabsCentered();
 
     // 收窄 → 溢出出渐隐；放宽 → 渐隐撤掉：连续两次尺寸变化都要重算
     await page.setViewportSize({ width: 900, height: 768 });

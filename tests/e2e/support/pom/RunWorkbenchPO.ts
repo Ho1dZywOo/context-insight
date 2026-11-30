@@ -122,9 +122,38 @@ export class RunWorkbenchPO {
     return this.uploadButton().locator("span");
   }
 
-  /** 品牌字标（页头不够宽时收起，只留品牌图标）。 */
+  /** 品牌字标（页头左翼不够宽时收起，只留品牌图标）。 */
   brandWordmark(): Locator {
     return this.header().locator("[data-brand-wordmark]");
+  }
+
+  /** 版本 chip（紧凑形态，如 `v1.0.9-beta`；完整号在 title）。左翼不够宽时收起，
+   *  比字标先让——版本是元信息。 */
+  brandVersion(): Locator {
+    return this.header().locator("[data-brand-version]");
+  }
+
+  /** 品牌区完好：左翼恒等于自己那半份（不被品牌区撑宽）、品牌图标完整落在
+   *  品牌区内（文字层可截断，图标不截断）。 */
+  async expectBrandIntact(): Promise<void> {
+    const geometry = await this.header().evaluate((header) => {
+      const leading = header.querySelector('[data-run-header-zone="leading"]') as HTMLElement;
+      const lockup = leading.querySelector("a") as HTMLElement;
+      const mark = lockup.firstElementChild as HTMLElement;
+      const r = (el: Element) => el.getBoundingClientRect();
+      return {
+        leadingRight: r(leading).right,
+        lockupRight: r(lockup).right,
+        lockupLeft: r(lockup).left,
+        markLeft: r(mark).left,
+        markRight: r(mark).right,
+        markWidth: mark.offsetWidth,
+      };
+    });
+    expect(geometry.lockupRight).toBeLessThanOrEqual(geometry.leadingRight + 0.5);
+    expect(geometry.markLeft).toBeGreaterThanOrEqual(geometry.lockupLeft - 0.5);
+    expect(geometry.markRight).toBeLessThanOrEqual(geometry.lockupRight + 0.5);
+    expect(geometry.markWidth).toBe(28);
   }
 
   /** 轨道边缘渐隐的当前值：none 或渐变（滚动 / 可用宽度变化后现算）。 */
@@ -153,8 +182,9 @@ export class RunWorkbenchPO {
     expect(header.height).toBeLessThanOrEqual(48);
   }
 
-  /** tab 条居页头正中（左右两翼等权平分剩余空间）。tolerance：某一翼内容超出
-   *  自己那半份时中段向另一侧让位，容差按各视口的实际让位量给。 */
+  /** tab 条居页头正中（左右两翼等权平分剩余空间）。左翼恒等于自己那半份，
+   *  推不动 tab 条；tolerance 只容纳右翼（一排不可裁的钮）超出自己那半份时
+   *  中段向左的让位量。 */
   async expectTabsCentered(tolerance = 1.5): Promise<void> {
     const bar = (await this.tabBar().boundingBox())!;
     const header = (await this.header().boundingBox())!;
