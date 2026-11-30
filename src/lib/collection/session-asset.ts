@@ -7,12 +7,14 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 // 会话资产描述符（design: docs/design/unified-workbench/design.md §2）。
-// Session 域读侧单点：run 会话隔离闸（excludedSessionIds）在此生效——
-// SSR 首屏与 /api/observe/data 共用，修复此前翻页/搜索路由未隔离的缺口。
+// Session 域读侧单点：run 成员隔离在此生效——SSR 首屏与 /api/observe/data
+// 共用，修复此前翻页/搜索路由未隔离的缺口。
+//
+// 职责边界：哪些会话行归 run 所有、以及如何在上千行的规模下表达"排除它们"，
+// 由 run 域 session-scope 单点解释（resolveSessionIsolation）；本模块只负责
+// 把隔离片段并入查询（过滤 = 用户条件 ∧ 隔离片段），不自行拼 NOT IN。
 
-import type { PrismaClient } from '@prisma/client';
-import { excludedSessionIds } from '@/lib/run/session-scope';
-import { runsRoot } from '@/lib/run/run-store';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { getLlmActiveMsMap } from '@/lib/llm-active-map';
 import { getActiveSplitMap } from '@/lib/active-time-map';
 import { sessionDurationMs } from '@/lib/session-duration';
@@ -65,16 +67,11 @@ export interface SessionFilter {
   isSubagent?: string;
 }
 
-/** run 域会话隔离闸：bundle 导入的成员行不进统一列表。空 run 集 = 零开销短路。 */
-export async function buildSessionScope(
-  prisma: PrismaClient,
-  root?: string,
-): Promise<{ id: { notIn: string[] } } | null> {
-  const excluded = await excludedSessionIds(prisma, root ?? runsRoot());
-  return excluded.length > 0 ? { id: { notIn: excluded } } : null;
-}
+/** run 成员隔离片段：取自 run 域 resolveSessionIsolation().where，并入本模块的
+ *  各条 Session 查询。null = 无 run 会话，不附加条件（零参数开销）。 */
+export type SessionScope = Prisma.SessionWhereInput | null;
 
-function buildWhere(filter: SessionFilter, scope: { id: { notIn: string[] } } | null) {
+function buildWhere(filter: SessionFilter, scope: SessionScope) {
   const conditions: Record<string, unknown>[] = [];
   if (scope) conditions.push(scope);
   if (filter.user) conditions.push({ user: filter.user });
@@ -87,7 +84,7 @@ function buildWhere(filter: SessionFilter, scope: { id: { notIn: string[] } } | 
 export async function listSessionRows(
   prisma: PrismaClient,
   filter: SessionFilter & { take?: number; skip?: number },
-  scope: { id: { notIn: string[] } } | null,
+  scope: SessionScope,
 ): Promise<SessionRow[]> {
   // roll-up 列已升 BigInt（Prisma 读出 bigint）——SessionRow 是 API/导出侧
   // 契约（number），在此边界统一转换（值域 < 2^53，无损）
@@ -108,7 +105,7 @@ export async function listSessionRows(
 export async function countSessions(
   prisma: PrismaClient,
   filter: SessionFilter,
-  scope: { id: { notIn: string[] } } | null,
+  scope: SessionScope,
 ): Promise<number> {
   return prisma.session.count({ where: buildWhere(filter, scope) });
 }
@@ -116,7 +113,7 @@ export async function countSessions(
 /** 指标卡口径：计数/Σtokens/Σcost/Σ时长 带隔离；时长墙钟（endTime 缺失回落 latency） */
 export async function sessionAggregates(
   prisma: PrismaClient,
-  scope: { id: { notIn: string[] } } | null,
+  scope: SessionScope,
 ): Promise<{ count: number; totalTokens: number; totalCost: number; totalDurationMs: number }> {
   const count = await prisma.session.count(scope ? { where: scope } : undefined);
   const aggregates = await prisma.session.aggregate({

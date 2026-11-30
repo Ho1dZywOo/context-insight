@@ -34,7 +34,7 @@ import {
   deriveSessionIdFromPath as deriveCodexSessionId,
 } from './codex-jsonl';
 import { isRolloutFileName } from './codex-naming';
-import { listSessions as contextInsightListSessions, listSessionFiles as contextInsightListSessionFiles, readSession as contextInsightReadSession, readSessionMeta as contextInsightReadSessionMeta, detectContent as detectContextContent } from './context-insight';
+import { listSessions as contextInsightListSessions, listSessionFiles as contextInsightListSessionFiles, readSession as contextInsightReadSession, readSessionMeta as contextInsightReadSessionMeta, detectContent as detectContextContent, deriveSessionId as deriveContextSessionId } from './context-insight';
 import {
   listSessions as dshNativeListSessions,
   readSession as dshNativeReadSession,
@@ -140,6 +140,7 @@ const contextInsightSource: SourceDescriptor = {
   // （≤0.2.40 cannbot 品牌导出件）——两前缀并认，老导出件继续可导入
   sniffFile: (fileName) => isSqliteName(fileName) && (fileName.startsWith('context_session_') || fileName.startsWith('cannbot_session_')),
   detectContent: detectContextContent,
+  deriveSessionId: deriveContextSessionId,
 };
 
 // 顺序 = 文件识别优先级（从上到先命中先用）：

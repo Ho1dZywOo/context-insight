@@ -228,3 +228,54 @@ describe('统一资产列表：run 会话隔离回归（缺口修复）', () => 
     expect(data.total).toBe(0);
   });
 });
+describe('Sessions 域隔离：run 成员过千的否定过滤（P2029 回归）', () => {
+  // Prisma findMany 对 ≥1000 元素的单个 IN/NOT IN 列表要求拆分查询；正向 IN 可
+  // 拆，NOT IN 不可拆 → run 成员总数过千时首页/资产列表整条查询 P2029
+  const fake = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `ghost_${tag}_${i}`);
+
+  it('notInWhere：空集 → null；大列表 → AND(分片 NOT IN)，各片 ≤ 500 且保序覆盖全集', async () => {
+    const { notInWhere, NOT_IN_CHUNK_SIZE } = await import('../../src/lib/prisma-list-limit.ts');
+    expect(notInWhere([], 'id')).toBeNull();
+    expect(notInWhere(['a'], 'id')).toEqual({ AND: [{ id: { notIn: ['a'] } }] });
+    const big = notInWhere(fake(1300, 'x'), 'id')!;
+    expect(big.AND.map(c => c.id.notIn.length)).toEqual([500, 500, 300]);
+    expect(big.AND[1].id.notIn[0]).toBe('ghost_x_500');
+    const ids = fake(NOT_IN_CHUNK_SIZE * 2 + 7, 'y');
+    const scope = notInWhere(ids, 'id')!;
+    expect(scope.AND.map(c => c.id.notIn.length)).toEqual([NOT_IN_CHUNK_SIZE, NOT_IN_CHUNK_SIZE, 7]);
+    expect(scope.AND.flatMap(c => c.id.notIn)).toEqual(ids);
+  });
+
+  it('引擎行为锚点：不分片的 NOT IN(1300) 在 findMany 上确实 P2029（本原语存在的前提）', async () => {
+    await expect(
+      prisma.session.findMany({ where: { id: { notIn: fake(1300, 'naive') } }, take: 1, select: { id: true } }),
+    ).rejects.toMatchObject({ code: 'P2029' });
+  });
+
+  it('listSessionRows / count / 聚合：排除 1300+ 个 id 的分片查询全部可执行且语义不变', async () => {
+    const { notInWhere } = await import('../../src/lib/prisma-list-limit.ts');
+    const { listSessionRows, countSessions, sessionAggregates } = await import('../../src/lib/collection/session-asset.ts');
+    const baseline = await listSessionRows(prisma, { q: 'cc-list', skip: 1, take: 5 }, null);
+    const target = baseline[0]; // 翻页路径（skip/take）正是首页列表的真实形状
+    const scope = notInWhere([...fake(1300, 'mix'), target.id], 'id')!;
+    const rows = await listSessionRows(prisma, { q: 'cc-list', skip: 1, take: 5 }, scope);
+    expect(rows.some(r => r.id === target.id)).toBe(false);
+    expect(rows.length).toBe(baseline.length - 1);
+    expect(await countSessions(prisma, { q: 'cc-list' }, scope)).toBe(await countSessions(prisma, { q: 'cc-list' }, null) - 1);
+    const agg = await sessionAggregates(prisma, scope);
+    expect(agg.count).toBe(await prisma.session.count() - 1);
+  });
+
+  it('resolveSessionIsolation：owned 行 → 隔离对象（rowIds + 可并入查询的 where）；自有行不入', async () => {
+    const { resolveSessionIsolation, runOwnedSessionRows } = await import('../../src/lib/run/session-scope.ts');
+    const iso = await resolveSessionIsolation(prisma, path.join(TMP, 'runs'));
+    expect(iso).not.toBeNull();
+    expect(iso!.rowIds).toEqual([expect.any(String)]);
+    expect(iso!.size).toBe(1);
+    expect(runOwnedSessionRows(path.join(TMP, 'runs')).map(o => o.sid)).toEqual([SID_B]);
+    // where 直接可用：隔离域 = 全库 − owned
+    expect(await prisma.session.count({ where: iso!.where })).toBe(await prisma.session.count() - 1);
+    const data = await getItems('kind=session&q=cc-list&pageSize=10');
+    expect(data.items.find(i => i.taskId === SID_B)).toBeUndefined();
+  });
+});

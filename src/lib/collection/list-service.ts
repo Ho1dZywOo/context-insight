@@ -11,18 +11,23 @@
 // 倒序归并。混排分页取会话 take = page*pageSize——run 行在时间线上任意
 // 穿插，只有取到本页末尾才能正确切片（正确性：第 k 个会话的归并位次 ≥ k，
 // 故本页切片所需会话的 k < page*pageSize）。SSR 首屏与 /api/observe/data
-// 共用本单点（隔离闸随 session-asset 下沉，两路一致）。
+// 共用本单点。
+//
+// 会话行的 run 成员隔离：隔离片段由 run 域 session-scope 单点解析
+// （resolveSessionIsolation，含过千成员的参数安全表达），这里每次请求取一次、
+// 透传给 session-asset 的各条查询。
 
 import type { PrismaClient } from '@prisma/client';
 import { runsRoot } from '@/lib/run/run-store';
+import { resolveSessionIsolation } from '@/lib/run/session-scope';
 import type { AssetItem, AssetKindFilter, AssetQuery, AssetSummary, RunAssetItem } from './types';
 import {
-  buildSessionScope,
   countSessions,
   enrichSessionItems,
   listSessionRows,
   sessionAggregates,
   type SessionRow,
+  type SessionScope,
 } from './session-asset';
 import { filterRunItems, listRunItems } from './run-asset';
 
@@ -39,6 +44,12 @@ export interface AssetListResult {
 type MergeEntry =
   | { type: 'session'; row: SessionRow; sortKey: string }
   | { type: 'run'; item: RunAssetItem; sortKey: string };
+
+/** run 成员隔离片段（run 域单点解释；每次列表请求现算——归属随 run 导入 /
+ *  删除变化，不做缓存，保证 run 目录的任何变化即时生效） */
+async function sessionScope(prisma: PrismaClient, runsHome: string): Promise<SessionScope> {
+  return (await resolveSessionIsolation(prisma, runsHome))?.where ?? null;
+}
 
 export async function queryAssetList(
   prisma: PrismaClient,
@@ -64,7 +75,7 @@ export async function queryAssetList(
     };
   }
 
-  const scope = await buildSessionScope(prisma, runsHome);
+  const scope = await sessionScope(prisma, runsHome);
 
   if (kind === 'session') {
     const rows = await listSessionRows(prisma, {
@@ -118,7 +129,7 @@ export async function queryAssetList(
 export async function assetSummary(prisma: PrismaClient, root?: string): Promise<AssetSummary> {
   const runsHome = root ?? runsRoot();
   const [scope, { items: runItems }] = await Promise.all([
-    buildSessionScope(prisma, runsHome),
+    sessionScope(prisma, runsHome),
     listRunItems({ root: runsHome, prisma }),
   ]);
   const aggregates = await sessionAggregates(prisma, scope);

@@ -93,7 +93,13 @@ export async function importLakeSession(sid: string, prisma: PrismaLike, remote?
     await patchXLakeColumns(mainJsonl, result.sessionId, prisma).catch(e => {
       impLog.warn('x_lake 补列失败（不阻塞导入）', { sid, error: e instanceof Error ? e.message : String(e) });
     });
-    const out = { ...result, ...(await readSessionType(prisma, result.sessionId)) };
+    // found 是 importSession 内部记账位，不外泄到 lake 导入响应
+    const out = {
+      sessionId: result.sessionId,
+      imported: result.imported,
+      query: result.query,
+      ...(await readSessionType(prisma, result.sessionId)),
+    };
     impLog.info('lake import done', { sid, recording, sessionId: result.sessionId, imported: result.imported, ms: Date.now() - startedAt });
     return out;
   } catch (e) {
