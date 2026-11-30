@@ -228,3 +228,28 @@ describe('统一资产列表：run 会话隔离回归（缺口修复）', () => 
     expect(data.total).toBe(0);
   });
 });
+
+describe('统一资产列表：隔离闸 NOT IN 分片（run 成员上千触发 P2029 回归）', () => {
+  // SQLite 单条语句绑定参数有上限：Prisma 对 IN 自动分片，NOT IN 否定过滤不分片
+  // → run 成员过千时 /api/observe/data 整条查询抛 P2029
+  it('buildExclusionScope：按片切 AND(NOT IN)，空集短路为 null', async () => {
+    const { buildExclusionScope, NOT_IN_CHUNK_SIZE } = await import('../../src/lib/collection/session-asset.ts');
+    expect(buildExclusionScope([])).toBeNull();
+    expect(buildExclusionScope(['a'])).toEqual({ AND: [{ id: { notIn: ['a'] } }] });
+    const ids = Array.from({ length: NOT_IN_CHUNK_SIZE * 2 + 7 }, (_, i) => `id_${i}`);
+    const scope = buildExclusionScope(ids)!;
+    expect(scope.AND).toHaveLength(3);
+    expect(scope.AND.map(c => c.id.notIn.length)).toEqual([NOT_IN_CHUNK_SIZE, NOT_IN_CHUNK_SIZE, 7]);
+    expect(scope.AND.flatMap(c => c.id.notIn)).toEqual(ids);
+  });
+
+  it('listSessionRows：排除 1300 个 id 不再 P2029，且过滤语义不变', async () => {
+    const { buildExclusionScope, listSessionRows } = await import('../../src/lib/collection/session-asset.ts');
+    const all = await listSessionRows(prisma, { q: 'cc-list' }, null);
+    const target = all.find(r => r.taskId === SID_A)!;
+    const fake = Array.from({ length: 1300 }, (_, i) => `ghost_excluded_${i}`);
+    const rows = await listSessionRows(prisma, { q: 'cc-list' }, buildExclusionScope([...fake, target.id]));
+    expect(rows.find(r => r.id === target.id)).toBeUndefined();
+    expect(rows.length).toBe(all.length - 1);
+  });
+});
