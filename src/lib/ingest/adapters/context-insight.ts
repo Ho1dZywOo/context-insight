@@ -24,6 +24,16 @@ export function detectContent(filePath: string): boolean | null {
   return tables.has('Session');
 }
 
+// 命名层：context_session_<taskId>（及存量前缀）件名即会话身份，与 registry
+// sniffFile 的前缀同源；后缀 .db/.sqlite/.sqlite3 均可。
+const CONTEXT_EXPORT_NAME_RE = /^(?:context|cannbot)_session_(.+)\.(?:db|sqlite3|sqlite)$/i;
+
+/** 文件路径 → 会话 id（SourceDescriptor.deriveSessionId 能力，身份轴）：
+ *  非 sid 命名的导出件身份来自件名，目录名只定位不冒充会话 id。 */
+export function deriveSessionId(filePath: string): string | null {
+  return CONTEXT_EXPORT_NAME_RE.exec(path.basename(filePath))?.[1] ?? null;
+}
+
 // 会话原始文件集（SourceDescriptor.listSessionFiles 能力实现）：导出件一整个
 // 文件就是该会话的原件（件内可含多行 Session，但文件本身不可拆）；文件不在
 // 盘上 → 空数组（有原件、已缺失）。

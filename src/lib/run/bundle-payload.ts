@@ -24,7 +24,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveSource } from '@/lib/ingest/adapters/registry';
+import { resolveSource, getSource } from '@/lib/ingest/adapters/registry';
 
 /** 会话目录后缀（lake 双记录布局的捕获位标记） */
 const NATIVE_SUFFIX = '.native';
@@ -52,6 +52,9 @@ export interface BundlePayloadFile {
 /** 会话正文 + 解析它所需的源类型（importSession 的 sourceType 实参） */
 export interface BundleSessionPayload extends BundlePayloadFile {
   sourceType: string;
+  /** 生效导入身份（与 manifest sessionId 对齐）：<sid> 同名文件 = 目录派生 sid；
+   *  容错认领的非 sid 命名件从件名解析（context_session_<taskId>.db → taskId） */
+  sid: string;
 }
 
 export interface BundleSessionEntry {
@@ -78,22 +81,27 @@ export function sessionDirToSid(dirName: string): string {
  * 定位会话目录内的正文文件。优先 <sid>.<ext>（lake 布局约定，文件名即会话
  * 身份）；目录内没有同名文件时，容错认领唯一一个可识别形态的文件——导出件
  * 按自身规范命名（context_session_<taskId>.db）而非按 sid 命名的场景。
- * 多个候选且无同名文件 = 身份不明，不认领。
+ * 多个候选且无同名文件 = 身份不明，不认领。只认文件不认子目录——同后缀的
+ * 子目录（如 <sid>.db/）会被认领成载荷并在导入时按目录 open 失败。
  */
 export function findSessionPayload(dir: string, sid: string): BundlePayloadFile | null {
-  let names: string[];
+  let dirents: fs.Dirent[];
   try {
-    names = fs.readdirSync(dir);
+    dirents = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
     return null;
+  }
+  const fileNames = new Set<string>();
+  for (const dirent of dirents) {
+    if (dirent.isFile()) fileNames.add(dirent.name);
   }
   for (const format of Object.keys(PAYLOAD_EXTENSIONS) as BundlePayloadFormat[]) {
     for (const ext of PAYLOAD_EXTENSIONS[format]) {
       const name = `${sid}${ext}`;
-      if (names.includes(name)) return { path: path.join(dir, name), format };
+      if (fileNames.has(name)) return { path: path.join(dir, name), format };
     }
   }
-  const candidates = names
+  const candidates = [...fileNames]
     .filter(name => payloadFormatOf(name) !== null)
     .sort();
   if (candidates.length !== 1) return null;
@@ -117,7 +125,21 @@ export function resolvePayloadSource(file: BundlePayloadFile): string {
 export function resolveSessionPayload(dir: string, sid: string): BundleSessionPayload | null {
   const file = findSessionPayload(dir, sid);
   if (!file) return null;
-  return { ...file, sourceType: resolvePayloadSource(file) };
+  const sourceType = resolvePayloadSource(file);
+  return { ...file, sourceType, sid: effectiveSessionId(file, sid, sourceType) };
+}
+
+/** 生效导入身份：<sid>.<ext> 同名文件沿用目录派生 sid；容错认领的非 sid 命名
+ *  件（context_session_<taskId>.db 等）身份来自件名——目录名只定位不冒充会话
+ *  id。源没有命名推导能力（deriveSessionId）时回落目录派生 sid。 */
+function effectiveSessionId(file: BundlePayloadFile, sid: string, sourceType: string): string {
+  const base = path.basename(file.path);
+  for (const exts of Object.values(PAYLOAD_EXTENSIONS)) {
+    for (const ext of exts) {
+      if (base === `${sid}${ext}`) return sid;
+    }
+  }
+  return getSource(sourceType)?.deriveSessionId?.(file.path) ?? sid;
 }
 
 /** 枚举 sessions/ 下的会话目录（只认目录，文件忽略），按 sid 排序保证导入序稳定 */
@@ -132,9 +154,12 @@ export function enumerateBundleSessions(sessionsDir: string): BundleSessionEntry
   for (const dirent of dirents) {
     if (!dirent.isDirectory()) continue;
     const dir = path.join(sessionsDir, dirent.name);
-    const sid = sessionDirToSid(dirent.name);
-    if (sid.length === 0) continue;
-    entries.push({ sid, dir, payload: resolveSessionPayload(dir, sid) });
+    const dirSid = sessionDirToSid(dirent.name);
+    if (dirSid.length === 0) continue;
+    const payload = resolveSessionPayload(dir, dirSid);
+    // 生效身份 = 载荷 sid（<sid> 命名时等于目录派生值；非 sid 命名件取自件
+    // 名），无载荷回落目录派生值——missingFile 定位仍按目录名。
+    entries.push({ sid: payload?.sid ?? dirSid, dir, payload });
   }
   return entries.sort((a, b) => a.sid.localeCompare(b.sid));
 }

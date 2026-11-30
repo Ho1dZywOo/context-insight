@@ -167,6 +167,7 @@ describe('会话枚举与排序（lake 双记录布局）', () => {
       path: path.join(BUNDLE, 'sessions/ses_mini_a.native/ses_mini_a.jsonl'),
       format: 'jsonl',
       sourceType: 'claude-jsonl',
+      sid: 'ses_mini_a',
     });
   });
 
@@ -615,6 +616,7 @@ describe('sqlite 载荷（opencode 切片库 / context-insight 导出件）', ()
       path: path.join(bundle, 'sessions', `${OC_SID}.native`, `${OC_SID}.db`),
       format: 'sqlite',
       sourceType: 'opencode-db',
+      sid: OC_SID,
     });
   });
 
@@ -701,12 +703,50 @@ describe('sqlite 载荷（opencode 切片库 / context-insight 导出件）', ()
     expect(await prisma.session.count({ where: { taskId: OC_SID } })).toBe(1);
   });
 
+  it('目录名与导出件名不符：身份取自件名，导入落 <taskId> 行、manifest 不误报缺失', async () => {
+    const bundle = fs.mkdtempSync(path.join(SQLITE_ROOT, 'mismatch-dir-'));
+    const dirName = 'ses_mismatch_dir';
+    const dir = path.join(bundle, 'sessions', `${dirName}.native`);
+    fs.mkdirSync(dir, { recursive: true });
+    const exportPath = path.join(dir, `context_session_${OC_SID}.db`);
+    await exportSession(OC_SID, exportPath, prisma, 'opencode');
+    writeManifest(bundle, 'mismatchpayload01', [{
+      id: 'M_MISMATCH', kind: 'session', name: 'mismatch-dir', startedAt: null, finishedAt: null,
+      sessionId: OC_SID, location: `sessions/${dirName}.native`,
+      annotation: { role: 'execute' },
+    }]);
+    const manifest = parseManifest(JSON.parse(fs.readFileSync(path.join(bundle, 'workflow.json'), 'utf-8')));
+
+    // 枚举：生效身份 = 件名解析的 taskId，而非目录名
+    const entries = enumerateBundleSessions(path.join(bundle, 'sessions'));
+    expect(entries).toHaveLength(1);
+    expect(entries[0].sid).toBe(OC_SID);
+    expect(entries[0].payload).toMatchObject({ sourceType: 'context-insight' });
+
+    // 全链：manifest 引用的会话不再误报「不在包内」，导入回既有 opencode 行
+    const state = freshState(manifest.id, bundle);
+    const root = path.join(TMP_ROOT, 'mismatch-payload');
+    await runImportJob(state, bundle, manifest, { prisma, root });
+    expect(state.failed).toBe(0);
+    expect(state.imported + state.existing).toBe(1);
+    expect(state.warnings.some(w => w.includes('不在包内'))).toBe(false);
+    expect(await prisma.session.count({ where: { taskId: OC_SID } })).toBe(1);
+    expect(await prisma.session.count({ where: { taskId: dirName } })).toBe(0);
+  });
+
   it('负向：目录内多个候选且无 <sid> 同名文件 → 身份不明不认领（missingFile）', () => {
     const bundle = fs.mkdtempSync(path.join(SQLITE_ROOT, 'ambiguous-'));
     const dir = path.join(bundle, 'sessions', `${OC_SID}.native`);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'a.db'), 'not sqlite');
     fs.writeFileSync(path.join(dir, 'b.jsonl'), '{}\n');
+    expect(resolveSessionPayload(dir, OC_SID)).toBeNull();
+  });
+
+  it('负向：会话目录内同后缀子目录（<sid>.db 目录）不误认领为载荷', () => {
+    const bundle = fs.mkdtempSync(path.join(SQLITE_ROOT, 'dir-as-db-'));
+    const dir = path.join(bundle, 'sessions', `${OC_SID}.native`);
+    fs.mkdirSync(path.join(dir, `${OC_SID}.db`), { recursive: true });
     expect(resolveSessionPayload(dir, OC_SID)).toBeNull();
   });
 });

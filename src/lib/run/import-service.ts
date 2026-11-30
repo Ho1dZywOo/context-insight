@@ -310,6 +310,20 @@ export async function runImportJob(
       // (taskId, framework) 唯一索引保证重导入幂等
       const { path: payloadPath, sourceType } = entry.payload;
       const result = await importSession(payloadPath, entry.sid, opts?.prisma, payloadPath, sourceType);
+      // 失败判定前置：先按 taskId 查落库行再记账——导入后无行 = 载荷不含该
+      // 会话（切片库缺该 sid 时适配器读到零条不报错），直接按失败登记、不碰
+      // imported/existing。记账后置避免「先加一并后减一回退」依赖隔步契约：
+      // imported=true 却未落行时会把 existing 减成负值、imported 多计。
+      let rows: Array<{ taskId: string; framework: string; sourcePath: string | null }> = [];
+      if (opts?.prisma) {
+        rows = await opts.prisma.session.findMany({
+          where: { taskId: entry.sid },
+          select: { taskId: true, framework: true, sourcePath: true },
+        });
+        if (rows.length === 0) {
+          throw new Error(`载荷内不含会话 ${entry.sid}（${sourceType}: ${payloadPath}）`);
+        }
+      }
       if (result.imported) {
         state.imported += 1;
       } else {
@@ -318,23 +332,11 @@ export async function runImportJob(
       // owned 收编：该 sid 下 sourcePath 落在包 sessions/ 内的行归本 run
       // （新导入行必然命中；重导入的既有行同样命中——但用户导入前自有的
       // 同 sid 会话 sourcePath 在包外，不收编、不隔离、不被级联删除）
-      if (opts?.prisma) {
-        const rows = await opts.prisma.session.findMany({
-          where: { taskId: entry.sid },
-          select: { taskId: true, framework: true, sourcePath: true },
-        });
-        // 导入后无落库行 = 载荷里没有这个会话（如切片库缺该 sid：适配器读
-        // 到零条不报错）。不能记成 existing——按失败登记，成员正文缺失可定位
-        if (rows.length === 0) {
-          state.existing -= 1;
-          throw new Error(`载荷内不含会话 ${entry.sid}（${sourceType}: ${payloadPath}）`);
-        }
-        for (const row of rows) {
-          // 路径边界：`sessions/` 旁的同名前缀目录（sessions-export/ 等）不得误收编——
-          // 必须是 sessionsDir 自身或其直接子路径（startsWith 前缀匹配会漏掉分隔符边界）
-          if (row.sourcePath && (row.sourcePath === sessionsDir || row.sourcePath.startsWith(sessionsDir + path.sep))) {
-            owned.set(ownedKey(row.taskId, row.framework), { sid: row.taskId, framework: row.framework });
-          }
+      for (const row of rows) {
+        // 路径边界：`sessions/` 旁的同名前缀目录（sessions-export/ 等）不得误收编——
+        // 必须是 sessionsDir 自身或其直接子路径（startsWith 前缀匹配会漏掉分隔符边界）
+        if (row.sourcePath && (row.sourcePath === sessionsDir || row.sourcePath.startsWith(sessionsDir + path.sep))) {
+          owned.set(ownedKey(row.taskId, row.framework), { sid: row.taskId, framework: row.framework });
         }
       }
     } catch (e) {
