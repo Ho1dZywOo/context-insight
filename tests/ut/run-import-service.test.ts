@@ -32,7 +32,7 @@ import { enumerateBundleSessions, resolveSessionPayload } from '@/lib/run/bundle
 import { materializeV1Fixture } from '../helpers/materialize-v1-fixture';
 import { exportSession } from '@/lib/ingest/export-service';
 import { readRun } from '@/lib/run/run-store';
-import { excludedSessionIds, deleteOwnedSessionRows } from '@/lib/run/session-scope';
+import { resolveSessionIsolation, deleteOwnedSessionRows } from '@/lib/run/session-scope';
 import { listSubagentSessions } from '@/lib/ingest/adapters/claude-jsonl';
 
 const BUNDLE = path.resolve(__dirname, './data/run/mini-bundle');
@@ -359,7 +359,8 @@ describe('Sessions 域隔离（ownedSessions sidecar，用户决策：run 会话
       data: { taskId: 'ses_mini_a', framework: 'custom-fw', sourcePath: '/home/user/own.jsonl' },
     });
     try {
-      const excluded = await excludedSessionIds(prisma, TMP_ROOT);
+      const isolation = await resolveSessionIsolation(prisma, TMP_ROOT);
+      const excluded = isolation?.rowIds ?? [];
       const rows = await prisma.session.findMany({
         where: { taskId: { in: ['ses_mini_a', 'ses_mini_b', 'ses_mini_c', 'ses_mini_unref'] } },
         select: { id: true, taskId: true, framework: true },
@@ -369,6 +370,9 @@ describe('Sessions 域隔离（ownedSessions sidecar，用户决策：run 会话
       for (const id of runOwnedIds) expect(excluded).toContain(id);
       expect(excluded).not.toContain(own.id);
       expect(excluded).toHaveLength(4);
+      // 隔离片段可直接并入 Session 查询（本用例库内 run 行 < 分片阈值，单片段）
+      expect(isolation?.size).toBe(4);
+      expect(await prisma.session.count({ where: isolation!.where })).toBe(await prisma.session.count() - 4);
     } finally {
       await prisma.session.delete({ where: { id: own.id } }).catch(() => {});
     }
@@ -382,7 +386,7 @@ describe('Sessions 域隔离（ownedSessions sidecar，用户决策：run 会话
       const stored = readRun('minidemo01', TMP_ROOT)!;
       const owned = stored.meta!.data.ownedSessions!;
       expect(owned.length).toBe(4);
-      const deleted = await deleteOwnedSessionRows(prisma, TMP_ROOT, owned);
+      const deleted = await deleteOwnedSessionRows(prisma, owned);
       expect(deleted).toBe(4);
       const remaining = await prisma.session.findMany({
         where: { taskId: { in: MINI_SIDS } },

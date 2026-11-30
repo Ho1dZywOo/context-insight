@@ -19,7 +19,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withRouteLog } from '@/lib/api-route';
 import { prisma } from '@/lib/db';
 import { logError, logInfo } from '@/lib/logger';
-import { deleteRun, readRun, runsRoot } from '@/lib/run/run-store';
+import { deleteRun, readRun } from '@/lib/run/run-store';
 import { recycleEntryFileName } from '@/lib/recycle';
 import { deleteOwnedSessionRows } from '@/lib/run/session-scope';
 import { buildViewModel } from '@/lib/run/view-model';
@@ -185,7 +185,7 @@ export const DELETE = withRouteLog(
       // 回收站条目名（确定性映射）：级联删除前会话已 best-effort 归档，前端
       // 据此引导用户到回收站手动恢复（run 目录不可撤销，会话行可恢复）
       const recycle = owned.map(o => recycleEntryFileName(o.sid, o.framework));
-      const deletedSessions = await deleteOwnedSessionRows(prisma, runsRoot(), owned);
+      const deletedSessions = await deleteOwnedSessionRows(prisma, owned);
       // 级联删除了本 run 的会话行 → 观测缓存单点失效：不失效则 60s 内重导
       // 同一 run 时作用域缓存仍捂着已删行 id，观测端点按 IN(死行) 静默查空
       invalidateObservationCaches();
