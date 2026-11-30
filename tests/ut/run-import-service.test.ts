@@ -597,7 +597,11 @@ describe('sqlite 载荷（opencode 切片库 / context-insight 导出件）', ()
     return dbPath;
   }
 
-  afterAll(() => {
+  afterAll(async () => {
+    // 本组用例经共享 prisma 落库（与文件内其它用例同一约定）：按 sid 清理，不残留到测试库
+    await prisma.session.deleteMany({
+      where: { taskId: { in: [OC_SID, 'ses_ocbundle01jsonl', GHOST_SID] } },
+    }).catch(() => { /* ignore */ });
     fs.rmSync(path.dirname(SRC_DB), { recursive: true, force: true });
   });
 
