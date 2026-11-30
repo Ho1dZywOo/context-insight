@@ -490,7 +490,7 @@ export async function importSession(
   prisma?: PrismaClient,
   sourcePath?: string,
   sourceType?: string
-): Promise<{ sessionId: string; imported: boolean; query: string | null }> {
+): Promise<{ sessionId: string; imported: boolean; query: string | null; found: boolean }> {
   const tImport = Date.now();
   impLog.info('session import start', { sid: sessionId, source: sourceType ?? 'opencode-db', path: dbPath });
   try {
@@ -509,7 +509,7 @@ async function importSessionInner(
   prisma?: PrismaClient,
   sourcePath?: string,
   sourceType?: string
-): Promise<{ sessionId: string; imported: boolean; query: string | null }> {
+): Promise<{ sessionId: string; imported: boolean; query: string | null; found: boolean }> {
   const client = prisma ?? new PrismaClient();
   const srcType = sourceType ?? 'opencode-db';
   const t0 = Date.now();
@@ -520,7 +520,7 @@ async function importSessionInner(
     try {
       sharedDb = new Database(dbPath, { readonly: true });
     } catch {
-      return { sessionId, imported: false, query: null };
+      return { sessionId, imported: false, query: null, found: false };
     }
   }
 
@@ -615,7 +615,7 @@ async function importSessionInner(
       if (srcType === 'claude-jsonl' && (fs.existsSync(dbPath) || fs.existsSync(`${dbPath}.7z`) || fs.existsSync(`${dbPath}.gz`))) {
         const placeholderRows = await client.session.findMany({ where: { taskId: sessionId } });
         const existing = placeholderRows.find(r => recordingClassOfSessionRow(r) === incomingRecordingClass);
-        if (existing) return { sessionId: existing.id, imported: false, query: existing.query ?? null };
+        if (existing) return { sessionId: existing.id, imported: false, query: existing.query ?? null, found: true };
         // 返回行 id（非 taskId 形参）：import-file route 以 findUnique({ id })
         // 取回，返回 taskId 会查不到 → 响应 framework/version 落 null（丢徽标）
         const created = await client.session.create({
@@ -627,9 +627,9 @@ async function importSessionInner(
             sourcePath,
           },
         });
-        return { sessionId: created.id, imported: true, query: null };
+        return { sessionId: created.id, imported: true, query: null, found: true };
       }
-      return { sessionId, imported: false, query: null };
+      return { sessionId, imported: false, query: null, found: false };
     }
 
     const t2 = Date.now();
@@ -858,7 +858,7 @@ async function importSessionInner(
       });
 
       impLog.info('merge path total', { sid: sessionId, ms: Date.now() - t5, overallMs: Date.now() - t0 });
-      return { sessionId: dedupResult.existingSessionId, imported: false, query: query };
+      return { sessionId: dedupResult.existingSessionId, imported: false, query: query, found: true };
     }
 
     // ── 新建 session 路径 ──
@@ -936,7 +936,7 @@ async function importSessionInner(
     }, { maxWait: 30000, timeout: 60000 });
 
     impLog.info('new path total', { sid: sessionId, ms: Date.now() - t6, overallMs: Date.now() - t0 });
-    return { sessionId: createdSessionId, imported: true, query: sessionQuery };
+    return { sessionId: createdSessionId, imported: true, query: sessionQuery, found: true };
   } finally {
     if (sharedDb) sharedDb.close();
     if (!prisma) await client.$disconnect();

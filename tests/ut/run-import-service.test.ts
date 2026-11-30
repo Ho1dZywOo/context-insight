@@ -688,6 +688,34 @@ describe('sqlite 载荷（opencode 切片库 / context-insight 导出件）', ()
     ]);
   });
 
+  it('切片库缺该 sid 且库内已有另一 framework 的同 sid 行：仍记 failed（不撞另一行）', async () => {
+    // 用户自有行：同 sid、不同 framework（原生/捕获双会话是多行一等形态）
+    const own = await prisma.session.create({
+      data: { taskId: GHOST_SID, framework: 'claude-code', sourcePath: '/home/user/ghost.jsonl' },
+    });
+    try {
+      const bundle = fs.mkdtempSync(path.join(SQLITE_ROOT, 'ghost-cross-'));
+      putSlice(bundle, GHOST_SID, OC_SID); // 库里只有 OC_SID，不含 GHOST_SID
+      writeManifest(bundle, 'ghostcrossfw01', [sessionMember('M_GHOSTX', GHOST_SID)]);
+      const manifest = parseManifest(JSON.parse(fs.readFileSync(path.join(bundle, 'workflow.json'), 'utf-8')));
+      const state = freshState(manifest.id, bundle);
+      await runImportJob(state, bundle, manifest, { prisma, root: path.join(TMP_ROOT, 'ghost-cross-fw') });
+
+      expect(state.step).toBe('done');
+      expect(state.failed).toBe(1);
+      expect(state.existing).toBe(0);
+      expect(state.imported).toBe(0);
+      // 自有行仍在（空切片不新建也不删），但不被误记成 existing
+      expect(await prisma.session.count({ where: { taskId: GHOST_SID } })).toBe(1);
+      const stored = readRun(manifest.id, path.join(TMP_ROOT, 'ghost-cross-fw'))!;
+      expect(stored.meta?.data.failures).toEqual([
+        expect.objectContaining({ sid: GHOST_SID, error: expect.stringContaining('载荷内不含会话') }),
+      ]);
+    } finally {
+      await prisma.session.delete({ where: { id: own.id } }).catch(() => {});
+    }
+  });
+
   it('context_session_<taskId>.db（非 sid 命名）：目录内唯一候选认领 + 内容纠偏到 context-insight', async () => {
     const bundle = fs.mkdtempSync(path.join(SQLITE_ROOT, 'export-'));
     const dir = path.join(bundle, 'sessions', `${OC_SID}.native`);
