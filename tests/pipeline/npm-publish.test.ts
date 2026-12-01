@@ -279,19 +279,29 @@ if (args[1].includes("@")) process.exit(1)
 process.stdout.write(JSON.stringify({ latest: "1.0.8", beta: "1.0.6-beta.1" }))
 `
 
+  // 用例自带一份版本为 1.0.8 的 package.json，不读仓库里的那份。原因：dry-run 工作流在跑
+  // 这组测试之前，已经把仓库 package.json 改写成下一个 beta 版本；用例若依赖它，期望值
+  // 就随「当前 latest 是几」漂移，而且测到的不再是「从 stable 基线算下一个 patch」。
   it("从 stable 基线生成下一个 patch 的 beta 版本", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "prepare-beta-version-"))
     fs.writeFileSync(path.join(tmp, "npm"), fakeNpm, { mode: 0o755 })
-    const result = spawnSync(process.execPath, ["scripts/release/prepare-beta-version.mjs", "--print"], {
-      cwd: PKG_DIR,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${tmp}${path.delimiter}${process.env.PATH ?? ""}`,
-        GITHUB_RUN_NUMBER: "777",
-        GITHUB_RUN_ATTEMPT: "2",
+    const root = path.join(tmp, "root")
+    fs.mkdirSync(root)
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "context-insight", version: "1.0.8" }))
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/release/prepare-beta-version.mjs", "--print", "--root", root],
+      {
+        cwd: PKG_DIR,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${tmp}${path.delimiter}${process.env.PATH ?? ""}`,
+          GITHUB_RUN_NUMBER: "777",
+          GITHUB_RUN_ATTEMPT: "2",
+        },
       },
-    })
+    )
     fs.rmSync(tmp, { recursive: true, force: true })
 
     expect(result.status, result.stderr).toBe(0)
