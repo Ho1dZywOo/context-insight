@@ -11,10 +11,11 @@
 // 原件按原格式打成一个 zip。两步——
 //   planSessionArchive  只看盘、不动盘：逐成员判「有原件出原件，没有出导出
 //                       db」（判定单点 resolveSessionFiles），算出归档布局与
-//                       清单。界面在用户点之前就能照实说「N 个会话按原文件、
-//                       M 个以导出 db 代替」。
-//   buildSessionArchive 落盘：原件逐文件流式入包（字节保真，已压缩形态原样
-//                       STORE）；没有原件的成员现场导出该会话的 db 并压成 7z。
+//                       清单。
+//   buildSessionArchive 落盘：照同一份计划执行，原件逐文件流式入包（字节保
+//                       真已压缩形态原样 STORE）；没有原件的成员现场导出该
+//                       会话的 db 并压成 7z。计划没有对外端点——界面不预先
+//                       展示它，清单随包落盘即是所见。
 // 归档布局 = bundle 布局的会话段（sessions/<sid>/<sid>.jsonl + subagents/…）
 // 加一份根级 export-manifest.json（记每个会话用的哪种载荷、每个文件的归档内路径）。
 // 不做的事：不从库里的归一化数据反推 jsonl（有损）；不把 run 的 workflow.json
@@ -33,8 +34,10 @@ import type { ObserveScope } from '@/lib/observe/scope';
 import { exportStem, sanitizeExportSegment, type DbExportNameInput } from '@/lib/observe/export-name';
 import { writeZip, zipMethodFor, type ZipSource } from '@/lib/zip-store';
 import type { SessionFileRole } from '@/lib/ingest/adapters/contract';
-import type { SessionArchiveKind } from '@/lib/observe/archive-plan';
 import type { PrismaClient } from '@prisma/client';
+
+/** 一个会话在归档里的载荷：originals = 源端原件原样；db = 导出 db（7z）代替 */
+export type SessionArchiveKind = 'originals' | 'db';
 
 /** 归档清单文件名（归档根）。不能叫 manifest.json / workflow.json——那是
  *  bundle 的锚文件名，出现在包根会让 bundle 导入与数据湖把它当 bundle。 */
@@ -105,8 +108,6 @@ export function archiveNameInput(plan: SessionArchivePlan): DbExportNameInput {
     ? { solo: true, runId: plan.runId, taskId: plan.name }
     : { solo: false, runId: plan.runId, runName: plan.name };
 }
-
-export { summarizeSessionArchive, type SessionArchivePlanSummary } from '@/lib/observe/archive-plan';
 
 export interface SessionArchiveBuild {
   path: string;

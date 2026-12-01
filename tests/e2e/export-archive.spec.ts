@@ -1,7 +1,8 @@
 // 工作台「导出 → 原始文件 (zip)」旅程（真实服务 + 真实库 + 真实盘上原件）：
 // 页头导出菜单点「原始文件 (zip)」→ 下载 context_session_*.zip → 7za 独立解包：
 // 原文件逐字节与盘上原件一致、包根 export-manifest.json 记明会话与文件；bundle
-// 形态下清单与 plan 端点逐成员对得上（谁有原件、谁用导出 db），全员成员都在包里。
+// 形态下清单的成员与语料清单（夹具 workflow.json）对得上，全员成员都在包里，
+// 且每个成员的载荷与清单所记的种类自洽（originals = 原件原样，db = 一个 .db.7z）。
 // 语料：solo = claude-sample（源文件 tests/ut/data/e2e/claude-sample.jsonl）；
 // bundle = minidemo01（三成员）。
 
@@ -9,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { expect, test, type Page } from "./fixtures";
-import { BASE_URL, CLAUDE_SAMPLE_SESSION_ID, E2E_RUN_ID, REPO_ROOT } from "./constants";
+import { BASE_URL, CLAUDE_SAMPLE_SESSION_ID, E2E_RUN_ID, MINI_BUNDLE_DIR, REPO_ROOT } from "./constants";
 import { RunWorkbenchPO } from "./support/pom/RunWorkbenchPO";
 import { stripFilePicker } from "./support/file-picker";
 // e2e 没有 @/ 别名：7za 的路径只能取自这唯一出处——发布包里的 7za 不带执行位，
@@ -19,26 +20,19 @@ import { sevenZipBin } from "../../src/lib/seven-zip-bin.ts";
 const SOLO_MAIN = `sessions/${CLAUDE_SAMPLE_SESSION_ID}/claude-sample.jsonl`;
 const SOLO_FIXTURE = path.join(REPO_ROOT, "tests/ut/data/e2e/claude-sample.jsonl");
 
-interface Plan {
-  name: string;
-  originals: number;
-  dbs: number;
-  fileCount: number;
-  bytes: number;
-  members: Array<{ taskId: string; kind: string; absentReason: string | null }>;
-}
-
 interface Manifest {
   format: string;
   run: { id: string; kind: string; name: string };
-  sessions: Array<{ taskId: string; kind: string; dir: string; files: Array<{ path: string; role: string }> }>;
+  sessions: Array<{ taskId: string; kind: "originals" | "db"; dir: string; files: Array<{ path: string; role: string }> }>;
 }
 
-const fetchPlan = async (runId: string): Promise<Plan> => {
-  const res = await fetch(`${BASE_URL}/api/observe/run/${encodeURIComponent(runId)}/export-archive/plan`);
-  expect(res.status).toBe(200);
-  return res.json() as Promise<Plan>;
-};
+/** minidemo01 的语料事实（直接读夹具，不经服务）：run 名取 workflow.json，
+ *  成员 = sessions/ 下的会话（未被引用的 *_unref 不是 run 成员）。 */
+const MINI_WORKFLOW = JSON.parse(fs.readFileSync(path.join(MINI_BUNDLE_DIR, "workflow.json"), "utf-8")) as { name: string };
+const MINI_MEMBERS = fs.readdirSync(path.join(MINI_BUNDLE_DIR, "sessions"))
+  .filter(d => d.endsWith(".native") && !d.includes("unref"))
+  .map(d => d.slice(0, -".native".length))
+  .sort();
 
 /** 菜单打开后点「原始文件」条目并捕获下载（菜单已开，不再点触发钮） */
 async function downloadArchive(page: Page, run: RunWorkbenchPO): Promise<{ file: string; suggested: string }> {
@@ -72,9 +66,6 @@ function extract(file: string): { dir: string; entries: string[] } {
 
 test.describe("工作台导出原始文件 (zip)", () => {
   test("solo：点「原始文件 (zip)」→ 下载 zip → 原文件逐字节一致 + 根级清单", async ({ page }) => {
-    const plan = await fetchPlan(`solo:${CLAUDE_SAMPLE_SESSION_ID}`);
-    expect(plan).toEqual(expect.objectContaining({ originals: 1, dbs: 0 }));
-
     await stripFilePicker(page);
     const run = new RunWorkbenchPO(page);
     await run.goto(`solo:${CLAUDE_SAMPLE_SESSION_ID}`);
@@ -87,7 +78,6 @@ test.describe("工作台导出原始文件 (zip)", () => {
     expect(entries[0]).toBe("export-manifest.json");
     expect(entries).toContain(SOLO_MAIN);
     expect(fs.readFileSync(path.join(dir, ...SOLO_MAIN.split("/"))).equals(fs.readFileSync(SOLO_FIXTURE))).toBe(true);
-    expect(entries.filter(e => e.startsWith(`sessions/${CLAUDE_SAMPLE_SESSION_ID}/`))).toHaveLength(plan.fileCount);
 
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "export-manifest.json"), "utf-8")) as Manifest;
     expect(manifest.format).toBe("session-archive");
@@ -97,11 +87,13 @@ test.describe("工作台导出原始文件 (zip)", () => {
       taskId: CLAUDE_SAMPLE_SESSION_ID, kind: "originals", dir: `sessions/${CLAUDE_SAMPLE_SESSION_ID}`,
     }));
     expect(manifest.sessions[0].files.find(f => f.role === "main")?.path).toBe(SOLO_MAIN);
+    // 包里该会话目录下的文件 = 清单所列文件，一个不多一个不少
+    const listed = manifest.sessions[0].files.map(f => f.path).sort();
+    expect(entries.filter(e => e.startsWith(`sessions/${CLAUDE_SAMPLE_SESSION_ID}/`))).toEqual(listed);
   });
 
-  test("bundle：清单与计划端点逐成员对得上，全员成员都进包", async ({ page }) => {
-    const plan = await fetchPlan(E2E_RUN_ID);
-    expect(plan.members).toHaveLength(3);
+  test("bundle：清单成员与语料清单一致、全员进包，每个成员的载荷与清单所记种类自洽", async ({ page }) => {
+    expect(MINI_MEMBERS).toHaveLength(3);
     await stripFilePicker(page);
     const run = new RunWorkbenchPO(page);
     await run.goto(E2E_RUN_ID);
@@ -110,12 +102,18 @@ test.describe("工作台导出原始文件 (zip)", () => {
     const { file } = await downloadArchive(page, run);
     const { dir, entries } = extract(file);
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "export-manifest.json"), "utf-8")) as Manifest;
-    // run 身份与计划端点同源（solo 取成员 taskId、bundle 取 run 名）
-    expect(manifest.run).toEqual({ id: E2E_RUN_ID, kind: "bundle", name: plan.name });
-    // 清单里的会话 = 计划里的全员成员，载荷种类逐个对得上
-    expect(manifest.sessions.map(s => [s.taskId, s.kind])).toEqual(plan.members.map(m => [m.taskId, m.kind]));
+    // run 身份：bundle 取语料清单里的 run 名
+    expect(manifest.run).toEqual({ id: E2E_RUN_ID, kind: "bundle", name: MINI_WORKFLOW.name });
+    // 清单里的会话 = 语料里的全员成员
+    expect(manifest.sessions.map(s => s.taskId).sort()).toEqual(MINI_MEMBERS);
+    // 清单所列文件全部在包里；载荷与种类自洽：originals 的文件不是导出 db，
+    // db 载荷恰好一个导出件（.db.7z）
     for (const session of manifest.sessions) {
+      expect(session.files.length).toBeGreaterThan(0);
       for (const f of session.files) expect(entries).toContain(f.path);
+      const dbExports = session.files.filter(f => f.path.endsWith(".db.7z"));
+      if (session.kind === "originals") expect(dbExports).toHaveLength(0);
+      else expect(dbExports).toHaveLength(1);
     }
   });
 });

@@ -174,7 +174,7 @@ jobs:
       - build
     if: inputs.mode == 'publish'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     environment: npm-release
     permissions:
       contents: write
@@ -234,4 +234,4 @@ jobs:
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
           DIST_TAG: ${{ inputs.dist_tag }}
-        run: node scripts/release/verify-registry.mjs --tag "$DIST_TAG" --version "$VERSION" --wait-seconds 300 --poll-seconds 30
+        run: node scripts/release/verify-registry.mjs --tag "$DIST_TAG" --version "$VERSION" --wait-seconds 900 --poll-seconds 30
