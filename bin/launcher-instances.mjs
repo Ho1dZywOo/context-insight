@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
-// This program is free software: you can redistribute and/or modify it under the terms of
+// This program is free software: you can redistribute it and/or modify it under the terms of
 // CANN Open Software License Agreement Version 2.0 (the "License").
 // Please refer to the License for details. You may not use this file except in compliance with the License.
 // THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
@@ -12,7 +12,9 @@
 // 归属键是数据目录，不是安装目录：一个安装目录可以服务多份数据目录（源码仓里
 // start.sh 起的实例、npx 缓存、开发时的多 HOME 隔离），按安装目录认领会误伤
 // 别的数据目录的实例。所以一个进程是自家的，当且仅当：
-//   形态对得上 且 至少一条数据目录证明：
+//   角色对得上 且 至少一条数据目录证明。角色按来源分层：record 的 next/agents 分列、
+//   端口属主与 http-identity 都是 next-server 的锚点（非 Linux 没有 /proc 也成立），
+//   只有全表扫描（Linux）才按形态推断：
 //     next-server —— data-dir 打开了本数据目录的库文件 / http-identity 服务端自报
 //                    身份属于本数据目录 / record 本数据目录的实例记录在案且端口吻合
 //     smart-agent —— record 本数据目录的记录在案 / adjacent 端口紧邻本数据目录的
@@ -73,42 +75,47 @@ export async function discoverOwn(ctx) {
     for (const pid of record.agents ?? []) if (Number.isInteger(pid)) recorded.agents.add(pid)
   }
 
-  // 候选池：形态对得上且存活的进程（依据在后面统一验证）
+  // 候选池：角色对得上且存活的进程（依据在后面统一验证）。角色由来源直接给出：
+  // record 的 next/agents 分列、端口属主、http-identity 都是 next-server 的锚点，
+  // 全表扫描（仅 Linux）才按形态推断——形态只是锦上添花的确认，不是归属前提。
   const candidates = new Map()
-  const consider = (pid, via) => {
+  const consider = (pid, role, via) => {
     if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid || isAlive(pid) === false) return
-    const shape = shapeOf(pid)
-    if (shape === 'unknown') return
-    const entry = candidates.get(pid) ?? { shape, via: new Set() }
+    const entry = candidates.get(pid) ?? { roles: new Set(), via: new Set() }
+    entry.roles.add(role)
     entry.via.add(via)
     candidates.set(pid, entry)
   }
-  // ① 记录里的候选 PID
-  for (const pid of recorded.next) consider(pid, 'record')
-  for (const pid of recorded.agents) consider(pid, 'record')
-  // ② 全表扫描（仅 Linux）：记录缺失 / 被覆盖也能把候选捞出来
-  for (const pid of listPids() ?? []) consider(pid, 'scan')
+  // ① 记录里的候选 PID（记录分列 next 与 agents，角色已知）
+  for (const pid of recorded.next) consider(pid, 'next', 'record')
+  for (const pid of recorded.agents) consider(pid, 'agent', 'record')
+  // ② 全表扫描（仅 Linux）：记录缺失 / 被覆盖也能把候选捞出来，按形态定角色
+  for (const pid of listPids() ?? []) {
+    const shape = shapeOf(pid)
+    if (shape === 'next-server') consider(pid, 'next', 'scan')
+    else if (shape === 'smart-agent') consider(pid, 'agent', 'scan')
+  }
   // ③ 端口属主 + 服务端自报身份（跨平台锚点）
   const byHttp = new Set()
   const ownPorts = new Set()
   for (const port of new Set([ctx.basePort, ...records.map((r) => r.port)])) {
     const owner = findPortOwnerPid(port)
-    if (owner) consider(owner, 'port-owner')
+    if (owner) consider(owner, 'next', 'port-owner')
     const identity = await fetchIdentity(port)
     if (!identityOfHome(identity, ctx)) continue
     ownPorts.add(port)
     const pid = owner ?? (Number.isInteger(identity.pid) ? identity.pid : null)
-    if (pid != null) { byHttp.add(pid); consider(pid, 'http-identity') }
+    if (pid != null) { byHttp.add(pid); consider(pid, 'next', 'http-identity') }
   }
 
   const details = new Map()
   for (const [pid, entry] of candidates) {
-    details.set(pid, { pid, port: pickPort(listeningPorts(pid)), cwd: readCwd(pid), opensDb: entry.shape === 'next-server' && opensDatabase(pid, ctx) })
+    details.set(pid, { pid, port: pickPort(listeningPorts(pid)), cwd: readCwd(pid), opensDb: entry.roles.has('next') && opensDatabase(pid, ctx) })
   }
 
   const nextServers = []
   for (const [pid, entry] of candidates) {
-    if (entry.shape !== 'next-server') continue
+    if (!entry.roles.has('next')) continue
     const detail = details.get(pid)
     const proof = []
     if (detail.opensDb) proof.push('data-dir')
@@ -123,7 +130,7 @@ export async function discoverOwn(ctx) {
   const serverPorts = new Set(nextServers.map((s) => s.port).filter(Number.isInteger))
   const agents = []
   for (const [pid, entry] of candidates) {
-    if (entry.shape !== 'smart-agent') continue
+    if (!entry.roles.has('agent')) continue
     const detail = details.get(pid)
     const belongsTo = serverPortOf(detail.port, serverPorts)
     const proof = []

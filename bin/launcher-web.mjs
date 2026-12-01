@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
-// This program is free software: you can redistribute and/or modify it under the terms of
+// This program is free software: you can redistribute it and/or modify it under the terms of
 // CANN Open Software License Agreement Version 2.0 (the "License").
 // Please refer to the License for details. You may not use this file except in compliance with the License.
 // THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
@@ -25,7 +25,7 @@ import { LauncherError, samePath, sleep } from './launcher-context.mjs'
 import { startControl } from './launcher-control.mjs'
 import { killProcesses, prepareStart, recycleRangeAgents } from './launcher-stop.mjs'
 import { removeRecord, saveRecord } from './launcher-records.mjs'
-import { listPids, readArgs, readCwd } from './launcher-proc.mjs'
+import { listProcesses, readCwd } from './launcher-proc.mjs'
 
 const require = createRequire(import.meta.url)
 const NEXT_BIN = /(^|\/)next(\/dist\/bin\/next|\.js)?$/
@@ -210,9 +210,8 @@ export async function waitForRunningBuild(ctx, instance, io, timeoutMs = 15 * 60
 /** 形态为 `node …/next build` 且工作目录是本包安装目录的进程。 */
 export function runningBuilds(ctx) {
   const builds = []
-  for (const pid of listPids() ?? []) {
+  for (const { pid, args } of listProcesses() ?? []) {
     if (pid === process.pid) continue
-    const args = readArgs(pid)
     if (!args?.includes('build') || !args.some((a) => NEXT_BIN.test(a))) continue
     if (samePath(readCwd(pid), ctx.pkgDir)) builds.push(pid)
   }

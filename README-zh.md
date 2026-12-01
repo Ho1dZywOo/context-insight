@@ -51,7 +51,6 @@ context-insight            # 首次：自动 build + migrate（约 30s-2min）�
 - 需 Node.js >= 22.14；国内网络可加 `--registry=https://registry.npmmirror.com`
 - 离线环境可用 tgz：`npm install -g ./context-insight-<版本>.tgz`
 - npm 12 及以上在安装时会提示 `install scripts blocked`（npm 默认不再运行依赖的安装脚本）。直接忽略，**不要**按提示加 `--allow-scripts` 重装——npm 给的那条提示对本包自己的脚本并不生效。首次运行 `context-insight` 时会自行补齐（生成 Prisma client 并下载引擎，需联网），这一次启动会慢一些，之后不受影响
-- 可写状态集中在 `~/.context-insight/`；默认端口 21025（占用自动顺延）
 - 可写状态集中在 `~/.context-insight/`；端口固定 21025，绝不静默顺延。多人服务器每人固定自己的端口：`export CONTEXT_INSIGHT_PORT=<端口>`（间隔 ≥5）
 - 同一数据目录只允许一个实例：已有实例在运行时再次启动会被拒绝，并报出运行中的端口与可用的 `--stop` / `-k` 命令
 - `ctxi --stop` 停掉本数据目录的全部实例——包括启动器被 `kill -9` 后残留的后台进程。只停能证明属于本数据目录的进程；端口上若是别的进程，报出它的 PID、不代杀

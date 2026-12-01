@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
-// This program is free software: you can redistribute and/or modify it under the terms of
+// This program is free software: you can redistribute it and/or modify it under the terms of
 // CANN Open Software License Agreement Version 2.0 (the "License").
 // Please refer to the License for details. You may not use this file except in compliance with the License.
 // THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
@@ -9,7 +9,8 @@
 
 // 进程观测层——启动器家族共用的唯一「怎么看一个进程」入口。
 // Linux 走 /proc（cmdline / cwd / 打开的文件 / 监听端口 / 端口属主，零子进程）；
-// 非 Linux 退 lsof（与 start.sh 同款回退）。取不到一律返回 null，绝不抛。
+// 非 Linux 退 lsof（cwd / 打开的文件 / 端口属主）与 ps（进程枚举 + 参数）。取不到
+// 一律返回 null，绝不抛。
 // 他人进程的 /proc/<pid>/fd 与 cwd 天然读不到（权限）——本层「取得到」本身就是
 // 「属于当前用户」的证明，上层据此做到结构性不越权。
 
@@ -43,6 +44,26 @@ export function listPids() {
 export function readArgs(pid) {
   if (!LINUX) return null
   try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean) } catch { return null }
+}
+
+/**
+ * 全部进程的 { pid, args }（跑构建检测等需要枚举逐进程参数的场景）。
+ * Linux 走 /proc；非 Linux 一次 ps 拿全（args 按空白切分，够形态 / 构建判断用）。
+ */
+export function listProcesses() {
+  if (LINUX) {
+    const pids = listPids()
+    if (!pids) return null
+    return pids.map((pid) => ({ pid, args: readArgs(pid) }))
+  }
+  const out = ps(['-axo', 'pid=,args='])
+  if (out == null) return null
+  const rows = []
+  for (const line of out.split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(.*)$/)
+    if (m) rows.push({ pid: Number(m[1]), args: m[2].split(/\s+/).filter(Boolean) })
+  }
+  return rows
 }
 
 /** 进程工作目录；取不到 → null。 */
@@ -135,5 +156,12 @@ function listenTable() {
 function lsof(args) {
   if (LINUX) return null
   const r = spawnSync('lsof', args, { encoding: 'utf8', timeout: 8000 })
+  return r.error || r.status !== 0 ? null : r.stdout
+}
+
+/** ps 调用（仅非 Linux）：ps 不在 / 失败 / 超时 → null。 */
+function ps(args) {
+  if (LINUX) return null
+  const r = spawnSync('ps', args, { encoding: 'utf8', timeout: 8000 })
   return r.error || r.status !== 0 ? null : r.stdout
 }

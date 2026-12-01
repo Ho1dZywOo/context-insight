@@ -53,7 +53,6 @@ context-insight            # first run: auto-build + migrate (~30s-2min), then s
 - Requires Node.js >= 22.14; mainland-China networks can add `--registry=https://registry.npmmirror.com`
 - Offline fallback: `npm install -g ./context-insight-<version>.tgz`
 - npm 12 and later print `install scripts blocked` during install (npm no longer runs dependency install scripts by default). Ignore it — do **not** re-install with `--allow-scripts`; the hint npm prints does not even unblock this package's own script. The first `context-insight` start completes the setup itself (Prisma client generation + engine download, needs network) and takes a little longer; later starts are unaffected.
-- Writable state lives in `~/.context-insight/`; default port 21025 (auto-increments if occupied)
 - Writable state lives in `~/.context-insight/`; fixed port 21025 — never silently drifts. On a shared server each user sets their own: `export CONTEXT_INSIGHT_PORT=<port>` (keep ≥5 apart)
 - One instance per data directory: starting while yours is already running is refused, with the running port and the `--stop` / `-k` commands to use
 - `ctxi --stop` stops every instance of your data directory — including leftovers after the launcher was `kill -9`'d. It only stops processes proven to belong to that data directory; anything else on the port is reported (with its PID) and left alone

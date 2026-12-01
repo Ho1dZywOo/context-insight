@@ -1,10 +1,10 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
-// This program is free software; you can redistribute and/or modify it under the terms and conditions of
+// This program is free software: you can redistribute it and/or modify it under the terms of
 // CANN Open Software License Agreement Version 2.0 (the "License").
 // Please refer to the License for details. You may not use this file except in compliance with the License.
 // THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
-// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
-// See the License in the root of the software repository for the full text of the License.
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
 
 /**
  * npm 全局启动器多人服务器行为 IT（bin/launcher-*.mjs，真实进程 / 真实 socket / 真实 /proc）。
@@ -123,7 +123,7 @@ async function listening(port: number): Promise<boolean> {
  */
 const NEXT_STUB = `
   const fs = require("node:fs"), http = require("node:http")
-  process.title = "next-server (v16.2.9)"
+  if (process.env.STUB_NO_TITLE !== "1") process.title = "next-server (v16.2.9)"
   if (process.env.STUB_DB) fs.openSync(process.env.STUB_DB, "a")
   if (process.env.STUB_IGNORE_TERM) process.on("SIGTERM", () => {})
   http.createServer((q, s) => {
@@ -135,7 +135,7 @@ const NEXT_STUB = `
     s.writeHead(404).end()
   }).listen(Number(process.env.STUB_PORT), "127.0.0.1")
 `
-interface StubOptions { port: number; cwd?: string; db?: string; identityHome?: string; ignoreTerm?: boolean }
+interface StubOptions { port: number; cwd?: string; db?: string; identityHome?: string; ignoreTerm?: boolean; noTitle?: boolean }
 
 async function stubNextServer(opts: StubOptions): Promise<ChildProcess> {
   const child = track(spawn(process.execPath, ["-e", NEXT_STUB], {
@@ -147,6 +147,7 @@ async function stubNextServer(opts: StubOptions): Promise<ChildProcess> {
       STUB_DB: opts.db ?? "",
       STUB_IDENTITY_HOME: opts.identityHome ?? "",
       STUB_IGNORE_TERM: opts.ignoreTerm ? "1" : "",
+      STUB_NO_TITLE: opts.noTitle ? "1" : "",
     },
   }))
   await eventuallyTrue(() => listening(opts.port), `next-server 桩监听 ${opts.port}`)
@@ -225,7 +226,7 @@ describe("ctxi --stop（归属证据模型：证明不了属于本数据目录�
   it("服务端自报身份是唯一证据时也认（安装目录已变更 / 非 Linux 无 /proc）", async () => {
     const home = mkHome()
     const base = await freeBase()
-    const server = await stubNextServer({ port: base, cwd: mkHome(), identityHome: home })
+    const server = await stubNextServer({ port: base, cwd: mkHome(), identityHome: home, noTitle: true })
 
     const r = runLauncher(["--stop"], home, base)
     expect(r.status, r.stderr).toBe(0)
