@@ -17,11 +17,11 @@
 //      路径：better-sqlite3 加载 → Prisma client 兜底生成（含引擎下载）→
 //      migrate deploy → next build → 起服务。
 //
-// 两种 npm 各跑一遍：
-//   host：构建机自带的 npm。
-//   12  ：临时装一份 npm@12。npm 12 起默认不运行依赖的安装脚本，包自带的
-//         postinstall（预生成 Prisma client）会被拦掉，首次启动全靠启动器兜底——
-//         这条路径只有用 npm 12 真装一遍才算验证过。
+// 两种 npm 各跑一遍，每一遍是一套完整的工具链（见 toolchain.mjs）：
+//   host：构建机自带的 npm，跑在流水线的 Node 上（包声明的最低支持版本）。
+//   12  ：临时装一份 npm@12，连同它要求的 Node。npm 12 起默认不运行依赖的安装脚本，
+//         包自带的 postinstall（预生成 Prisma client）会被拦掉，首次启动全靠启动器
+//         兜底——这条路径只有用 npm 12 真装一遍才算验证过。
 //
 // 用法：node scripts/release/smoke-install.mjs [artifactDir] [--npm-flavors host,12] [--no-launch]
 
@@ -32,6 +32,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { provisionToolchain } from './toolchain.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -82,26 +83,6 @@ function run(command, args, { cwd, env, timeout = 300_000, allowFailure = false 
     throw new Error(`${command} ${args.join(' ')} failed with exit ${result.status}\n${detail}`)
   }
   return result
-}
-
-/** 临时装一份指定大版本的 npm（用宿主 npm 装，缓存命中时几秒），返回其可执行文件路径。 */
-function provisionNpm(major, temp) {
-  const prefix = path.join(temp, `npm-${major}`)
-  fs.mkdirSync(prefix, { recursive: true })
-  const env = {
-    ...process.env,
-    npm_config_audit: 'false',
-    npm_config_fund: 'false',
-    npm_config_update_notifier: 'false',
-    npm_config_registry: 'https://registry.npmjs.org/',
-  }
-  run('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--no-package-lock', '--no-save', '--prefer-offline', `npm@${major}`], { env })
-  const bin = path.join(prefix, 'node_modules', '.bin', posix ? 'npm' : 'npm.cmd')
-  if (!fs.existsSync(bin)) throw new Error(`npm@${major} was installed but ${bin} is missing`)
-  const version = run(bin, ['--version'], { env }).stdout.trim()
-  if (!version.startsWith(`${major}.`)) throw new Error(`npm@${major} resolved to ${version}`)
-  console.log(`[release-smoke] provisioned npm ${version}`)
-  return bin
 }
 
 function freePort() {
@@ -171,7 +152,7 @@ async function launchSmoke(executable, { cwd, env, home, label }) {
   }
 }
 
-async function smoke(spec, npmBin, flavor) {
+async function smoke(spec, toolchain, flavor) {
   const artifact = path.join(artifactDir, `${spec.name}-${pkg.version}.tgz`)
   if (!fs.existsSync(artifact)) throw new Error(`missing artifact: ${artifact}`)
 
@@ -182,9 +163,11 @@ async function smoke(spec, npmBin, flavor) {
   fs.mkdirSync(home, { recursive: true })
 
   // 数据目录指到临时目录；HOME 只在「真实启动」时替换（见 launchEnv）——安装阶段沿用
-  // 构建机的 HOME，npm 走平时的缓存，否则每次发布都要冷缓存重下一千多个包
+  // 构建机的 HOME，npm 走平时的缓存，否则每次发布都要冷缓存重下一千多个包。
+  // PATH 来自这一遍的工具链：npm 12 那遍连 node 一起换（见 toolchain.mjs），启动器的
+  // #!/usr/bin/env node 与 npm 用的是同一个 Node。
   const env = {
-    ...process.env,
+    ...toolchain.env,
     npm_config_audit: 'false',
     npm_config_fund: 'false',
     npm_config_registry: 'https://registry.npmjs.org/',
@@ -197,7 +180,7 @@ async function smoke(spec, npmBin, flavor) {
   const label = `${spec.name}@${pkg.version} [npm ${flavor}]`
 
   try {
-    const installed = run(npmBin, ['install', '--global', '--prefix', prefix, artifact, '--no-audit', '--no-fund', '--no-package-lock', '--prefer-offline'], { cwd: temp, env })
+    const installed = run(toolchain.npmBin, ['install', '--global', '--prefix', prefix, artifact, '--no-audit', '--no-fund', '--no-package-lock', '--prefer-offline'], { cwd: temp, env })
     // npm 12 的「安装脚本被拦」提示原样留档：让人在发布日志里看见首次启动兜底是在什么前提下工作的
     const blocked = `${installed.stdout}${installed.stderr}`.split('\n').filter((line) => line.includes('install-scripts'))
     if (blocked.length) console.log(blocked.map((line) => `[release-smoke] ${line.trim()}`).join('\n'))
@@ -233,10 +216,12 @@ async function smoke(spec, npmBin, flavor) {
 
 for (const flavor of options.flavors) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), `release-smoke-npm-${flavor}-`))
-  let npmBin = posix ? 'npm' : 'npm.cmd'
-  if (flavor !== 'host') npmBin = provisionNpm(flavor, temp)
   try {
-    for (const spec of packages) await smoke(spec, npmBin, flavor)
+    const toolchain = flavor === 'host'
+      ? { npmBin: posix ? 'npm' : 'npm.cmd', env: process.env }
+      : await provisionToolchain(flavor, temp, process.env)
+    if (flavor !== 'host') console.log(`[release-smoke] ${toolchain.note}`)
+    for (const spec of packages) await smoke(spec, toolchain, flavor)
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })
   }

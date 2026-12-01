@@ -20,6 +20,7 @@
 
 import { describe, it, expect } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import { createServer } from "node:http"
 import os from "node:os"
@@ -27,6 +28,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { VERSION } from "../../src/lib/version"
 import { BRAND_NAME } from "../../src/lib/branding"
+import { distPlatform, pickNodeRelease, verifySha256 } from "../../scripts/release/toolchain.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PKG_DIR = path.resolve(__dirname, "../..")
@@ -439,4 +441,43 @@ for (const [command, output] of Object.entries(commands)) {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   }, 15_000)
+})
+
+describe("release toolchain", () => {
+  const index = [
+    { version: "v26.1.0", files: ["linux-x64", "darwin-arm64"] },
+    { version: "v24.21.1", files: ["linux-x64", "darwin-arm64"] },
+    { version: "v22.23.5", files: ["linux-x64", "darwin-arm64"] },
+    { version: "v22.14.0", files: ["linux-x64", "darwin-arm64"] },
+    { version: "v25.0.0", files: ["linux-x64"] },
+    { version: "v22.24.0-rc.1", files: ["linux-x64"] },
+    { version: "v23.0.0", files: [] },
+  ]
+  const npm12 = "^22.22.2 || ^24.15.0 || >=26.0.0"
+
+  it("宿主 Node 同一大版本里有满足的就取那条线最新的", () => {
+    expect(pickNodeRelease(npm12, { index, platform: "linux-x64", hostVersion: "v22.14.0" })?.version).toBe("v22.23.5")
+    expect(pickNodeRelease(npm12, { index, platform: "linux-x64", hostVersion: "v24.1.0" })?.version).toBe("v24.21.1")
+  })
+
+  it("同线没有才看其他大版本，取最新；预发布版与没有本平台包的都不算", () => {
+    expect(pickNodeRelease(npm12, { index, platform: "linux-x64", hostVersion: "v20.19.0" })?.version).toBe("v26.1.0")
+    expect(pickNodeRelease(npm12, { index, platform: "linux-arm64", hostVersion: "v22.14.0" })).toBeNull()
+    expect(pickNodeRelease(">=30", { index, platform: "linux-x64", hostVersion: "v22.14.0" })).toBeNull()
+  })
+
+  it("下载文件按 SHASUMS256.txt 核对，不符或缺项都拒绝", () => {
+    const content = Buffer.from("tarball bytes")
+    const digest = createHash("sha256").update(content).digest("hex")
+    const shasums = `${digest}  node-v22.23.5-linux-x64.tar.gz\n${"0".repeat(64)}  node-v22.23.5-darwin-arm64.tar.gz\n`
+    expect(verifySha256(content, shasums, "node-v22.23.5-linux-x64.tar.gz")).toBe(digest)
+    expect(() => verifySha256(Buffer.from("other"), shasums, "node-v22.23.5-linux-x64.tar.gz")).toThrow(/sha256 mismatch/)
+    expect(() => verifySha256(content, shasums, "node-v9.0.0-linux-x64.tar.gz")).toThrow(/not listed in SHASUMS256.txt/)
+  })
+
+  it("没有官方构建的平台直接说清，而不是装到一半失败", () => {
+    expect(distPlatform("linux", "x64")).toBe("linux-x64")
+    expect(distPlatform("darwin", "arm64")).toBe("darwin-arm64")
+    expect(() => distPlatform("win32", "x64")).toThrow(/no official Node build for win32-x64/)
+  })
 })
