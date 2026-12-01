@@ -14,11 +14,11 @@
 // 之后统一做候选区间 smart-agent 清理与记录整理。绝不盲杀：占端口的若不是自家
 // 实例，报清它是谁（另一个数据目录的 insight 实例 / 无关进程）并给出处置命令。
 
-import { isSmartAgent, isTcpFree } from './ports.mjs'
+import { isTcpFree } from './ports.mjs'
 import { LauncherError, sleep } from './launcher-context.mjs'
 import { queryLauncher, reclaimStaleEndpoint, request } from './launcher-control.mjs'
 import { fetchIdentity, identityOfHome } from './launcher-identity.mjs'
-import { AGENT_PORT_SPAN, IS_LINUX, describeEvidence, discoverOwn, inAgentRange, shapeOf } from './launcher-instances.mjs'
+import { describeEvidence, discoverOwn, inAgentRange, shapeOf } from './launcher-instances.mjs'
 import { findPortOwnerPid, isAlive } from './launcher-proc.mjs'
 import { removeRecord } from './launcher-records.mjs'
 
@@ -119,31 +119,17 @@ export async function prepareStart(ctx, { killExisting, io }) {
 
 /**
  * 候选区间内自家的 smart-agent 清理（next 启动前的恒 clean 与 --stop 收尾共用）。
- * Linux 有 /proc：只认 discoverOwn 证明了属于本数据目录的；非 Linux 无 /proc：退
- * /health 服务身份 + 属主定位，定位不到属主（可能是他人的）就避让。
+ * 只认 discoverOwn 证明了属于本数据目录的（record / adjacent）：非 Linux 没有 /proc
+ * 全表扫描，agent 候选由 discoverOwn 里「候选区间端口上的 smart-agent 应答」补上，
+ * 击杀仍走 record / adjacent 证明——定位得到 pid 但证明不了的一律不杀。
  */
 export async function recycleRangeAgents(ctx, basePorts, io, skip = new Set()) {
   let killed = 0
-  if (IS_LINUX) {
-    const { agents } = await discoverOwn(ctx)
-    for (const agent of agents) {
-      if (skip.has(agent.pid) || !inAgentRange(agent.port, basePorts)) continue
-      io.log(`回收候选区间的 smart-agent (port ${agent.port}, PID ${agent.pid})`)
-      if (await killProcesses([{ pid: agent.pid, group: true }], 'smart-agent', io)) killed++
-    }
-    return killed
-  }
-  for (const base of basePorts) {
-    for (let port = base + 1; port <= base + AGENT_PORT_SPAN; port++) {
-      if (!(await isSmartAgent(port))) continue
-      const pid = findPortOwnerPid(port)
-      if (pid && pid !== process.pid) {
-        io.log(`回收候选区间的 smart-agent (port ${port}, PID ${pid})`)
-        if (await killProcesses([{ pid, group: true }], 'smart-agent', io)) killed++
-      } else {
-        io.warn(`端口 ${port} 有 smart-agent 应答但定位不到属主（可能是他人的）—— 避让`)
-      }
-    }
+  const { agents } = await discoverOwn(ctx)
+  for (const agent of agents) {
+    if (skip.has(agent.pid) || !inAgentRange(agent.port, basePorts)) continue
+    io.log(`回收候选区间的 smart-agent (port ${agent.port}, PID ${agent.pid})`)
+    if (await killProcesses([{ pid: agent.pid, group: true }], 'smart-agent', io)) killed++
   }
   return killed
 }

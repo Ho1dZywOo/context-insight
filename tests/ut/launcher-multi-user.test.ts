@@ -90,6 +90,17 @@ function isDead(pid: number | undefined): boolean {
   try { process.kill(pid, 0); return false } catch { return true }
 }
 
+/** 进程确实还活着（非僵尸）：signal 0 可达，且（Linux）状态不是 Z。 */
+function isAliveProcess(pid: number | undefined): boolean {
+  if (!pid) return false
+  try { process.kill(pid, 0) } catch { return false }
+  if (!fs.existsSync("/proc")) return true
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z"
+  } catch { return false }
+}
+
 /** 轮询等进程消失：spawnSync 期间测试进程收不到 SIGCHLD，被杀子进程会先以僵尸态存在。 */
 async function eventuallyDead(pid: number | undefined, ms = 8000): Promise<boolean> {
   const deadline = Date.now() + ms
@@ -258,6 +269,29 @@ describe("ctxi --stop（归属证据模型：证明不了属于本数据目录�
     expect(isDead(agent.pid)).toBe(false)
   })
 
+  it("记录里 next 指向的进程不监听端口 → 只凭记录不杀（PID 复用后不误杀无关进程）", async () => {
+    const home = mkHome()
+    const base = await freeBase()
+    // 普通进程：不监听端口、不开库、cwd 也不在本包（PID 回绕后被分给它的典型形态）
+    const sleeper = track(spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: mkHome(), stdio: "ignore" }))
+    writeRecord(home, base, sleeper.pid!, [])
+
+    const r = runLauncher(["--stop"], home, base)
+    expect(r.status, r.stderr).toBe(0)
+    expect(isAliveProcess(sleeper.pid)).toBe(true)
+  })
+
+  it("记录里 agents 指向的进程不监听端口 → 只凭记录不杀（组杀也不落到无关进程头上）", async () => {
+    const home = mkHome()
+    const base = await freeBase()
+    const sleeper = track(spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: mkHome(), stdio: "ignore" }))
+    writeRecord(home, base, 999999, [sleeper.pid!])
+
+    const r = runLauncher(["--stop"], home, base)
+    expect(r.status, r.stderr).toBe(0)
+    expect(isAliveProcess(sleeper.pid)).toBe(true)
+  })
+
   it("SIGTERM 无效的 next-server 升级 SIGKILL", async () => {
     const home = mkHome()
     const base = await freeBase()
@@ -353,5 +387,10 @@ describe("源断言（回归锁）", () => {
     expect(src).toContain("proof.push('http-identity')")
     expect(src).toContain("if (proof.length === 0) continue")
     expect(src).not.toMatch(/proof\.push\('install-dir'\)/)
+  })
+
+  it("非 Linux 回收区间 agent 也走证据模型，不按端口应答直接击杀", () => {
+    expect(binSource("launcher-stop.mjs")).not.toContain("isSmartAgent")
+    expect(binSource("launcher-instances.mjs")).toContain("'smart-port'")
   })
 })

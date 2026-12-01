@@ -17,8 +17,9 @@
 //   只有全表扫描（Linux）才按形态推断：
 //     next-server —— data-dir 打开了本数据目录的库文件 / http-identity 服务端自报
 //                    身份属于本数据目录 / record 本数据目录的实例记录在案且端口吻合
-//     smart-agent —— record 本数据目录的记录在案 / adjacent 端口紧邻本数据目录的
-//                    next-server（一个实例的 agent 只落在它端口后面 3 个里）
+//     smart-agent —— record 本数据目录的实例记录在案且端口在候选区间 / adjacent
+//                    端口紧邻本数据目录的 next-server（一个实例的 agent 只落在它
+//                    端口后面 3 个里）
 // 工作目录是本包安装目录（install-dir）只是旁证，单独不足以归属。
 // 旧版只认单槽位 PID 文件：记录缺失或被覆盖就认不出占端口的自家实例——kill -9
 // 后 --stop 停不掉的病根。现在记录只是三条证明之一，候选一律重新验证。
@@ -31,6 +32,7 @@ import { samePath } from './launcher-context.mjs'
 import { fetchIdentity, identityOfHome } from './launcher-identity.mjs'
 import { findPortOwnerPid, isAlive, listPids, listeningPorts, readArgs, readCwd, readOpenFiles } from './launcher-proc.mjs'
 import { listRecords } from './launcher-records.mjs'
+import { isSmartAgent } from './ports.mjs'
 
 /** smart-agent 端口候选区间长度：一个实例的 agent 落在它端口后面这 3 个里。 */
 export const AGENT_PORT_SPAN = 3
@@ -107,6 +109,18 @@ export async function discoverOwn(ctx) {
     const pid = owner ?? (Number.isInteger(identity.pid) ? identity.pid : null)
     if (pid != null) { byHttp.add(pid); consider(pid, 'next', 'http-identity') }
   }
+  // ④ 非 Linux 没有 /proc 全表扫描：候选区间端口上的 smart-agent 应答也是 agent 的
+  // 候选来源（findPortOwnerPid 定位属主 pid）。它与 record / adjacent 一样只是候选，
+  // 击杀仍走下方证据模型——答了 /health 但证明不了归属的一律不杀。
+  if (!IS_LINUX) {
+    for (const base of new Set([ctx.basePort, ...records.map((r) => r.port)])) {
+      for (let port = base + 1; port <= base + AGENT_PORT_SPAN; port++) {
+        if (!(await isSmartAgent(port))) continue
+        const owner = findPortOwnerPid(port)
+        if (owner) consider(owner, 'agent', 'smart-port')
+      }
+    }
+  }
 
   const details = new Map()
   for (const [pid, entry] of candidates) {
@@ -121,7 +135,7 @@ export async function discoverOwn(ctx) {
     if (detail.opensDb) proof.push('data-dir')
     if (byHttp.has(pid)) proof.push('http-identity')
     const record = records.find((r) => r.next === pid)
-    if (record && (record.port == null || detail.port == null || detail.port === record.port)) proof.push('record')
+    if (record && detail.port === record.port) proof.push('record')
     if (proof.length === 0) continue
     nextServers.push({ ...detail, evidence: [...proof, ...(samePath(detail.cwd, ctx.pkgDir) ? ['install-dir'] : [])] })
   }
@@ -136,7 +150,7 @@ export async function discoverOwn(ctx) {
     const proof = []
     if (belongsTo != null) proof.push('adjacent')
     const record = records.find((r) => (r.agents ?? []).includes(pid))
-    if (record && (record.port == null || detail.port == null || inRange(detail.port, record.port))) proof.push('record')
+    if (record && inRange(detail.port, record.port)) proof.push('record')
     if (proof.length === 0) continue
     agents.push({ ...detail, opensDb: false, evidence: [...proof, ...(samePath(detail.cwd, path.join(ctx.pkgDir, 'smart-agent')) ? ['install-dir'] : [])], belongsTo })
   }
