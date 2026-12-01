@@ -52,6 +52,7 @@ context-insight            # first run: auto-build + migrate (~30s-2min), then s
 
 - Requires Node.js >= 22.14; mainland-China networks can add `--registry=https://registry.npmmirror.com`
 - Offline fallback: `npm install -g ./context-insight-<version>.tgz`
+- npm 12 and later print `install scripts blocked` during install (npm no longer runs dependency install scripts by default). Ignore it — do **not** re-install with `--allow-scripts`; the hint npm prints does not even unblock this package's own script. The first `context-insight` start completes the setup itself (Prisma client generation + engine download, needs network) and takes a little longer; later starts are unaffected.
 - Writable state lives in `~/.context-insight/`; default port 21025 (auto-increments if occupied)
 - CLI subcommands pass through: `context-insight upload --file … --list` / `sessions`; short alias `ctxi`
 - Python 3 optional (starts the smart-agent analysis backend when present)

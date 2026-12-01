@@ -377,9 +377,24 @@ function ensureNative() {
 function ensurePrismaClient() {
   try {
     require('@prisma/client')
+    return
   } catch {
-    log('@prisma/client 未生成，运行 prisma generate...')
-    runPrisma(['generate'])
+    // 未生成：下面补齐
+  }
+  // 走到这里最常见的原因是 npm 12 及以上：安装时默认不运行依赖的安装脚本，
+  // 包自带的 postinstall（预生成 Prisma client、下载引擎）被拦掉，只留一条警告。
+  // 这不是故障——首次启动在这里补齐，之后不再发生。
+  log('Prisma client 未生成，首次启动补齐（prisma generate；需联网下载引擎，约 40MB）...')
+  log('  npm 12 及以上安装时不运行安装脚本，这一步会挪到首次启动，属正常现象')
+  const r = spawnSync(process.execPath, [prismaBin(), 'generate'], {
+    cwd: PKG_DIR,
+    stdio: 'inherit',
+    env: { ...process.env, DATABASE_URL: process.env.DATABASE_URL },
+  })
+  if (r.status !== 0) {
+    console.error('[ctxi] prisma generate 失败。最常见的原因是离线（引擎要从 binaries.prisma.sh 下载）。')
+    console.error('[ctxi]   联网后重新运行即可，无需重装。')
+    process.exit(r.status ?? 1)
   }
 }
 

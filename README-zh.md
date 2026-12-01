@@ -48,8 +48,9 @@ npm install -g context-insight
 context-insight            # 首次：自动 build + migrate（约 30s-2min），随后启动 + 开浏览器
 ```
 
-- 需 Node.js >= 22.12；国内网络可加 `--registry=https://registry.npmmirror.com`
+- 需 Node.js >= 22.14；国内网络可加 `--registry=https://registry.npmmirror.com`
 - 离线环境可用 tgz：`npm install -g ./context-insight-<版本>.tgz`
+- npm 12 及以上在安装时会提示 `install scripts blocked`（npm 默认不再运行依赖的安装脚本）。直接忽略，**不要**按提示加 `--allow-scripts` 重装——npm 给的那条提示对本包自己的脚本并不生效。首次运行 `context-insight` 时会自行补齐（生成 Prisma client 并下载引擎，需联网），这一次启动会慢一些，之后不受影响
 - 可写状态集中在 `~/.context-insight/`；默认端口 21025（占用自动顺延）
 - CLI 子命令直接透传：`context-insight upload --file … --list` / `sessions`；短别名 `ctxi`
 - Python 3 可选（存在则启动 smart-agent 分析后端，缺失静默降级）
@@ -71,7 +72,7 @@ context-insight            # 首次：自动 build + migrate（约 30s-2min）�
 ./start.sh -d           # dev 模式（改源码热重载时用）
 ```
 
-- 需 Node.js >= 22.12；`./start.sh` 同时安装 cpx 捕获命令（详见 `../cpx/README.md`）
+- 需 Node.js >= 22.14；`./start.sh` 同时安装 cpx 捕获命令（详见 `../cpx/README.md`）
 - `npm run build` 会先停掉本仓运行中的服务器（构建重写 `.next` 后，存活实例会新旧代码混跑）；构建后用 `./start.sh` 重启
 - 浏览器打开 `http://localhost:21025`
 

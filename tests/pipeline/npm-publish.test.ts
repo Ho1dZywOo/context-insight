@@ -231,6 +231,35 @@ describe("release registry verification workflow", () => {
 
 })
 
+describe("release install smoke", () => {
+  const runSmoke = (args: string[]) =>
+    spawnSync(process.execPath, ["scripts/release/smoke-install.mjs", ...args], { cwd: PKG_DIR, encoding: "utf8", timeout: 60_000 })
+
+  it("两种 npm 各跑一遍是默认行为：dry-run 与 publish 都经 release:verify 走到冒烟", () => {
+    const dryRun = fs.readFileSync(path.join(PKG_DIR, ".github/workflows/release-dry-run.yml"), "utf8")
+    const prepareAt = dryRun.indexOf("run: npm run release:prepare")
+    const verifyAt = dryRun.indexOf("run: npm run release:verify")
+    expect(prepareAt).toBeGreaterThan(-1)
+    expect(verifyAt).toBeGreaterThan(prepareAt)
+    const publish = fs.readFileSync(path.join(PKG_DIR, ".github/workflows/release-publish.yml"), "utf8")
+    expect(publish).toContain("run: npm run release:verify")
+    const pkgScripts = JSON.parse(fs.readFileSync(path.join(PKG_DIR, "package.json"), "utf8")).scripts
+    expect(pkgScripts["release:verify"]).toContain("smoke-install.mjs")
+  })
+
+  it("npm 版本与未知选项在动手之前就被拒绝，错误说清用法", () => {
+    const flavor = runSmoke(["--npm-flavors", "host,bogus"])
+    expect(flavor.status).not.toBe(0)
+    expect(flavor.stderr).toContain('unknown npm flavor: bogus (expected "host" or a major version like "12")')
+    const option = runSmoke(["--nope"])
+    expect(option.status).not.toBe(0)
+    expect(option.stderr).toContain("unknown option: --nope")
+    const missing = runSmoke(["--npm-flavors"])
+    expect(missing.status).not.toBe(0)
+    expect(missing.stderr).toContain("--npm-flavors needs a value")
+  })
+})
+
 describe("automatic beta version", () => {
   const fakeNpm = `#!/usr/bin/env node
 const args = process.argv.slice(2)

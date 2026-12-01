@@ -10,9 +10,12 @@
 // automatically. Without this, a `node` bump silently breaks every test that
 // touches better-sqlite3 — they fail with "Module did not self-register" /
 // "NODE_MODULE_VERSION mismatch", which is hard to diagnose from the test
-// output. A missing binary ("Could not locate the bindings file") hits fresh
-// installs too: npm ≥12 blocks dependency install scripts unless allowlisted,
-// so the build step never runs. Run via the `pretest` hook.
+// output. A missing binary ("Could not locate the bindings file") is NOT a
+// npm ≥12 install-script problem: better-sqlite3 13.x ships its prebuilt
+// binaries inside the package and declares no install script at all (verified
+// against npm 12.2.3 — the package never appears in the blocked list). It
+// means a broken install or a platform without a prebuild; the slow path below
+// still applies. Run via the `pretest` hook.
 //
 // Fast path (binary fresh): one smoke-test load per module, ~tens of ms.
 // Slow path (binary stale/missing): `npm rebuild <mod>`, then re-probe in a
