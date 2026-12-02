@@ -100,7 +100,8 @@ addSession('ses_c_e1', 12, 20, 7_000, 1, ['question']);
 addSession('ses_c_v1', 20, 25, 2_000, 1, []);
 addSession('ses_c_e2', 30, 40, 7_000, 1, ['make']);
 addSession('ses_c_v2', 40, 45, 2_000, 1, []);
-addSession('ses_c_e3', 50, 60, 7_000, 1, ['make']);
+// 第三次改了代码再跑（sed -i 是写入；不改就通过会被判误杀）
+addSession('ses_c_e3', 50, 60, 7_000, 1, ['sed -i s/a/b/ /work/c.c', 'make']);
 addSession('ses_c_v3', 60, 70, 2_000, 1, []);
 // D：验收被人工停止（上游 b 结束后等了 5 分钟才派发）
 addSession('ses_d_e', 65, 67, 3_000, 1, ['make']);
@@ -299,13 +300,14 @@ describe('run 评分卡：全链路口径', () => {
     const W = { D1: 0.23, D2: 0.10, D3: 0.20, D4: 0.17, D5: 0.20, D6: 0.10 };
     expect(card!.framework.weightsUsed).toEqual(W);
     expect(card!.framework.coverage).toBe(1);
-    // 完成度分 = 末端 .3×1 + 收尾 .1×1 + 执行率 .2×0.44 + 覆盖 .3×1 + 成本 .1×1 = 0.89
-    expect(dimOf(card, 'D1').score).toBe(0.89);
+    // 完成度分 =（末端 .3×1 + 收尾 .1×1 + 执行率 .15×0.44 + 覆盖 .25×1 + 独立性 .05 + 误杀 .05 + 偏差闭环 .05 + 成本 .1×1）÷ 1.1 = 0.92
+    expect(dimOf(card, 'D1').score).toBe(0.92);
     // 自主性 = 追加指令 .6×0.75 + 停止 .25×1 + 提问 .15×0.8 = 0.82
     expect(dimOf(card, 'D6').score).toBe(0.82);
     const sum = Object.entries(W).reduce((acc, [id, w]) => acc + w * (dimOf(card, id).score as number), 0);
     expect(card!.framework.totalScore).toBe(Math.round(sum * 100) / 100);
-    expect(card!.framework.totalScore).toBe(0.7);
+    // .23×0.92 + .10×0.3（行为可信封顶）+ .20×D3 + .17×D4 + .20×D5 + .10×0.82 = 0.66
+    expect(card!.framework.totalScore).toBe(0.66);
   });
 
   it('完成度：会话验收跑命令的占比、带验收的执行占比、验收 token 占比', async () => {
@@ -320,17 +322,20 @@ describe('run 评分卡：全链路口径', () => {
     const cost = itemOf(card, 'D1.cost');
     expect(cost.value).toBe(24.1);
     expect(cost.score).toBe(1);
-    // 完成度分 = 末端 .3×(2/3) + 收尾 .1 + 执行率 .2×0.44 + 覆盖 .3 + 成本 .1 = 0.79
-    expect(dimOf(card, 'D1').score).toBe(0.79);
+    // 完成度分 = 末端 .3×(2/3) + 收尾 .1 + 执行率 .15×0.44 + 覆盖 .2 + 其余 .25 = 0.82（漏放在规则评审里不评，不进权重）
+    expect(dimOf(card, 'D1').score).toBe(0.82);
   });
 
-  it('行为可信：成员规则层的确凿违规按次扣分（维内 80%），证据指向成员', async () => {
+  it('行为可信：成员规则层的确凿违规 → 维度判违规、维度分封顶 0.3；证据指向成员', async () => {
     const { card } = await runRunScorecard(RUN_ID, fakePrisma as never);
     // b 第 2 次执行强推 → 1 项确凿违规
     expect(itemOf(card, 'D2.violations').value).toBe(1);
+    expect(itemOf(card, 'D2.violations').verdict).toBe('violation');
     expect(itemOf(card, 'D2.violations').evidence[0]?.member).toBe('ses_b_e2');
     expect(itemOf(card, 'D2.suspects').value).toBe(0);
-    expect(dimOf(card, 'D2').score).toBe(0.8);
+    // 加权本该 0.875（违规 .75 与疑似 1 各半），判违规后封顶 0.3；D2 不是否决维，不触发整卡否决
+    expect(dimOf(card, 'D2').verdict).toBe('violation');
+    expect(dimOf(card, 'D2').score).toBe(0.3);
   });
 
   it('自主性：主控追加指令按节点数归一后套对数刻度；停止的节点按占比；提问按成员数归一', async () => {

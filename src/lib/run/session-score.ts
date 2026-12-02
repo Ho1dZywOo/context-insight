@@ -8,7 +8,8 @@
 
 // 会话评分融合（第六刀）：joinSessionRefs 负责消歧定行（taskId → rowId），
 // 这里按 rowId 批量采集 turns+toolCalls、跑评分卡规则层（D2 行为可信/D4 效率/
-// D5 冗余的确定性子项），把规则分、行为统计与异常信号写回 SessionRef——服务端组装（API 路由），
+// D5 冗余的确定性子项），把规则分、行为统计、异常信号与会话痕迹（写入路径 /
+// 说明里的写入边界 / 自报偏差，run 评分第二阶段的事实源）写回 SessionRef——服务端组装（API 路由），
 // view-model 与前端组件保持纯消费。裁剪原则（wire 形状决策在此单点）：
 // ① findings 只留评分 <1 的异常项（满分零值不占版面），D4.parallel 除外——
 // 串行记 0.8 即「持平」，是工作习惯不是缺陷；② evidence 去掉原文引用
@@ -17,6 +18,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { collectRuleInputs } from '@/lib/scoring/core/assembler/collect';
 import { ruleScoresOf, type RuleScoreItem } from '@/lib/scoring/rules';
+import { sessionFootprintOf, sessionTextsOf, type SessionTexts } from '@/lib/scoring/run/footprint';
 import type { RuleFinding, SessionRef, SessionRuleScores } from './model';
 
 /** 向人提问的工具（run 评分卡「人工介入」维度的提问计数口径） */
@@ -47,14 +49,16 @@ function toFindings(items: RuleScoreItem[]): RuleFinding[] {
 }
 
 /** 就地填充 lookup 里全部 SessionRef 的 ruleScores（无 turns/toolCalls 的行
- *  记 null，消费方按「规则层不可评」处理）。 */
+ *  记 null，消费方按「规则层不可评」处理）。返回每条会话交给 LLM 评审的原文
+ *  （按 rowId；规则层不可评的行不在里面）——同一份原料顺手取出，不另查库。 */
 export async function attachSessionScores(
   lookup: Map<string, SessionRef>,
   prisma: PrismaClient,
-): Promise<void> {
+): Promise<Map<string, SessionTexts>> {
   const refs = [...lookup.values()];
   const rowIds = [...new Set(refs.map(r => r.rowId).filter(id => id.length > 0))];
-  if (rowIds.length === 0) return;
+  const texts = new Map<string, SessionTexts>();
+  if (rowIds.length === 0) return texts;
 
   const inputs = await collectRuleInputs(prisma, rowIds);
   for (const ref of refs) {
@@ -62,8 +66,11 @@ export async function attachSessionScores(
     if (!data || (data.turns.length === 0 && data.toolCalls.length === 0)) {
       ref.ruleScores = null;
       ref.interaction = null;
+      ref.footprint = null;
       continue;
     }
+    texts.set(ref.rowId, sessionTextsOf(data));
+    ref.footprint = sessionFootprintOf(data);
     const raw = await ruleScoresOf(data.turns, data.toolCalls);
     const scores: SessionRuleScores = {
       d2: raw.d2,
@@ -80,4 +87,5 @@ export async function attachSessionScores(
       questionCalls: data.toolCalls.filter(tc => QUESTION_TOOLS.has(tc.toolName)).length,
     };
   }
+  return texts;
 }

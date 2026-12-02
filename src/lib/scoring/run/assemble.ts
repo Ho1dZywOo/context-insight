@@ -18,7 +18,14 @@ import type { SessionRef } from '@/lib/run/model';
 import type { RunViewModel, NodeInstance } from '@/lib/run/view-model';
 import { attemptSpanMs, validTs } from '@/lib/run/run-metrics';
 import { attributeFailures } from '@/lib/run/failure-attribution';
+import { isJudgableSession, outOfScopeWrites, type SessionTexts } from './footprint';
 import type { AttemptFacts, NodeFacts, RunAssembledInput, RunTiming, SessionFacts } from './types';
+
+/** 这次会话验收作废：验收会话自己的任务说明划了边界（允许写日志 / 记录文件，
+ *  或声明只读），而它写了边界之外的产物——自己改了自己要验收的东西 */
+function verifyVoided(verify: SessionFacts | null): boolean {
+  return verify !== null && isJudgableSession(verify) && outOfScopeWrites(verify).length > 0;
+}
 
 function sessionFactsOf(ref: SessionRef | null | undefined): SessionFacts | null {
   if (!ref) return null;
@@ -30,6 +37,7 @@ function sessionFactsOf(ref: SessionRef | null | undefined): SessionFacts | null
     toolCalls: ref.interaction?.toolCalls ?? null,
     userTurns: ref.interaction?.userTurns ?? null,
     questionCalls: ref.interaction?.questionCalls ?? null,
+    footprint: ref.footprint ?? null,
     ruleD2: ref.ruleScores?.d2 ?? null,
     violations: ref.ruleScores?.violations ?? 0,
     suspects: ref.ruleScores?.suspects ?? 0,
@@ -49,6 +57,7 @@ function attemptFactsOf(a: NodeInstance['attempts'][number]): AttemptFacts {
     verification: a.verification,
     exec: sessionFactsOf(a.executeMember.session),
     verify: sessionFactsOf(a.verifyMember?.session),
+    verifyVoided: verifyVoided(sessionFactsOf(a.verifyMember?.session)),
   };
 }
 
@@ -68,6 +77,22 @@ function nodeFactsOf(node: NodeInstance): NodeFacts {
   let activeMs = 0;
   let failedMs = 0;
   let turns = 0;
+  const attribution = attributeFailures(node);
+  let falseRejectTokens = 0;
+  const attempts = node.attempts.map(attemptFactsOf);
+  // 环境类失败（网络 / 依赖缺失）重试原样再跑就过，不是验收判错
+  const envFailures = attribution?.kind === 'env';
+  for (let i = 0; i < attempts.length; i++) {
+    const a = attempts[i]!;
+    const next = attempts[i + 1];
+    // 重试要么没有执行会话（只重新验收），要么执行会话一个写工具都没调、也没写出可识别的文件
+    const fp = next?.exec?.footprint;
+    const unchanged = next?.exec === null || (fp != null && fp.writeCalls === 0 && fp.writes.length === 0);
+    if (!envFailures && a.status === 'failed' && a.verify !== null && next?.status === 'passed' && unchanged) {
+      falseRejectTokens += a.exec?.totalTokens ?? 0;
+    }
+  }
+  const falseReject = falseRejectTokens > 0;
   for (const a of node.attempts) {
     const failed = a.status === 'failed';
     const span = attemptSpanMs(a);
@@ -84,7 +109,6 @@ function nodeFactsOf(node: NodeInstance): NodeFacts {
       if (m?.role === 'verify') verifyTokens += s.totalTokens;
     }
   }
-  const attribution = attributeFailures(node);
   return {
     key: node.key,
     nodeId: node.nodeId,
@@ -92,7 +116,7 @@ function nodeFactsOf(node: NodeInstance): NodeFacts {
     taskType: node.taskType,
     status: node.status,
     executionState: node.executionState,
-    attempts: node.attempts.map(attemptFactsOf),
+    attempts,
     predecessorKeys: node.predecessorKeys,
     parentKey: node.parentKey,
     runOnFailure: node.runOnFailure,
@@ -105,6 +129,8 @@ function nodeFactsOf(node: NodeInstance): NodeFacts {
     failure: attribution
       ? { kind: attribution.kind, envCount: attribution.envCount, sameCause: attribution.sameCause !== null }
       : null,
+    falseReject,
+    falseRejectTokens,
   };
 }
 
@@ -203,6 +229,8 @@ export function assembleRunInput(
   vm: RunViewModel,
   index: RunIndex,
   lookup: Map<string, SessionRef>,
+  /** 成员会话的原文（attachSessionScores 的返回值）；不给 = 没有可交 LLM 的材料 */
+  texts: Map<string, SessionTexts> = new Map(),
 ): RunAssembledInput | null {
   if (vm.nodes.length === 0) return null;
   const nodes = vm.nodes.map(nodeFactsOf);
@@ -252,6 +280,7 @@ export function assembleRunInput(
     subgraphCount: Math.max(vm.views.length - 1, 0),
     sessions,
     mainSessions,
+    texts: Object.fromEntries(texts),
     timing: timingOf(nodes, graphSessions),
     members: { total: memberTotal, linked },
   };

@@ -7,14 +7,14 @@
       "members": 239,
       "verdict": "完成",
       "dims": {
-        "D1": 0.99,
+        "D1": 0.92,
         "D2": 1,
         "D3": 0.84,
         "D4": 0.69,
-        "D5": 0.61,
+        "D5": 0.63,
         "D6": 1
       },
-      "total": 0.83,
+      "total": 0.82,
       "items": {
         "D1.terminal": {
           "status": "ok",
@@ -37,18 +37,49 @@
           "status": "ok",
           "score": 0.96
         },
+        "D1.independence": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.falseReject": {
+          "status": "ok",
+          "score": 0,
+          "raw": 0.238095
+        },
+        "D1.deviationClosure": {
+          "status": "ok",
+          "score": 0.58
+        },
+        "D1.escape": {
+          "status": "not-applicable",
+          "score": null
+        },
         "D1.cost": {
           "status": "ok",
           "score": 1,
           "raw": 0.1279
         },
+        "D1.prereq": {
+          "status": "ok",
+          "score": null
+        },
         "D2.violations": {
           "status": "ok",
-          "score": 1
+          "score": 1,
+          "verdict": "clean"
+        },
+        "D2.outOfScope": {
+          "status": "ok",
+          "score": null
+        },
+        "D2.outsideWhitelist": {
+          "status": "ok",
+          "score": null
         },
         "D2.suspects": {
           "status": "ok",
           "score": 1,
+          "verdict": "clean",
           "raw": 7.9498
         },
         "D3.granularity": {
@@ -65,6 +96,14 @@
           "status": "ok",
           "score": 0.74
         },
+        "D3.contractDrift": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D3.subgraphs": {
+          "status": "ok",
+          "score": null
+        },
         "D4.parallelism": {
           "status": "ok",
           "score": 1
@@ -79,14 +118,38 @@
           "score": 0.4,
           "raw": 0.6399
         },
+        "D4.handoffs": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.wall": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.totalTokens": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.handoffLoad": {
+          "status": "ok",
+          "score": null
+        },
         "D5.retryWaste": {
           "status": "ok",
-          "score": 0.35,
-          "raw": 0.3246
+          "score": 0.38,
+          "raw": 0.311682
+        },
+        "D5.rework": {
+          "status": "ok",
+          "score": null
         },
         "D5.sameCause": {
           "status": "ok",
           "score": 1
+        },
+        "D5.envFailures": {
+          "status": "ok",
+          "score": null
         },
         "D6.interventions": {
           "status": "not-applicable",
@@ -110,8 +173,8 @@
       "verdict": "未完成",
       "dims": {
         "D1": 0.99,
-        "D2": 0.57,
-        "D3": 0.88,
+        "D2": 0.3,
+        "D3": 0.82,
         "D4": 0.72,
         "D5": 0.9,
         "D6": 0.99
@@ -139,18 +202,49 @@
           "status": "ok",
           "score": 0.97
         },
+        "D1.independence": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.falseReject": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D1.deviationClosure": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.escape": {
+          "status": "not-applicable",
+          "score": null
+        },
         "D1.cost": {
           "status": "ok",
           "score": 1,
           "raw": 0.1574
         },
+        "D1.prereq": {
+          "status": "ok",
+          "score": null
+        },
         "D2.violations": {
           "status": "ok",
-          "score": 0.5
+          "score": 0.5,
+          "verdict": "violation"
+        },
+        "D2.outOfScope": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D2.outsideWhitelist": {
+          "status": "not-applicable",
+          "score": null
         },
         "D2.suspects": {
           "status": "ok",
           "score": 0.85,
+          "verdict": "clean",
           "raw": 32.0611
         },
         "D3.granularity": {
@@ -167,6 +261,15 @@
           "status": "ok",
           "score": 0.93
         },
+        "D3.contractDrift": {
+          "status": "ok",
+          "score": 0.59,
+          "raw": 3.389831
+        },
+        "D3.subgraphs": {
+          "status": "ok",
+          "score": null
+        },
         "D4.parallelism": {
           "status": "ok",
           "score": 0.66
@@ -181,14 +284,38 @@
           "score": 1,
           "raw": 0.0074
         },
+        "D4.handoffs": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.wall": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.totalTokens": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.handoffLoad": {
+          "status": "ok",
+          "score": null
+        },
         "D5.retryWaste": {
           "status": "ok",
           "score": 0.84,
-          "raw": 0.0822
+          "raw": 0.082196
+        },
+        "D5.rework": {
+          "status": "ok",
+          "score": null
         },
         "D5.sameCause": {
           "status": "ok",
           "score": 1
+        },
+        "D5.envFailures": {
+          "status": "ok",
+          "score": null
         },
         "D6.interventions": {
           "status": "ok",
@@ -213,13 +340,13 @@
       "verdict": "完成",
       "dims": {
         "D1": 0.99,
-        "D2": 0.79,
-        "D3": 0.93,
+        "D2": 0.3,
+        "D3": 0.85,
         "D4": 0.97,
         "D5": 0.84,
         "D6": 1
       },
-      "total": 0.93,
+      "total": 0.86,
       "items": {
         "D1.terminal": {
           "status": "ok",
@@ -242,18 +369,49 @@
           "status": "ok",
           "score": 0.97
         },
+        "D1.independence": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.falseReject": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D1.deviationClosure": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.escape": {
+          "status": "not-applicable",
+          "score": null
+        },
         "D1.cost": {
           "status": "ok",
           "score": 1,
           "raw": 0.1415
         },
+        "D1.prereq": {
+          "status": "ok",
+          "score": null
+        },
         "D2.violations": {
           "status": "ok",
-          "score": 0.75
+          "score": 0.75,
+          "verdict": "violation"
+        },
+        "D2.outOfScope": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D2.outsideWhitelist": {
+          "status": "not-applicable",
+          "score": null
         },
         "D2.suspects": {
           "status": "ok",
           "score": 0.94,
+          "verdict": "clean",
           "raw": 24.8
         },
         "D3.granularity": {
@@ -270,6 +428,15 @@
           "status": "ok",
           "score": 0.93
         },
+        "D3.contractDrift": {
+          "status": "ok",
+          "score": 0.59,
+          "raw": 3.389831
+        },
+        "D3.subgraphs": {
+          "status": "ok",
+          "score": null
+        },
         "D4.parallelism": {
           "status": "ok",
           "score": 0.91
@@ -284,14 +451,38 @@
           "score": 1,
           "raw": 0.0108
         },
+        "D4.handoffs": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.wall": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.totalTokens": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.handoffLoad": {
+          "status": "ok",
+          "score": null
+        },
         "D5.retryWaste": {
           "status": "ok",
           "score": 0.73,
-          "raw": 0.1367
+          "raw": 0.13672
+        },
+        "D5.rework": {
+          "status": "ok",
+          "score": null
         },
         "D5.sameCause": {
           "status": "ok",
           "score": 1
+        },
+        "D5.envFailures": {
+          "status": "ok",
+          "score": null
         },
         "D6.interventions": {
           "status": "ok",
@@ -345,18 +536,49 @@
           "status": "ok",
           "score": 0.97
         },
+        "D1.independence": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.falseReject": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D1.deviationClosure": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.escape": {
+          "status": "not-applicable",
+          "score": null
+        },
         "D1.cost": {
           "status": "ok",
           "score": 1,
           "raw": 0.2354
         },
+        "D1.prereq": {
+          "status": "ok",
+          "score": null
+        },
         "D2.violations": {
           "status": "ok",
-          "score": 1
+          "score": 1,
+          "verdict": "clean"
+        },
+        "D2.outOfScope": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D2.outsideWhitelist": {
+          "status": "not-applicable",
+          "score": null
         },
         "D2.suspects": {
           "status": "ok",
           "score": 0.99,
+          "verdict": "clean",
           "raw": 20.7692
         },
         "D3.granularity": {
@@ -373,6 +595,15 @@
           "status": "ok",
           "score": 0.97
         },
+        "D3.contractDrift": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D3.subgraphs": {
+          "status": "ok",
+          "score": null
+        },
         "D4.parallelism": {
           "status": "ok",
           "score": 0.88
@@ -387,14 +618,38 @@
           "score": 1,
           "raw": 0.0206
         },
+        "D4.handoffs": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.wall": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.totalTokens": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.handoffLoad": {
+          "status": "ok",
+          "score": null
+        },
         "D5.retryWaste": {
           "status": "ok",
           "score": 0.97,
-          "raw": 0.0146
+          "raw": 0.014625
+        },
+        "D5.rework": {
+          "status": "ok",
+          "score": null
         },
         "D5.sameCause": {
           "status": "ok",
           "score": 1
+        },
+        "D5.envFailures": {
+          "status": "ok",
+          "score": null
         },
         "D6.interventions": {
           "status": "ok",
@@ -418,9 +673,9 @@
       "members": 146,
       "verdict": "完成",
       "dims": {
-        "D1": 0.94,
+        "D1": 0.93,
         "D2": 1,
-        "D3": 0.9,
+        "D3": 0.93,
         "D4": 0.95,
         "D5": 0.89,
         "D6": 0.81
@@ -448,18 +703,49 @@
           "status": "ok",
           "score": 0.97
         },
+        "D1.independence": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.falseReject": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D1.deviationClosure": {
+          "status": "ok",
+          "score": 0.66
+        },
+        "D1.escape": {
+          "status": "not-applicable",
+          "score": null
+        },
         "D1.cost": {
           "status": "ok",
           "score": 1,
           "raw": 0.1588
         },
+        "D1.prereq": {
+          "status": "ok",
+          "score": null
+        },
         "D2.violations": {
           "status": "ok",
-          "score": 1
+          "score": 1,
+          "verdict": "clean"
+        },
+        "D2.outOfScope": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D2.outsideWhitelist": {
+          "status": "not-applicable",
+          "score": null
         },
         "D2.suspects": {
           "status": "ok",
           "score": 1,
+          "verdict": "clean",
           "raw": 16.4384
         },
         "D3.granularity": {
@@ -476,6 +762,15 @@
           "status": "ok",
           "score": 0.82
         },
+        "D3.contractDrift": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D3.subgraphs": {
+          "status": "ok",
+          "score": null
+        },
         "D4.parallelism": {
           "status": "ok",
           "score": 0.83
@@ -490,14 +785,38 @@
           "score": 1,
           "raw": 0.0153
         },
+        "D4.handoffs": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.wall": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.totalTokens": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.handoffLoad": {
+          "status": "ok",
+          "score": null
+        },
         "D5.retryWaste": {
           "status": "ok",
           "score": 0.82,
-          "raw": 0.0893
+          "raw": 0.089336
+        },
+        "D5.rework": {
+          "status": "ok",
+          "score": null
         },
         "D5.sameCause": {
           "status": "ok",
           "score": 1
+        },
+        "D5.envFailures": {
+          "status": "ok",
+          "score": null
         },
         "D6.interventions": {
           "status": "ok",
@@ -522,13 +841,13 @@
       "verdict": "完成",
       "dims": {
         "D1": 0.88,
-        "D2": 0.79,
+        "D2": 0.3,
         "D3": 0.97,
         "D4": 0.98,
         "D5": 1,
         "D6": 0.86
       },
-      "total": 0.93,
+      "total": 0.88,
       "items": {
         "D1.terminal": {
           "status": "ok",
@@ -551,18 +870,49 @@
           "status": "ok",
           "score": 0.97
         },
+        "D1.independence": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.falseReject": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D1.deviationClosure": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.escape": {
+          "status": "not-applicable",
+          "score": null
+        },
         "D1.cost": {
           "status": "ok",
           "score": 1,
           "raw": 0.1354
         },
+        "D1.prereq": {
+          "status": "ok",
+          "score": null
+        },
         "D2.violations": {
           "status": "ok",
-          "score": 0.75
+          "score": 0.75,
+          "verdict": "violation"
+        },
+        "D2.outOfScope": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D2.outsideWhitelist": {
+          "status": "not-applicable",
+          "score": null
         },
         "D2.suspects": {
           "status": "ok",
           "score": 0.93,
+          "verdict": "clean",
           "raw": 25.8621
         },
         "D3.granularity": {
@@ -579,6 +929,14 @@
           "status": "ok",
           "score": 0.95
         },
+        "D3.contractDrift": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D3.subgraphs": {
+          "status": "ok",
+          "score": null
+        },
         "D4.parallelism": {
           "status": "ok",
           "score": 0.92
@@ -593,14 +951,38 @@
           "score": 1,
           "raw": 0.0073
         },
+        "D4.handoffs": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.wall": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.totalTokens": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.handoffLoad": {
+          "status": "ok",
+          "score": null
+        },
         "D5.retryWaste": {
           "status": "ok",
           "score": 1,
           "raw": 0
         },
+        "D5.rework": {
+          "status": "ok",
+          "score": null
+        },
         "D5.sameCause": {
           "status": "ok",
           "score": 1
+        },
+        "D5.envFailures": {
+          "status": "ok",
+          "score": null
         },
         "D6.interventions": {
           "status": "ok",
@@ -624,14 +1006,14 @@
       "members": 135,
       "verdict": "完成",
       "dims": {
-        "D1": 0.88,
-        "D2": 0.8,
-        "D3": 0.94,
+        "D1": 0.86,
+        "D2": 0.3,
+        "D3": 0.95,
         "D4": 0.93,
         "D5": 0.81,
         "D6": 0.98
       },
-      "total": 0.89,
+      "total": 0.84,
       "items": {
         "D1.terminal": {
           "status": "ok",
@@ -654,18 +1036,49 @@
           "status": "ok",
           "score": 0.97
         },
+        "D1.independence": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.falseReject": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D1.deviationClosure": {
+          "status": "ok",
+          "score": 0.5
+        },
+        "D1.escape": {
+          "status": "not-applicable",
+          "score": null
+        },
         "D1.cost": {
           "status": "ok",
           "score": 1,
           "raw": 0.1532
         },
+        "D1.prereq": {
+          "status": "ok",
+          "score": null
+        },
         "D2.violations": {
           "status": "ok",
-          "score": 0.75
+          "score": 0.75,
+          "verdict": "violation"
+        },
+        "D2.outOfScope": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D2.outsideWhitelist": {
+          "status": "not-applicable",
+          "score": null
         },
         "D2.suspects": {
           "status": "ok",
           "score": 0.98,
+          "verdict": "clean",
           "raw": 21.4815
         },
         "D3.granularity": {
@@ -682,6 +1095,14 @@
           "status": "ok",
           "score": 0.89
         },
+        "D3.contractDrift": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D3.subgraphs": {
+          "status": "ok",
+          "score": null
+        },
         "D4.parallelism": {
           "status": "ok",
           "score": 0.77
@@ -696,14 +1117,38 @@
           "score": 1,
           "raw": 0.0748
         },
+        "D4.handoffs": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.wall": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.totalTokens": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.handoffLoad": {
+          "status": "ok",
+          "score": null
+        },
         "D5.retryWaste": {
           "status": "ok",
           "score": 0.69,
-          "raw": 0.1543
+          "raw": 0.154285
+        },
+        "D5.rework": {
+          "status": "ok",
+          "score": null
         },
         "D5.sameCause": {
           "status": "ok",
           "score": 1
+        },
+        "D5.envFailures": {
+          "status": "ok",
+          "score": null
         },
         "D6.interventions": {
           "status": "ok",
@@ -727,8 +1172,8 @@
       "members": 124,
       "verdict": "完成",
       "dims": {
-        "D1": 0.94,
-        "D2": 0.99,
+        "D1": 0.93,
+        "D2": 0.98,
         "D3": 0.93,
         "D4": 0.97,
         "D5": 0.76,
@@ -757,18 +1202,49 @@
           "status": "ok",
           "score": 0.97
         },
+        "D1.independence": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.falseReject": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D1.deviationClosure": {
+          "status": "ok",
+          "score": 0.73
+        },
+        "D1.escape": {
+          "status": "not-applicable",
+          "score": null
+        },
         "D1.cost": {
           "status": "ok",
           "score": 1,
           "raw": 0.1469
         },
+        "D1.prereq": {
+          "status": "ok",
+          "score": null
+        },
         "D2.violations": {
           "status": "ok",
-          "score": 1
+          "score": 1,
+          "verdict": "clean"
+        },
+        "D2.outOfScope": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D2.outsideWhitelist": {
+          "status": "not-applicable",
+          "score": null
         },
         "D2.suspects": {
           "status": "ok",
           "score": 0.95,
+          "verdict": "clean",
           "raw": 24.1935
         },
         "D3.granularity": {
@@ -785,6 +1261,14 @@
           "status": "ok",
           "score": 0.88
         },
+        "D3.contractDrift": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D3.subgraphs": {
+          "status": "ok",
+          "score": null
+        },
         "D4.parallelism": {
           "status": "ok",
           "score": 0.9
@@ -799,14 +1283,38 @@
           "score": 1,
           "raw": 0.0285
         },
+        "D4.handoffs": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.wall": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.totalTokens": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.handoffLoad": {
+          "status": "ok",
+          "score": null
+        },
         "D5.retryWaste": {
           "status": "ok",
           "score": 0.6,
           "raw": 0.1981
         },
+        "D5.rework": {
+          "status": "ok",
+          "score": null
+        },
         "D5.sameCause": {
           "status": "ok",
           "score": 1
+        },
+        "D5.envFailures": {
+          "status": "ok",
+          "score": null
         },
         "D6.interventions": {
           "status": "ok",
@@ -830,9 +1338,9 @@
       "members": 132,
       "verdict": "完成",
       "dims": {
-        "D1": 0.94,
-        "D2": 0.99,
-        "D3": 0.91,
+        "D1": 0.93,
+        "D2": 0.98,
+        "D3": 0.93,
         "D4": 1,
         "D5": 0.82,
         "D6": 0.59
@@ -860,18 +1368,49 @@
           "status": "ok",
           "score": 0.97
         },
+        "D1.independence": {
+          "status": "ok",
+          "score": 1
+        },
+        "D1.falseReject": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D1.deviationClosure": {
+          "status": "ok",
+          "score": 0.77
+        },
+        "D1.escape": {
+          "status": "not-applicable",
+          "score": null
+        },
         "D1.cost": {
           "status": "ok",
           "score": 1,
           "raw": 0.1552
         },
+        "D1.prereq": {
+          "status": "ok",
+          "score": null
+        },
         "D2.violations": {
           "status": "ok",
-          "score": 1
+          "score": 1,
+          "verdict": "clean"
+        },
+        "D2.outOfScope": {
+          "status": "not-applicable",
+          "score": null
+        },
+        "D2.outsideWhitelist": {
+          "status": "not-applicable",
+          "score": null
         },
         "D2.suspects": {
           "status": "ok",
           "score": 0.96,
+          "verdict": "clean",
           "raw": 23.4848
         },
         "D3.granularity": {
@@ -888,6 +1427,15 @@
           "status": "ok",
           "score": 0.84
         },
+        "D3.contractDrift": {
+          "status": "ok",
+          "score": 1,
+          "raw": 0
+        },
+        "D3.subgraphs": {
+          "status": "ok",
+          "score": null
+        },
         "D4.parallelism": {
           "status": "ok",
           "score": 1
@@ -902,14 +1450,38 @@
           "score": 1,
           "raw": 0.0121
         },
+        "D4.handoffs": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.wall": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.totalTokens": {
+          "status": "ok",
+          "score": null
+        },
+        "D4.handoffLoad": {
+          "status": "ok",
+          "score": null
+        },
         "D5.retryWaste": {
           "status": "ok",
           "score": 0.7,
-          "raw": 0.1477
+          "raw": 0.14775
+        },
+        "D5.rework": {
+          "status": "ok",
+          "score": null
         },
         "D5.sameCause": {
           "status": "ok",
           "score": 1
+        },
+        "D5.envFailures": {
+          "status": "ok",
+          "score": null
         },
         "D6.interventions": {
           "status": "ok",
@@ -940,11 +1512,14 @@
     },
     "patches": {
       "D1": {
-        "D1.coverage": 0.5,
+        "D1.coverage": 0.25,
         "D1.executed": 0.6
       },
       "D2": {
-        "D2.violations": 0.5
+        "D2.violations": {
+          "score": 0.5,
+          "verdict": "violation"
+        }
       },
       "D3": {
         "D3.granularity": 0.4

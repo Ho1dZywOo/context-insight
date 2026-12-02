@@ -8,13 +8,26 @@
 
 // run 评分执行器（角色⑥的 run 版）：读 run 清单 → 建 view-model → join 成员会话
 // → 跑成员规则层 → 装配 → 执行循环（与会话卡共用）→ 聚合 → 写入存储。
-// 本版没有 LLM 子项：卡永远可由清单 + 成员会话重算，是清单的纯函数。
+// 两条路：规则评审（runRunScorecard，GET / POST）不用 LLM，卡可由清单 + 成员会话重算；
+// 完整评审（runRunScorecardWithLlm，semantic 端点）再加两个 LLM 子项。
 // 读取走 getDerivedRunScorecard：有缓存卡读缓存，没有现算（GET 幂等只读）。
 
 import type { PrismaClient } from '@prisma/client';
 import { buildViewModel } from '@/lib/run/view-model';
 import { readRun, type StoredRun } from '@/lib/run/run-store';
 import { attachSessionRefs, joinSessionRefs } from '@/lib/run/session-link';
+import type { SessionRef } from '@/lib/run/model';
+import type { JudgeCallMeta, LlmClient } from '../core/assembler/types';
+import { JudgeJournal } from '../core/judge-log';
+import { TrackedLlmClient } from '../core/llm';
+import type { AIProviderConfig } from '@/lib/ai/analyzer';
+import { CachedLlmClient, llmCacheDir } from './llm-cache';
+import { RUN_LLM_PROMPT_VERSION } from './llm-judge';
+import { isModelValidated } from './llm-golden';
+import type { RunAssembledInput } from './types';
+
+/** LLM 子项的并行路数（每个子项内部另有限流，见 scorers-llm.ts） */
+const LLM_CONCURRENCY = 3;
 import { runMemberRowsOf } from '@/lib/run/member-rows';
 import { RUN_SCORE_MIN_MEMBERS } from '@/lib/run/score-level';
 import { attachSessionScores } from '@/lib/run/session-score';
@@ -40,7 +53,68 @@ export interface RunRunScorecardResult {
   reason: 'run-not-found' | 'no-graph' | 'single-member' | null;
 }
 
-/** 强制重算 run 评分卡并落盘（旧卡自动归档） */
+/** 规则评审 + LLM 评审共用的装配：读清单 → 建 view-model → join 成员会话 →
+ *  规则层 → 装配。评分不适用时返回原因。 */
+async function assembleForScoring(runId: string, prisma: PrismaClient, preloaded?: StoredRun | null) {
+  const stored = preloaded !== undefined ? preloaded : readRun(runId);
+  if (!stored) return { reason: 'run-not-found' as const };
+  const vm = buildViewModel(stored.index);
+  if (vm.nodes.length === 0) return { reason: 'no-graph' as const };
+
+  const lookup = await joinSessionRefs(stored.index, prisma);
+  const texts = await attachSessionScores(lookup, prisma);
+  attachSessionRefs(vm, lookup);
+  if (runMemberRowsOf(vm).length < RUN_SCORE_MIN_MEMBERS) return { reason: 'single-member' as const };
+
+  const input = assembleRunInput(vm, stored.index, lookup, texts)!;
+  return { input, lookup, reason: null };
+}
+
+function contextOf(input: RunAssembledInput, lookup: Map<string, SessionRef>): NonNullable<Scorecard['context']> {
+  return {
+    models: [...new Set([...lookup.values()].map(s => s.model).filter((m): m is string => m != null))].sort(),
+    tools: [],
+    frameworkVersion: null,
+    turns: input.sessions.reduce((s, x) => s + x.turns, 0),
+    totalTokens: input.sessions.reduce((s, x) => s + x.totalTokens, 0),
+  };
+}
+
+/** 只数真实发生的调用（包在缓存里层） */
+class CountingLlmClient implements LlmClient {
+  readonly model: string;
+  calls = 0;
+  tokens = 0;
+
+  constructor(private readonly inner: LlmClient) {
+    this.model = inner.model;
+  }
+
+  async complete(system: string, user: string, meta?: JudgeCallMeta) {
+    const r = await this.inner.complete(system, user, meta);
+    this.calls++;
+    this.tokens += r.promptTokens + r.completionTokens;
+    return r;
+  }
+}
+
+/** 与上一张完整评审比对：同一子项同一条材料的结论有没有翻转（模型稳定性的度量） */
+function consistencyWith(previous: Scorecard | null, dimensions: Scorecard['dimensions']): Array<{ itemId: string; compared: number; flipped: number }> {
+  const out: Array<{ itemId: string; compared: number; flipped: number }> = [];
+  for (const dim of dimensions) {
+    for (const item of dim.items) {
+      if (!item.cases) continue;
+      const before = previous?.dimensions.find(d => d.dimensionId === dim.dimensionId)?.items.find(i => i.itemId === item.itemId)?.cases ?? [];
+      const beforeOf = new Map(before.map(c => [c.key, c]));
+      const compared = item.cases.filter(c => beforeOf.get(c.key)?.material === c.material);
+      if (compared.length === 0) continue;
+      out.push({ itemId: item.itemId, compared: compared.length, flipped: compared.filter(c => beforeOf.get(c.key)?.outcome !== c.outcome).length });
+    }
+  }
+  return out;
+}
+
+/** 强制重算 run 评分卡的规则部分并落盘（旧卡自动归档）。卡上的 LLM 子项不评。 */
 export async function runRunScorecard(
   runId: string,
   prisma: PrismaClient,
@@ -48,48 +122,88 @@ export async function runRunScorecard(
   /** 调用方已读过清单时直接复用（读缓存前必须先验清单：非法 runId 不能落到存储层） */
   preloaded?: StoredRun | null,
 ): Promise<RunRunScorecardResult> {
-  const stored = preloaded !== undefined ? preloaded : readRun(runId);
-  if (!stored) return { card: null, reason: 'run-not-found' };
-  const vm = buildViewModel(stored.index);
-  if (vm.nodes.length === 0) return { card: null, reason: 'no-graph' };
-
-  // 成员会话：join DB 行 → 规则层（D2/D4/D5 确定性子项）→ 注入 view-model
-  const lookup = await joinSessionRefs(stored.index, prisma);
-  await attachSessionScores(lookup, prisma);
-  attachSessionRefs(vm, lookup);
-
-  if (runMemberRowsOf(vm).length < RUN_SCORE_MIN_MEMBERS) return { card: null, reason: 'single-member' };
-
-  const input = assembleRunInput(vm, stored.index, lookup)!;
+  const got = await assembleForScoring(runId, prisma, preloaded);
+  if (got.reason) return { card: null, reason: got.reason };
   const registry = loadRunRegistry();
-  const subject = { kind: 'run', id: runId } as const;
   const executed = await executeScorecard({
-    subject,
-    defs: registry.defs,
-    scorerOf: registry.scorerOf,
-    input,
+    subject: { kind: 'run', id: runId }, defs: registry.defs, scorerOf: registry.scorerOf, input: got.input,
   });
-  const framework = aggregateCard(executed.dimensions, registry.defs);
-
   const card: Scorecard = {
     schemaVersion: SCORECARD_SCHEMA,
-    subject,
+    subject: { kind: 'run', id: runId },
     taskType: 'unknown',
     computedAt: new Date().toISOString(),
     status: 'completed',
-    framework: { ...framework, profile: null },
+    framework: { ...aggregateCard(executed.dimensions, registry.defs), profile: null },
     dimensions: executed.dimensions,
     judgeCost: null,
-    context: {
-      models: [...new Set([...lookup.values()].map(s => s.model).filter((m): m is string => m != null))].sort(),
-      tools: [],
-      frameworkVersion: null,
-      turns: input.sessions.reduce((s, x) => s + x.turns, 0),
-      totalTokens: input.sessions.reduce((s, x) => s + x.totalTokens, 0),
-    },
+    context: contextOf(got.input, got.lookup),
     meta: { semanticUsed: false, scorerVersion: RUN_SCORER_VERSION },
   };
   await (options.store ?? scorecardStore()).put(card);
+  return { card, reason: null };
+}
+
+export type RunLlmProgress = (info: { done: number; total: number; current: string }) => void;
+
+export interface RunLlmReviewOptions {
+  /** 测试注入：替换默认文件存储 */
+  store?: ScorecardStore;
+  onProgress?: RunLlmProgress;
+  /** 评审目录（LLM 结果缓存与模型验证记录所在）；缺省按数据目录 */
+  cacheDir?: string;
+  /** 测试注入：直接给 LLM 客户端（优先于 provider） */
+  llmClient?: LlmClient;
+}
+
+/** 完整评审：规则部分重算 + 两个 LLM 子项，整体落盘（旧卡归档）。LLM 调用按
+ *  「模型 + 提示词版本 + 材料」缓存，重复评审不重复花钱；真实调用逐次写过程日志。 */
+export async function runRunScorecardWithLlm(
+  runId: string,
+  prisma: PrismaClient,
+  provider: AIProviderConfig,
+  options: RunLlmReviewOptions = {},
+): Promise<RunRunScorecardResult> {
+  const got = await assembleForScoring(runId, prisma);
+  if (got.reason) return { card: null, reason: got.reason };
+  const store = options.store ?? scorecardStore();
+  const registry = loadRunRegistry();
+  const journal = options.llmClient
+    ? null
+    : JudgeJournal.create(runId, { model: provider.model, concurrency: LLM_CONCURRENCY, scorerVersion: RUN_SCORER_VERSION, withSemantic: true });
+  const llm: LlmClient = options.llmClient ?? new TrackedLlmClient(provider, journal ?? undefined, runId);
+  // 成本只记真实调用：缓存命中没有花钱，不计入卡上的评审成本
+  const counting = new CountingLlmClient(llm);
+  const cached = new CachedLlmClient(counting, options.cacheDir ?? llmCacheDir(), RUN_LLM_PROMPT_VERSION);
+  const executed = await executeScorecard({
+    subject: { kind: 'run', id: runId }, defs: registry.defs, scorerOf: registry.scorerOf, input: got.input,
+    llm: cached, journal: journal ?? undefined, concurrency: LLM_CONCURRENCY, onProgress: options.onProgress,
+  });
+  const previous = await store.get({ kind: 'run', id: runId });
+  const completedAt = new Date().toISOString();
+  const card: Scorecard = {
+    schemaVersion: SCORECARD_SCHEMA,
+    subject: { kind: 'run', id: runId },
+    taskType: 'unknown',
+    computedAt: completedAt,
+    status: 'completed',
+    framework: { ...aggregateCard(executed.dimensions, registry.defs), profile: null },
+    dimensions: executed.dimensions,
+    judgeCost: { calls: counting.calls, tokens: counting.tokens },
+    review: { reviewer: 'llm', tool: llm.model, completedAt, durationMs: executed.durationMs },
+    context: contextOf(got.input, got.lookup),
+    meta: {
+      semanticUsed: true, scorerVersion: RUN_SCORER_VERSION,
+      ...(journal ? { judgeLogFile: journal.file } : {}),
+      llmReview: {
+        promptVersion: RUN_LLM_PROMPT_VERSION,
+        modelValidated: isModelValidated(llm.model),
+        cacheHits: cached.hits,
+        consistency: consistencyWith(previous, executed.dimensions),
+      },
+    },
+  };
+  await store.put(card);
   return { card, reason: null };
 }
 

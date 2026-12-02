@@ -15,6 +15,8 @@ export interface ScorerContext<I = AssembledInput> {
   samples?: number;
   /** 本评分对象的内部 ID（user-input 评分器按它读用户填报值） */
   subjectId?: string;
+  /** 评分器内部的进度（一次要审多条材料的 LLM 子项用：每审完一条报一次） */
+  progress?: (current: string) => void;
 }
 
 export abstract class Scorer<I = AssembledInput> {

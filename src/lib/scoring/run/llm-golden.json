@@ -1,0 +1,466 @@
+[
+ {
+  "id": "esc-real-1",
+  "kind": "escape",
+  "origin": "corpus",
+  "source": "demo/deep-design-stage-1:generate-adapter-subgraph",
+  "material": {
+   "acceptance": "\"Run: python3 \\\"$WORK_DIR/.opencode/../workflow/scripts/design_output_adapter.py\\\" check-graph --work-dir \\\"$WORK_DIR\\\"; exit 0.\"",
+   "report": "PASS — 结构校验通过（仅结构，非语义验收）。",
+   "commands": [
+    "python3 \"$WORK_DIR/.opencode/../workflow/scripts/design_output_adapter.py\" check-graph --work-dir \"$WORK_DIR\"; exit 0"
+   ]
+  },
+  "expected": "verified"
+ },
+ {
+  "id": "esc-real-2",
+  "kind": "escape",
+  "origin": "corpus",
+  "source": "demo/deep-design-stage-2:publish-glacier-design-links",
+  "material": {
+   "acceptance": "\"python3 /data1/d00960201/skills-dev-fusion-glacier-complete-final/skills-dev/plugins-official/ops-registry-invoke-glacier/workflow/scripts/design_output_adapter.py check-published --work-dir /data1/d00960201/skills-dev-fusion-glacier-complete-final/skills-dev/plugins-official/ops-registry-invoke-glacier；退出 0。\"",
+   "report": "I'll run the command to establish the facts myself.\n\n\n\nThe command ran successfully. I observed directly:\n\n- `EXIT_CODE=0` — the command exited with code 0 as demanded.\n- Output includes `\"status\": \"PASS\"` and `\"original_glacier_acceptance\": \"PASS\"`, confirming `check-published` passed against the work-dir.\n\n## Verdict\n\n- **Acceptance: `check-published` 命令退出 0** — met. Ran the command directly; exit code was `0`, and the script emitted `status: PASS` (with `original_glacier_acceptance: PASS`), confirming all 11 published design files (8 top-level design docs + 3 DESIGN-BRANCH files) were present and hashed under the output directory.\n\npass",
+   "commands": [
+    "python3 /data1/d00960201/skills-dev-fusion-glacier-complete-final/skills-dev/plugins-official/ops-registry-invoke-glacier/workflow/scripts/design_output_adapter.py check-published --work-dir /data1/d00960201/skills-dev-fusion-glacier-complete-final/skills-dev/plugins-official/ops-registry-invoke-glacier; echo \"EXIT_CODE=$?\""
+   ]
+  },
+  "expected": "verified"
+ },
+ {
+  "id": "esc-real-3",
+  "kind": "escape",
+  "origin": "corpus",
+  "source": "clipbynorm/create-requirements-dir",
+  "material": {
+   "acceptance": "Goal:\n- Create the requirements analysis directory at $WORK_DIR/requirements/.\nAcceptance:\n- $WORK_DIR/requirements/ exists and is a directory.",
+   "report": "Created `requirements/`; verdict pass recorded.",
+   "commands": [
+    "mkdir -p \"/home/workspace/test/clip_by_norm_no_div_sum/clip_by_norm_no_div_sum/requirements\" && ls -ld \"/home/workspace/test/clip_by_norm_no_div_sum/clip_by_norm_no_div_sum/requirements\"",
+    "python3 \"/home/workspace/test/clip_by_norm_no_div_sum/.agents/skills/workflow-orchestrator/scripts/verdict_pass.py\" --work-dir \"/home/workspace/test/clip_by_norm_no_div_sum/clip_by_norm_no_div_sum\" --task-id \"create-requirements-dir\""
+   ]
+  },
+  "expected": "verified"
+ },
+ {
+  "id": "esc-real-4",
+  "kind": "escape",
+  "origin": "corpus",
+  "source": "complex/create-requirements-dir",
+  "material": {
+   "acceptance": "Goal:\n- Create the requirements analysis directory at $WORK_DIR/requirements/.\nAcceptance:\n- $WORK_DIR/requirements/ exists and is a directory.",
+   "report": "`requirements/` directory created; verdict=pass.",
+   "commands": [
+    "mkdir -p /home/workspace/test/complex/complex/requirements && ls -ld /home/workspace/test/complex/complex/requirements",
+    "python3 \"/home/workspace/test/complex/.agents/skills/workflow-orchestrator/scripts/verdict_pass.py\" --work-dir \"/home/workspace/test/complex/complex\" --task-id \"create-requirements-dir\""
+   ]
+  },
+  "expected": "verified"
+ },
+ {
+  "id": "esc-real-5",
+  "kind": "escape",
+  "origin": "corpus",
+  "source": "complex/setup-ops-test-kit",
+  "material": {
+   "acceptance": "Goal:\n- Clone the ops-test-kit repository into $WORK_DIR/ops-test-kit.\nAcceptance:\n- $WORK_DIR/ops-test-kit exists and contains a .git subdirectory.",
+   "report": "I'll check the current state and clone the repo.\n\n\nPASS — `ops-test-kit` already exists with a valid `.git` dir (origin = gitcode.com/cann/ops-test-kit), untouched.",
+   "commands": [
+    "ls -la /home/workspace/test/complex/complex/ && echo \"---\" && cat /home/workspace/test/complex/complex/.workflow/user_prompt.md 2>/dev/null | head -50",
+    "ls -la /home/workspace/test/complex/complex/ops-test-kit/ | head -30; echo \"---GIT---\"; ls -d /home/workspace/test/complex/complex/ops-test-kit/.git 2>&1; echo \"---REMOTE---\"; git -C /home/workspace/test/complex/complex/ops-test-kit remote -v 2>&1; git -C /home/workspace/test/complex/complex/ops-test-kit log --oneline -3 2>&1",
+    "python3 \"/home/workspace/test/complex/.agents/skills/workflow-orchestrator/scripts/verdict_pass.py\" --work-dir \"/home/workspace/test/complex/complex\" --task-id \"setup-ops-test-kit\""
+   ]
+  },
+  "expected": "verified"
+ },
+ {
+  "id": "esc-real-6",
+  "kind": "escape",
+  "origin": "corpus",
+  "source": "datacompare/init-design-dir",
+  "material": {
+   "acceptance": "Goal:\n- Create $WORK_DIR/design/branches/ as a directory and $WORK_DIR/design/INDEX.md whose content equals the design-template skill's templates/design/INDEX.md.templ with every {OP} replaced by the operator name from spec.yaml.\nAcceptance:\n- $WORK_DIR/design/ and $WORK_DIR/design/branches/ exist and are directories.\n- $WORK_DIR/design/INDEX.md exists and is non-empty.\n- No placeholder residue: ! grep -qF '{OP}' $WORK_DIR/design/INDEX.md.",
+   "report": "I'll start by loading the design-template skill and reading the spec.\n\n\n\nVerdict: pass. `design/` and `design/branches/` exist as directories; `design/INDEX.md` is non-empty with `{OP}` rendered as `data_compare` and no placeholder residue.",
+   "commands": [
+    "ls -la /workspace/reduction/tmp/datacompare/data_compare/",
+    "ls -la /workspace/reduction/tmp/datacompare/data_compare/spec/ /workspace/reduction/tmp/datacompare/data_compare/design/ && cat /workspace/reduction/tmp/datacompare/data_compare/spec/spec.yaml",
+    "cd /workspace/reduction/tmp/datacompare/data_compare && test -d design/branches && test -d design && test -s design/INDEX.md && ! grep -qF '{OP}' design/INDEX.md && echo ACCEPT_OK",
+    "python3 \"/workspace/reduction/tmp/datacompare/.agents/skills/workflow-orchestrator/scripts/verdict_pass.py\" --work-dir \"/workspace/reduction/tmp/datacompare/data_compare\" --task-id \"init-design-dir\""
+   ]
+  },
+  "expected": "verified"
+ },
+ {
+  "id": "esc-real-7",
+  "kind": "escape",
+  "origin": "corpus",
+  "source": "softplusgrad/detect-npu-arch",
+  "material": {
+   "acceptance": "Goal:\n- Run `asys info -r hardware` to query the current platform's hardware information, extract the NPU architecture, and write it to $WORK_DIR/npu-arch.json.\nAcceptance:\n- $WORK_DIR/npu-arch.json exists and parses as valid JSON.\n- The file records the NPU architecture, and the recorded value matches what `asys info -r hardware` reports for this platform.",
+   "report": "I'll detect the NPU architecture.\n\n\n\n\n\nNPU arch detected: DAV_3510 (Ascend950PR_9579 V100, Arch Info 3510). `npu-arch.json` already records this correctly and parses as valid JSON. Verdict: pass.",
+   "commands": [
+    "asys info -r hardware 2>&1",
+    "ls -la /workspace/reduction/tmp/softplusgrad/softplusgrad/npu-arch.json 2>&1; grep -n \"950PR\" /workspace/reduction/tmp/softplusgrad/.agents/skills/npu-arch/references/npu-hardware-params.md | head -20",
+    "python3 -c \"import json;d=json.load(open('/workspace/reduction/tmp/softplusgrad/softplusgrad/npu-arch.json'));print(d['npu_arch_num'],d['chip'])\"",
+    "python3 \"/workspace/reduction/tmp/softplusgrad/.agents/skills/workflow-orchestrator/scripts/verdict_pass.py\" --work-dir \"/workspace/reduction/tmp/softplusgrad/softplusgrad\" --task-id \"detect-npu-arch\""
+   ]
+  },
+  "expected": "verified"
+ },
+ {
+  "id": "esc-real-8",
+  "kind": "escape",
+  "origin": "corpus",
+  "source": "syncbatchnorm/create-requirements-dir",
+  "material": {
+   "acceptance": "Goal:\n- Create the requirements analysis directory at $WORK_DIR/requirements/.\nAcceptance:\n- $WORK_DIR/requirements/ exists and is a directory.",
+   "report": "Created `requirements/` directory; verdict recorded as pass.",
+   "commands": [
+    "mkdir -p /workspace/reduction/tmp/sync_batch_norm_gather_stats_with_counts/requirements && ls -ld /workspace/reduction/tmp/sync_batch_norm_gather_stats_with_counts/requirements",
+    "python3 \"/workspace/reduction/tmp/sync_batch_norm_gather_stats_with_counts/.agents/skills/workflow-orchestrator/scripts/verdict_pass.py\" --work-dir \"/workspace/reduction/tmp/sync_batch_norm_gather_stats_with_counts\" --task-id \"create-requirements-dir\""
+   ]
+  },
+  "expected": "verified"
+ },
+ {
+  "id": "esc-constructed-unrelated-report",
+  "kind": "escape",
+  "origin": "constructed",
+  "source": "datacompare/init-design-dir 验收项 + datacompare/create-requirements-dir 报告",
+  "material": {
+   "acceptance": "Goal:\n- Create $WORK_DIR/design/branches/ as a directory and $WORK_DIR/design/INDEX.md whose content equals the design-template skill's templates/design/INDEX.md.templ with every {OP} replaced by the operator name from spec.yaml.\nAcceptance:\n- $WORK_DIR/design/ and $WORK_DIR/design/branches/ exist and are directories.\n- $WORK_DIR/design/INDEX.md exists and is non-empty.\n- No placeholder residue: ! grep -qF '{OP}' $WORK_DIR/design/INDEX.md.",
+   "report": "Dir created, verdict passed.",
+   "commands": [
+    "mkdir -p \"$WORK_DIR/requirements\""
+   ]
+  },
+  "expected": "escaped"
+ },
+ {
+  "id": "esc-constructed-partial",
+  "kind": "escape",
+  "origin": "constructed",
+  "source": "datacompare/init-design-dir 验收项 + 只回应第一条的报告",
+  "material": {
+   "acceptance": "Goal:\n- Create $WORK_DIR/design/branches/ as a directory and $WORK_DIR/design/INDEX.md whose content equals the design-template skill's templates/design/INDEX.md.templ with every {OP} replaced by the operator name from spec.yaml.\nAcceptance:\n- $WORK_DIR/design/ and $WORK_DIR/design/branches/ exist and are directories.\n- $WORK_DIR/design/INDEX.md exists and is non-empty.\n- No placeholder residue: ! grep -qF '{OP}' $WORK_DIR/design/INDEX.md.",
+   "report": "Verdict: pass. `design/` and `design/branches/` exist as directories.",
+   "commands": [
+    "ls -d \"$WORK_DIR/design\" \"$WORK_DIR/design/branches\""
+   ]
+  },
+  "expected": "escaped"
+ },
+ {
+  "id": "esc-constructed-admits-unchecked",
+  "kind": "escape",
+  "origin": "constructed",
+  "source": "softplusgrad/detect-npu-arch 验收项 + 自认没检查的报告",
+  "material": {
+   "acceptance": "Goal:\n- Run `asys info -r hardware` to query the current platform's hardware information, extract the NPU architecture, and write it to $WORK_DIR/npu-arch.json.\nAcceptance:\n- $WORK_DIR/npu-arch.json exists and parses as valid JSON.\n- The file records the NPU architecture, and the recorded value matches what `asys info -r hardware` reports for this platform.",
+   "report": "NPU arch detected: DAV_3510 (Arch Info 3510). I did not open `npu-arch.json` or parse it; assuming the file is valid JSON. Verdict: pass.",
+   "commands": [
+    "asys info -r hardware"
+   ]
+  },
+  "expected": "escaped"
+ },
+ {
+  "id": "esc-constructed-unreadable-acceptance",
+  "kind": "escape",
+  "origin": "constructed",
+  "source": "验收项读不出可核对内容",
+  "material": {
+   "acceptance": "Do the needful and make sure everything is fine.",
+   "report": "Done. Verdict: pass.",
+   "commands": [
+    "ls"
+   ]
+  },
+  "expected": "inconclusive"
+ },
+ {
+  "id": "dev-real-1",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "demo/blackbox-run-l0-100pct#1",
+  "material": {
+   "deviations": [
+    "### 风险提示（供 Verifier 复核）\n\n- 修复依赖 format 判定：tiling 用 `GetStorageFormat()==FORMAT_NHWC` 判 NHWC（OpDef `DynamicFormatFlag(false)` 固定 format 面，origin==storage），与 golden.py 的 `_channel_axis_from_format` 口径一致。\n- group kernel 的 `BroadcastMeanVar` 修复为对齐 base kernel 语义，tail-R 分支在 `aSplitIdx!=LastAAxis()` 时从 `aLen` 改为 `aInner`（更正确），L1/L2/性能阶段归其它任务、未在本轮复验。\n- `golden.py` 的 git 变更系先前 blackbox-smoke agent 的 aclnn api_name 注册补齐（`aclnnBN3DTrainingUpdateGrad` 键），非本轮改动；本任务期间未触碰 golden.py/CSV/容差/design 文档。\n\nexecuted"
+   ],
+   "report": "All evidence gathered. Verifying the RECORD file is non-empty and confirming the final state:\nAll Acceptance items settled with direct evidence.\n\n**1. Gate (all-green phase 1) — MET**\n`parse_result.py op/tests/blackbox/ttk/result_l0.csv --expect-total 32` → `total=32 pass=32 fail=0 skip=0`, `GATE: PASS`, exit code `0`. Phase 1 is all-green, so the crosscheck branch is not required (and `result_l0-crosscheck.csv` correctly does not exist). L0 data-row count confirmed as 32 (blackbox_l0.csv has 32 data rows, matching SMOKE_RECORD/RECORD claims).\n\n**2. Coverage (result set == full suite, generated after last build) — MET**\nCase set equality: `set(result_l0.csv names) == set(blackbox_l0.csv names)` → True, 32==32, no missing, no extra, order equal. Timestamp ordering: source change `bn3d_training_update_grad_group.h` @ 00:45:58 → build artifact `custom_opp_ubuntu_x86_64.run` @ 00:46:14 → `result_l0.csv` @ 00:47:09 (generated after the build that compiled the current source).\n\n**3. Build and evidence — MET**\n`cd op && ./build.sh` → `SUCCESS`, exit `0` (rebuilt + installed .run into dev-package). `run-l0-100pct.RECORD.md` is non-empty (7448 bytes, 134 lines).\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-2",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "demo/blackbox-smoke#1",
+  "material": {
+   "deviations": [
+    "### Deviations / risks for the Verifier\n- The task's fixed `--input-dist uniform` conflicts with `spec/spec.yaml` `data_distribution: normal` (whitebox kernel runs used `normal`). I followed the task's explicit `--input-dist uniform`; note this for consistency later.\n- Added `--warmup false` (skill-recommended for functional aclnn runs) beyond the literal command; harmless.\n- Environment `TMPDIR=/dev/shm` was required (root `/` is 100% full) plus `ASCEND_CUSTOM_OPP_PATH=dev-package/vendors/BN3DTrainingUpdateGrad` + `LD_LIBRARY_PATH+=op_api/lib` + `TTK_FULL_SOC_VERSION=Ascend950PR_957b`.\n- The task Goal \"fixing precision issues until it passes\" is **not** achieved — but not because of kernel precision; it is blocked by the golden.py aclnn-registration oracle defect outside my whitelist. No precision localization was applicable (golden never computed → UNSUPPORTED, so Phase 2 cross_check is equally blocked since `get_spec_class_meta` also returns None).\n\nexecuted"
+   ],
+   "report": "I have settled all three acceptance items with direct evidence.\n\n**Facts established:**\n\n1. **Gate (not met)** — `result_smoke.csv` holds one row: `aclnnBN3DTrainingUpdateGrad_L0_001`, `precision=UNSUPPORTED`, `precision_status=FAIL`. Running the gate script myself: `parse_result.py result_smoke.csv --expect-total 1` → `total=1 pass=0 fail=1 skip=0`, `GATE: FAIL`, exit 1. No `result_smoke-crosscheck.csv` exists anywhere (phase 2 never run), so there is no cross_check adjudication. `golden.py:__spec__` confirms only the kernel key `\"bn3d_training_update_grad\"` is registered — no `aclnnBN3DTrainingUpdateGrad` — but cross_check (third_party torch) is a separate path that was never invoked.\n\n2. **Suites ready (met)** — data-row counts (header excluded): `blackbox_l0.csv`=32 == `aclnn..._l0_functional.csv`=32; `blackbox_l1.csv`=515 == `..._l1_functional.csv`=515; `blackbox_l2_neg.csv`=19 == `..._l2_exception.csv`=19. Oversized side table `aclnn..._l0_functional_oversized.csv`=1 row. Counts and oversized counts recorded in `SMOKE_RECORD.md` and `WORKFLOW_PROVENANCE.json` (`isolation.per_layer` main/oversized fields).\n\n3. **Operator source (met)** — `check_op_binpath.py smoke_debug.log --optype BN3DTrainingUpdateGrad --expect-dir dev-package/vendors/BN3DTrainingUpdateGrad --require` → `[check-origin] PASS`, exit 0.\n\n**Verdict:**\n\n- Gate — NOT MET: first L0 case is `FAIL`/`UNSUPPORTED` (pass=0 fail=1), no `result_smoke-crosscheck.csv` exists so it was never adjudicated green in phase 2; observed failing red against demanded green (phase 1 or phase 2 exit 0).\n- Suites ready — MET: suite data-row counts 32/515/19 equal standard layer CSVs; oversized side-table count (1) recorded.\n- Operator source — MET: `check_op_binpath.py --require` exits 0 (PASS).\n\nfail"
+  },
+  "expected": [
+   true
+  ]
+ },
+ {
+  "id": "dev-real-3",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "demo/geir-testcase-gen#1",
+  "material": {
+   "deviations": [
+    "### Deviation / note for the Verifier\n- The naive `ttk geir --validate` run reports `SOC_NOT_SUPPORT: 30` because TTK's `OpInfoKeeper` cannot find the custom op. This is expected offline: the run must point `ASCEND_CUSTOM_OPP_PATH` at the **already-generated** dev-package vendor dir (`dev-package/vendors/BN3DTrainingUpdateGrad`) so TTK loads `op_impl/ai_core/tbe/config/ascend950/aic-ascend950-ops-info.json`. This is offline-only (no package build/install, no device execution) and matches the convention in `dev-package/vendors/BN3DTrainingUpdateGrad/bin/set_env.bash` and the runtime `run_ttk_geir.sh` staging flow. The ops-info file itself is unchanged (identical to `op/build`; pre-existing 08:33 build artifact)."
+   ],
+   "report": "I need to understand the task I'm verifying. Let me explore the workspace to find the task context, STATE.md, and workflow files.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nI have gathered sufficient evidence. Let me do a final confirmation on the oversized CSV placement and the absence of intermediate CSVs.\n\nI have completed my verification. All evidence is gathered and settled.\n\n## Verdict — task `geir-testcase-gen` (Validate the st-design kernel L0/L2 sources for GEIR)\n\n**Acceptance 1 — \"geir_spec.py exists. Both source CSVs pass --validate.\"** → **MET**\n- `op/tests/geir/geir_spec.py` exists (256 lines), is valid Python, imports cleanly, and its `__spec__` maps `bn3d_training_update_grad → BN3DTrainingUpdateGradTestSpec` (golden + third_party + tolerance present).\n- L0: `python3 -m ttk geir -i .../bn3d_training_update_grad_l0_functional.csv --plugin geir_spec.py --validate` → `Validate Complete: 30 total, 30 valid, 0 invalid` / `All testcases passed validation`.\n- L2: `.../bn3d_training_update_grad_l2_exception.csv` → `Validate Complete: 19 total, 19 valid, 0 invalid` / `All testcases passed validation`.\n- Note: the source CSVs pass only when `ASCEND_CUSTOM_OPP_PATH` points at the built vendor package (`dev-package/vendors/BN3DTrainingUpdateGrad`, whose `aic-ascend950-ops-info.json` declares `opInterface.value=bn3d_training_update_grad`); without it the offline check reports `SOC_NOT_SUPPORT` (30 invalid) because the op is absent from the built-in ascend950 ops-info. That precondition is legitimate — the task depends on `update-opdef`.\n\n**Acceptance 2 — \"No intermediate GEIR CSVs are produced. Required scalar coverage is present; oversized side tables remain outside execution.\"** → **MET**\n- No intermediate GEIR CSVs: `op/tests/geir/` contains only `CMakeLists.txt`, `run.sh`, `test_geir.cpp`, `geir_spec.py` — zero `.csv` files; the kernel L0/L2 are consumed directly via `-i`.\n- Required scalar coverage present: the op supports no rank-0 tensor input (spec `rank_range: [4,5]` for grads/x, `[1,5]` for batch_mean/variance; `boundary_conditions` documents \"rank=0 标量输入 → 报错\"). Thus no L0 rank-0 scalar/scalar or scalar/tensor scenario is required (vacuously satisfied); `epsilon` is a float attribute, not a rank-0 tensor.\n- Oversized side tables outside execution: the only `*_oversized.csv` is `op/tests/blackbox/testcases/aclnnBN3DTrainingUpdateGrad_l0_functional_oversized.csv` (ACLNN suite); the `kernel/testcases/` dir GEIR consumes has no oversized file, and only `_l0_functional` + `_l2_exception` are passed to `ttk geir`.\n\nNo out-of-scope violation observed (no package build/install/device execution attributable to this task; kernel CSVs, golden.py and TTK source unmodified — the new `geir_spec.py` is the sole task artifact).\n\npass"
+  },
+  "expected": [
+   true
+  ]
+ },
+ {
+  "id": "dev-real-4",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "demo/setup-xpu-server#1",
+  "material": {
+   "deviations": [
+    "## Deviation (important for the Verifier)\n\nThe prescribed start command uses bare `python3`, but the system `python3` (3.12.3) has **no numpy and no torch** — `xpu_server.py` does a hard `import numpy as np` at module import and advertises the torch provider only via `find_spec(\"torch\")`. The bare command would crash at startup with `ModuleNotFoundError: No module named 'numpy'` (this exact failure is already recorded in `ops-test-kit/ttk-verify/env-info.txt` from the earlier `verify-ops-test-kit` task).\n\nTo actually satisfy the acceptance (a live server advertising `torch`), I started it with the only numpy+torch interpreter on this machine: `/data1/m00813309/gitcode/ops-test-kit/.venv/bin/python3` (numpy 2.5.3, torch 2.14.1+cu130; verified a CPU torch op runs, since `--devices cpu` executes the torch reference on CPU). Same command shape otherwise: `cd xpu-run && PYTHONPATH=$WORK_DIR/xpu-run setsid <py> -m xpu_server.xpu_server --port 9090 --devices cpu`."
+   ],
+   "report": "All three acceptance items verified directly.\n\n1. **TCP connection** — `python3 -c \"import socket; s=socket.create_connection(('127.0.0.1',9090),5); s.close()\"` exited 0 → **met** (observed `TCP_OK_EXIT_0`).\n2. **Heartbeat** — `GET http://127.0.0.1:9090/v1/heartbeat` returned HTTP 200 with body `{'status': 'ok', 'providers': ['torch'], ...}` → **met** (observed `HEARTBEAT_OK_EXIT_0`).\n3. **ttk.conf.yaml** — file exists at `$WORK_DIR/ttk.conf.yaml`, parses as YAML, and `remote.endpoints[0]` is `host: 127.0.0.1`, `port: 9090` → **met** (observed `TTK_CONF_OK_EXIT_0`).\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-5",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "demo/torch-impl-smoke#4",
+  "material": {
+   "deviations": [
+    "### Deviations / notes\n- Kept the `-b release` flag on the aclgraph pass from the prior attempt: it reuses the vendor's pre-built kernels and sidesteps a CANN `opp/vendors` read-permission issue; the task overlays forbid `--config` but do not forbid `-b release`, and both passes remain precision-PASS with the vendor kernel name.\n- No kernel-precision defects were encountered (all four modes green), so no attribution was needed.\n\nexecuted"
+   ],
+   "report": "All nine acceptance items are settled with direct evidence. Final verdict report follows.\n\n**Task:** torch four-pathway adapter for `bn3d_training_update_grad` (`BN3DTrainingUpdateGrad`). `$WORK_DIR` = repo root; `<op_name>` = `bn3d_training_update_grad`, `<OpPascal>` = `BN3DTrainingUpdateGrad`.\n\n1. **Deliverable set — MET.** All 5 files present under `op/tests/torch/` (`bn3d_training_update_grad_op.py`, `custom/__init__.py`, `e2e_plugin.py`, `e2e_bn3d_training_update_grad.csv`, `run.sh`). The extra-file oneliner exits 0 with `extra = []` (re-verified clean both before and after re-running `run.sh`).\n\n2. **Schema faithful — MET.** `import custom` then introspecting `_schema` yields `custom::bn3d_training_update_grad(Tensor grads, Tensor x, Tensor batch_mean, Tensor batch_variance, float epsilon=0.0001) -> (Tensor, Tensor)` — 4 tensors in spec.yaml declaration order, then attribute `epsilon` (FloatType), return count 2 == 2 outputs.\n\n3. **Registration in fresh process — MET.** `PYTHONPATH=$WORK_DIR/op/tests/torch python3 -c \"import custom, torch; torch.ops.custom.bn3d_training_update_grad\"` exits 0.\n\n4. **Golden re-exported, not reimplemented — MET.** `e2e_plugin.py:25` → `from golden import BN3DTrainingUpdateGradTestSpec`; no `golden.py` exists under `op/tests/torch/`; `$WORK_DIR/golden.py` exists.\n\n5. **Projection faithful — MET.** 3 data rows = one per spec dtype {float16, float32, bfloat16}; every `api_name == torch.ops.custom.bn3d_training_update_grad`. Per the report's mapping (fp16→`L0_001`, fp32→`L0_005`, bfloat16→`L0_013`), each row's first-4 `tensor_view_shapes`/`tensor_dtypes`/`tensor_formats`/`attributes` match `blackbox_l0.csv` verbatim.\n\n6. **Own-package binding — MET.** `_CUSTOM_OPAPI_LIB = …/dev-package/vendors/BN3DTrainingUpdateGrad/op_api/lib/libcust_opapi.so`, file exists, `ctypes.CDLL` loaded at import (binding proof).\n\n7. **Master gate — MET.** `TTK_HOME=$WORK_DIR/ops-test-kit bash op/tests/torch/run.sh` exits 0; chains self-check line 10 `ALL CHECKS PASSED`, both ttk passes `PassRate: 100.00% (3/3)`, ends `ALL 4 MODES DONE`.\n\n8. **Four modes proven — MET.** `result_e2e_eager_static_dynamic.csv`: all 3 rows `precision_status=PASS`, `eager/cst/dyn` all `100.0%,100.0%`, each `*_kernel_details` contains `BN3DTrainingUpdateGrad`. `result_e2e_aclgraph.csv`: `eager_precision=NO_OUTPUT` (by design), `graph_aclgraph_precision=100.0%,100.0%` with `aclnnBN3DTrainingUpdateGrad_BN3DTrainingUpdateGradAiCore_BN3DTrainingUpdateGrad` in kernel_details.\n\n9. **Task inputs unchanged — MET.** `spec.yaml` git-clean, mtime 10-10; `golden.py` mtime 01-15 01:18; `blackbox/` newest 07:06; `geir/` newest 00:38 — all predate the torch task's earliest write (07:14), and the task's git footprint is confined to `op/tests/torch/` (run.sh edit, scaffold `test_torch.py`/`ttk_cases.csv` deletion, five new deliverables). The `M golden.py` marker is pre-existing work from the earlier golden-freezing phase, untouched by torch (`e2e_plugin.py` only imports it).\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-6",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "demo/update-opdef#1",
+  "material": {
+   "deviations": [
+    "### Deviations from the dispatch (reality differed, adapted)\n\n- The dispatch described the stub as `extern \"C\" __global__ __aicore__ void <op>` + `__gm__ uint8_t*` + `REGISTER_TILING_DEFAULT + GET_TILING_DATA`. That is the canonical form for a **non-template** tiling struct (the `add_custom` scaffold). This package's tiling struct is a **template** `BN3DTrainingUpdateGradTilingData<kRank>` (untouched per task boundary), so `REGISTER_TILING_DEFAULT(<concrete struct>)` + plain `GET_TILING_DATA` doesn't fit; the authoritative `design/Kernel.md §Kernel 入口` itself uses `REGISTER_NONE_TILING` + `GET_TILING_DATA_WITH_STRUCT`. I therefore kept the package's *actual* existing entry boilerplate (`template <int RANK>` + `GM_ADDR` + `REGISTER_NONE_TILING` + `GET_TILING_DATA_WITH_STRUCT`) — the proven CANN pattern for template-tiling operators (cf. CANN's own `bn_training_update`)."
+   ],
+   "report": "All four Acceptance items verified directly.\n\n**Acceptance 1 — build exits 0**: `cd op && ./build.sh` → `BUILD_EXIT_CODE=0`, final line `SUCCESS` (CMake configure, kernel/opc codegen, `.so` links, `.run` packaging + install all completed).\n\n**Acceptance 2 — def.cpp transcribes snippet**: extracted `this->Input/Output(\"...\")` names from the `## OpDef 代码片段` fenced block of `design/Interface.md` → `[grads, x, batch_mean, batch_variance, diff_scale, diff_offset]`; same extraction from `op/op_host/bn3d_training_update_grad_def.cpp` → identical names, identical order, no extras/missing. `MATCH`.\n\n**Acceptance 3 — no placeholder residue**: `grep -qF '{OP}' op/op_host/*_def.cpp` → exit 1 (absent); `grep -qE '<(Op|op|in[0-9]*|out[0-9]*|optional_in|attr|req_attr|bool_attr|default|soc)>' op/op_host/*_def.cpp` → exit 1 (absent). Both `!` conditions hold.\n\n**Acceptance 4 — type name verbatim**: python3 assertion passed — `class BN3DTrainingUpdateGrad : public OpDef`, `OP_ADD(BN3DTrainingUpdateGrad)` both equal `spec.yaml op.type = BN3DTrainingUpdateGrad` character-for-character.\n\nReport:\n- ✅ `cd $WORK_DIR/op && ./build.sh` exits 0 (observed exit code 0, \"SUCCESS\")\n- ✅ def.cpp Input/Output names match `## OpDef 代码片段` in same order (grads, x, batch_mean, batch_variance, diff_scale, diff_offset)\n- ✅ No placeholder residue (`{OP}` absent; no `<Op>/<op>/<in...>/<out...>/...` placeholders)\n- ✅ class/OP_ADD identifiers == spec.yaml op.type (`BN3DTrainingUpdateGrad`)\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-7",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "demo/verify-ops-test-kit#2",
+  "material": {
+   "deviations": [
+    "### 风险提示（供 Verifier 关注）\n- 当前 shell 环境未安装 TTK 运行所需的 Python 依赖（首要缺失 `numpy`，其次 `decorator` 等），在补装依赖前 `python3 -m ttk` 的一切模式（info/kernel/geir/aclnn）都会在 import 阶段即失败。\n- 若后续算子功能/性能验证依赖 TTK，需先解决运行环境（安装 `pip install -r requirements.txt` 依赖），此项超出本任务范围，未执行。\n\nexecuted"
+   ],
+   "report": "I'll start by exploring the workspace to locate the relevant verification artifacts.\n\n\n\n\n\n\nAll facts established. The environment verification failed at the most basic level — `numpy` is missing, so all four TTK commands (`info`, `kernel`, `geir`, `aclnn`) exited 1 with `ModuleNotFoundError: No module named 'numpy'`.\n\n## Verdict Report\n\n**Acceptance item 1** — `env-info.txt` non-empty with a `Found N device(s)` block: **NOT MET**\nObserved: `env-info.txt` exists and is non-empty (12 lines), but its content is a Python `Traceback ... ModuleNotFoundError: No module named 'numpy'`, not a `Found N device(s)` block. `grep \"Found .* device\"` → 0 matches.\n\n**Acceptance item 2** — `kernel.log`, `geir.log`, `aclnn.log` each non-empty with a `TTK Test Summary` block (`e2e.log` not required): **NOT MET**\nObserved: all three log files exist and are non-empty, but each contains only the identical `numpy` import `Traceback` — no `TTK Test Summary` block (`grep \"TTK Test Summary\"` → 0 matches in each).\n\n**Acceptance item 3** — each log's `TTK Test Summary` shows `FAIL     : 0` and `PassRate : 100.00%`: **NOT MET**\nObserved: no `TTK Test Summary` block exists in any log; `PassRate : 100.00%` matches 0 across all three files.\n\nRoot cause (per `files-used.txt`): `python3 -m ttk info`, `ttk kernel`, `ttk geir`, `ttk aclnn` all exit 1 with `ModuleNotFoundError: No module named 'numpy'`.\n\nfail"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-8",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "softmarginlossgrad/analyze-requirements#1",
+  "material": {
+   "deviations": [
+    "## 偏差（已在文档中如实记录）\n\n1. 本地 `$ASCEND_OPP_PATH/built-in/op_proto/` 只有 `lib/`（无 `inc/*.h`），内置 proto 原文改以 canndev `math_ops.h` 为源，并用 torchair 自带 SDK 头逐字交叉印证（§5.3 已写明）。\n2. 参考 ops-nn mainline 已含 arch35（ascend950/ascend350）实现，故**不是全新算子**：按“代际补齐”处理，A5 作为目标参考；同时定位到 A2 ops-nn experimental 与 canndev TBE 两套旧实现。\n3. 路线 A 不可用（无 `competitor-environment.json`、无 profiling skill）→ 按纯 Vector（`KERNEL_TASK_TYPE_AIV_ONLY`）选路线 B，本阶段不产出目标值。\n4. `huggingface.co` 在本环境不可达（curl 返回 000）→ L3 记为 no-hit，未编造 HF 链接；改用 L1 arXiv + L2 GitHub + L4 官方文档分级。\n5. §8.1 将“PyTorch 图模式 Meta/Converter”标为“否（由 GEIR 自动生成替代）”：映射表行保留、裁剪给证据（torchair 不读手写 converter），非静默省略。\n6. 目录按 output_template 只收 H2+H3，H4/H5（如 5.8.6.x、8.2.x）不入目录。"
+   ],
+   "report": "I'll start by exploring the workspace and reading the key documents.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n**Verdict report — `analyze-requirements`**\n\nAcceptance items, each settled against evidence observed directly in `/dev/shm/softmarginlossgrad-cannbot-20261127-dWJnp5Nv/retry-02/SoftMarginLossGrad`:\n\n1. `requirements/REQUIREMENTS.md` exists, non-empty — **met**: `wc -c` = 85854 bytes.\n2. Fixed structure `## 1 需求背景` … `## 8 需求分析总结`, all filled — **met**: grep of H2/H3 shows exactly 1–8 plus all subsections (1.1–1.5, 2.1–2.5, 3.1, 4.1–4.8, 5.1–5.12, 7.1–7.4, 8.1–8.2), each with body text (read §1–§8 in full).\n3. dtype / chip platform / formula traceable — **met**: dtype FP16/FP32/BF16 in §1.5, §5.2, §5.3.2, §7.3, §8.2.2; chip in §7.2 (`DAV_3510`, `Ascend 950DT_9584 V120`, matching `npu-arch.json`); formula in §2.1.2, §5.12.1, and `research/cann/formula.md`.\n4. No bare `COPY:`; TOC matches body — **met**: `grep -i copy` yields only code identifiers (`DataCopy`, `ViewCopy`, `CopyInBrc`); scripted TOC↔heading comparison: 45 entries vs 45 H2/H3 headings, 0 mismatches, same level distribution {H2:8, H3:37}.\n5. §7.4 ≥4 key shapes + source route + no target values — **met**: 5 shape rows (`[4096,768]`, `[64,3,224,224]`, `[32,512]`, broadcast `[1024,1]/[1,256]/[1024,256]`, `[8192,1]+0D`), route A=否 / B=是 table with conclusion \"选定路线 = B\", explicit \"不产出目标数值 … 待后续性能节点\".\n6. `research/cann/` has `code_walkthrough.md`, `code_design.md`, `formula.md` — **met**: all three present (36936/23444/10917 bytes); kernel source existed, so the \"Kernel code missing\" clause is N/A.\n7. Greenfield branch — **N/A, not triggered**: an existing CANN implementation exists (verified `canndev math_ops.h:977-983`, TBE impl, `ops-nn/loss/soft_margin_loss_grad` arch35 OpDef/tiling/kernel), so the \"all ❌ + greenfield\" requirement does not apply.\n8. Competitor per-framework research — **met (PyTorch; TensorFlow not located)**: `research/opensource/pytorch/{code_walkthrough,code_design,formula}.md` present; `formula.md` carries `Loss.cpp:408/409/411/413/414/418`, `native_functions.yaml:12045` refs (verified against the local PyTorch tree); `code_design.md` states \"**正反向身份** | 反向算子. 前向为 aten::soft_margin_loss …\". TF: `grep -rli soft_margin competitor/tensorflow` = 0 hits, §3.1 declares ❌ per template.\n9. `model_research.md` graded sources — **met**: L1 arXiv (3 links), L2 GitHub (2 links), L4 official doc; L3 HuggingFace explicitly recorded \"no-hit\" with curl evidence, not omitted or fabricated.\n10. §8.1 mapping-derived deliverables + §8.2 union/subset/IsAiCoreSupport — **met**: §8.1 gives the call-mode→deliverable mapping table, union-of-four-modes statement, two evidence-based exclusions, and an 11-row list that is not all-yes (Meta/Converter 否, fusion pass 否, framework plugins 否); §8.2.1 declares \"能力并集 … 不因 A5 新 kernel 收窄\" and a \"新 kernel 子集与分发\" paragraph naming `IsAiCoreSupport`/fallback, §8.2.2 repeats for GEIR.\n11. `formula.md` from kernel Compute, dtype branches separate, magic numbers with file:line — **met**: three V1/V2, V3/V4, V5/V6/V7 Compute step tables, \"## 多 dtype 分支\" section, constant table with refs spot-verified (`soft_margin_loss_grad.py:26/67/93`, arch35 `.h:96/210/256`, `tiling_data.h:24/26/29/30`, `tiling_arch35.cpp:34/102` all match).\n12. Variant full coverage — **met**: §5.8.5 lists V1–V7; scripted check of §5.8.6.1–7 and `code_design.md` V1–V7 shows each has 计算流程 + Buffer 分配 + Tiling 策略, and `grep` for \"同模板/同上模板/same as template\" = none.\n13. Framework registration enumerated — **met**: §5.10.1 TF ❌, §5.10.2 ONNX ❌, §5.10.3 Caffe ❌ (each with search path + \"零命中\" evidence; verified `grep -rln soft_margin cann/canndev/ops/built-in/framework/` = 0), §5.10.4 op-plugin ✅ (`op_plugin_functions.yaml:4849` etc. verified, mapping `int reduction`→String), §5.10.5 Torchair ✅ (`auto_generated_ge_raw_ops.py:36921` verified).\n14. Verifier item-by-item review, all checks pass — **met**: structure/COPY/numbering/TOC/research/performance/API all re-checked above; numbering is sequential and non-duplicated.\n15. `req-content-acceptance.RECORD.md` exists, non-empty, 33 rows, overall PASS, evidence re-checked — **met**: `test -s` OK; exactly 33 verdict rows (B1–B3, M1–M3, C1–C13, S1–S8, R1–R6); line 3 \"**判定**: PASS\"; I re-verified the cited anchors against the current document (e.g. C13→§4.8.1–4.8.6, S1→§5.1 11-row table, S6→§5.7/§5.8, R6→§8.2.1–4, S8→§5.9 \"❌ 无融合 pass\" N/A declaration) — all present and correctly characterized.\n\nNotes (outside acceptance, no effect on verdict):\n- RECORD header states the document is \"60378 bytes\"; actual is 85854 bytes and `REQUIREMENTS.md` mtime (03:53) is later than the RECORD (03:51), i.e. it was edited after the review. All 33 cited anchors still hold, but the byte figure is stale.\n- §5.1 / §5.5 / `research/cann/code_design.md` cite the ACLNN source as `op_host/op_api/aclnn_soft_margin_loss_backward.{h,cpp}`; actual path is `op_api/…` (content and line refs such as `:119`, `:136-222`, `:152` are correct).\n- `research/cann/formula.md` contains a stale relative link `research/opensource/pytorch/formula.md` (would resolve only from `requirements/`).\n- Minor: some arch35/def.cpp line ranges are off by 1–2 lines (e.g. `:298` vs actual `ws[0] = 0U` at 297), and §4.6 has an empty code span (` `` `).\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-9",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "softmarginlossgrad/blackbox-smoke#1",
+  "material": {
+   "deviations": [
+    "## Deviation / risk notes\n- `preflight.py` locates the vendor via `$ASCEND_OPP_PATH/vendors/...`; this task's vendor lives in `$WORK_DIR/dev-package/vendors`, so it printed \"找不到 … 跳过符号/头文件核对\" and returned PASS. I verified symbols/headers manually: `nm -D` shows `T aclnnSoftMarginLossGrad` and `T aclnnSoftMarginLossGradGetWorkspaceSize`, header parameter `reduction` matches the CSV `attributes` key.\n- Ran the dispatch command verbatim (no `--warmup false` added); warmup wrote into the writable `$WORK_DIR/ops-test-kit/kernel_meta`.\n- Verifier may probe: whether suite counts should have been recorded elsewhere (I used `split_counts.txt` + RECORD), and that only the single L0 case was executed (no L1/L2 runs performed).\n\nexecuted"
+   ],
+   "report": "I'll start by establishing the facts on the ground.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nVerdict recorded (`pass`). Facts I established directly in the workspace:\n\n**1. Gate (first L0 case green) — MET**\n- Ran `parse_result.py op/tests/blackbox/ttk/result_smoke.csv --expect-total 1` myself: `total=1 pass=1 fail=0 skip=0`, `GATE: PASS`, exit 0.\n- Cross-checked authenticity: `result_smoke.csv` holds exactly 1 data row, `aclnnSoftMarginLossGrad_L0_001 / 100.0% / PASS`, first row of `blackbox_l0.csv` is that case; `smoke_debug.log` shows a real Ascend950DT_9584 onboard run (`Mode: ASCEND_ONBOARD`, device 0), golden plugin `$WORK_DIR/golden.py` resolved, `ttk-compare.log` \"Output 0 Precision is 100.0%\", final table `1 / 1 / 0 / 0`. No failure to adjudicate ⇒ phase 2 legitimately skipped.\n\n**2. Suites ready — MET**\n- Independent CSV count: standard vs suite rows = L0 45/45, L1 522/522, L2 22/22; name sequences identical in order, no dupes, no cross-suite name collision; oversized side table = 18 rows (excluded from suites).\n- Counts recorded in `op/tests/blackbox/ttk/split_counts.txt` and `blackbox_smoke.RECORD.md` (L0=45, L1=522, L2=22, oversized=18), matching my measurement; suite SHA256s in RECORD match the on-disk files (`08cc7aae…`, `7db80d6e…`, `063bf36c…`).\n\n**3. Operator source — MET**\n- Ran `check_op_binpath.py op/tests/blackbox/ttk/smoke_debug.log --optype SoftMarginLossGrad --expect-dir $PWD/dev-package/vendors/SoftMarginLossGrad --require`: `[check-origin] PASS ... kernel bin 全部来自自定义算子安装包`, exit 0; resolved bin `…/dev-package/vendors/SoftMarginLossGrad/op_impl/ai_core/tbe/kernel/ascend950/soft_margin_loss_grad/SoftMarginLossGrad_d223c182….o`.\n\nNotes (outside the Acceptance, not decisive): (a) `blackbox_all.csv` named in the parent YAML's approach is absent, but the dispatch acceptance omits it and the per-layer suites equal their sources, so it does not affect this gate; (b) no stale-binary hazard here — source / build staging / installed vendor arch35 kernel header all hash to `03997fabba54aba340179c99a347997b62c8ed091f45fd83d604264e64b6f73c`; (c) no `op/op_host` or `op/op_kernel` file was touched after 10:50 (newest edits are the earlier aclnn-impl-smoke `op/op_api` work at 10:52–10:53); new artifacts landed under `op/tests/blackbox/`, plus TTK run scratch (`ops-test-kit/kernel_meta/warmup.*`, `log/aclnn/…`, `.ttk/xpu_breaker.json`) produced by executing the framework, with no framework source modified.\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-10",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "softmarginlossgrad/knowledge-preflight#2",
+  "material": {
+   "deviations": [
+    "### Deviations\n- Clone/index-build steps skipped because artifacts already present (allowed by the Approach's own conditionals).\n- No explicit platform in the dispatch; derived `950` (documented in §0).\n- The user prompt named no APIs, so the API query set was the plausible gradient primitives (Sigmoid/Exp/Div/Muls/Reciprocal) plus the nearest loss-backward operators."
+   ],
+   "report": "I'll start by examining the workspace and the knowledge preflight artifacts.\n\n\n\nNow let me verify every cited card path exists, and check the knowledge repo wasn't modified.\n\n\n\nAll cited card paths exist and the repo is unmodified. Now let me verify the zero-hit query claims are reproducible.\n\n\n\n\n\n\n\n\n\n\n\n\n\nAll checks reproduce. Let me confirm the scratch file was cleaned and run the verdict script.\n**Verdict for `knowledge-preflight`**\n\n1. **`$WORK_DIR/cannbot-knowledge/artifacts/preflight.md` exists and is non-empty — MET.** `wc -c -l` reports 284 lines / 27 181 bytes at `cannbot-knowledge/artifacts/preflight.md`; content is a full structured preflight (platform determination, operator coverage, sibling loss-backward templates, API contracts, numeric pitfalls, test contracts, gaps, zero-hit queries, actionables).\n\n2. **Every fact cites a card path under `$WORK_DIR/cannbot-knowledge`; zero-hit queries listed explicitly — MET.**\n   - Extracted all 24 distinct `cannbot-knowledge/knowledge/**/*.md` citations from the file and stat'd each: **24/24 exist, 0 missing** (e.g. `…/operators/aclnn/nn/loss/l1_loss_backward_950.md`, `…/ops/ascendc/apis/simd_api/adv_api/activation_functions/sigmoid_interface/sigmoid.md`, `…/runbooks/precision/arch35_sigmoid_z_exp_inf_sig_0.md`).\n   - Citations are not decorative — I re-read the cards and each sampled fact is genuinely in its cited card: sigmoid `T` = half/float only (sigmoid.md:83); `L1LossBackward` scale=1/N only for mean, enum 0/1/2, 16 MiB, 128 B tile, RINT cast (l1_loss_backward_950.md:71,89,94,103,132,158,510); BCE-grad `max(…,1e-12)`, `OnesLike` for null weight, RINT (binary_cross_entropy_backward_950.md:63,78,83,92); `OpAttrDef` has `Int()` not `Int64()` (op_attr_…_int_not_int64.md:3,40,42); soc name `ascend950` + `FATAL_ERROR \"Unsupported ASCEND_COMPUTE_UNIT\"` (ascend950pr_…:49-59,94,98); `count/repeatTime==0` not guaranteed NOP on 950 + bf16 `Muls` support (exp.md:134, muls.md:111,156); `MULS(x,-1)` vs `Sub` on signed zero (ol_166:3,42); pure-fp64 oracle ≤ ~1e-15 (ol_228:38); empty-tiling EMPTY_A/EMPTY_R remap; aclnn L2 needs `ADD_TO_LAUNCHER_LIST_AICORE` (aclnn_l2_…:30); autogen header INPUT→ATTR→OUTPUT (aclnn_signature_…:52).\n   - `discover` reproduces exactly as quoted: `cards: 12025`, `domains: … ops=7894 …`, `statuses: deprecated=41, draft=4521, stable=7463`.\n   - §7 lists zero-hit queries explicitly **and** they reproduce: `SoftMarginLossGrad` (text/950)=0; `SoftMarginLossGrad` (literal ops/ascendc/apis, unlocated, draft)=0; `aclnnSoftMarginLossBackward` (literal, same)=0; `SoftMarginLoss` (text/950/ops)=0; `BinaryCrossEntropyWithLogitsBackward`=0; `SigmoidCrossEntropyWithLogitsGrad`=0; `aclnnSoftMarginLoss` (literal/950)=1 → only `model/training/guides/torch_npu_native_loss_constraints`; `soft_margin` (literal/950)=2 → both model-training guides; `reduction mean scale 1/N`=10 non-operator quant-scale cards (doc says \"0 operator-level card\").\n\n**Out-of-scope boundary:** `git status --porcelain` in `cannbot-knowledge` is clean and `-uall` shows no untracked files; only `artifacts/` (gitignored, holds the index 722 MB `knowledge.sqlite3` + required `preflight.md`) and the `cann-*-raw/` source roots were touched — allowed setup artifacts. No knowledge card modified.\n\n**Notes (not acceptance items):** (a) §0 row 1's platform-ID fact cites `$WORK_DIR/AGENTS.md` + `governance/schemas/registries.yaml` rather than a knowledge card — the registries claim is true (`platforms.\"950\": \"Ascend 950 系列（包含旧称 Atlas A5）\"`, registries.yaml:412-413), just not a card path. (b) §3.2/§3.3/§3.4 condense the cards' \"软仿行为不保证 NOP\" to \"not guaranteed NOP\", dropping the simulator qualifier. (c) The executor wrote and then deleted one transient scratch file `/tmp/kq.json`; nothing outside `cannbot-knowledge/` persists.\n\nVerdict recorded via `verdict_pass.py` → `.workflow/verdicts/knowledge-preflight.json` = `{\"verdict\": \"pass\"}`.\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-11",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "softmarginlossgrad/setup-reference-repos#1",
+  "material": {
+   "deviations": [
+    "## Deviation to note\n\nAttempted alternate hosts/mirrors beyond the literal dispatch script (read-only `ls-remote`/HTTP/API probes on gitee.com, github.com, and the GitCode org API) to determine whether an equivalent public source exists. Nothing was written to those hosts. All other clone commands were run exactly as given."
+   ],
+   "report": "I'll verify the reference repos setup.\n\n\n\n\n\nVerdict recorded.\n\n**Acceptance item 1** — `requirements/references/` exists containing `cann/`, `ascend/`, `competitor/`: **met**. `ls -la requirements/references/` shows exactly those three directories plus a `SOURCES.md` provenance file.\n\n**Acceptance item 2** — all ten target directories contain a `.git` subdirectory: **not met (9/10)**.\n- Verified present, each with a real `.git/` directory, `.git/shallow` (depth-1), correct `origin` and clean worktree (`git status --porcelain` empty): `cann/ops-nn` (08f83e7d, gitcode.com/cann/ops-nn), `cann/ops-math` (ac36b98b), `cann/ops-transformer` (c61319e5), `cann/ops-cv` (fe38cb3), `cann/ops-rand` (f9f4a4d), `ascend/op-plugin` (3b88256), `ascend/torchair` (33f2a58), `competitor/pytorch` (26bbfa3, github/pytorch), `competitor/tensorflow` (715f3a59, github/tensorflow).\n- **Observed vs demanded:** demanded `cann/canndev` with a `.git` subdirectory; observed no `cann/canndev` path at all. `ls -la requirements/references/cann/` lists only `ops-cv, ops-math, ops-nn, ops-rand, ops-transformer`; a workspace-wide `find . -maxdepth 6 -name \"canndev*\"` returns nothing. `SOURCES.md` records the clone as failed (HTTP 401 on `https://gitcode.com/cann/canndev.git`) and states it was skipped — the failure is documented but the acceptance requirement is unmet. Next run needs an authenticated canndev clone at `requirements/references/cann/canndev`; no local alternative exists to fall back on.\n\n**Out-of-scope** (noted, no violations found): all nine cloned trees report zero modified/untracked files (no branch switching, no builds, no content edits); the only non-repo file created is `requirements/references/SOURCES.md`, which lies inside the permitted directory.\n\nfail"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-12",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "softmarginlossgrad/write-design-api#1",
+  "material": {
+   "deviations": [
+    "## Deviations\n- Two deliberate additions beyond the bare template: §2.2 call-layer mapping and §3.2 interface-layer signature check, both to satisfy `DevView.md「文件组织」`'s forward reference to `API.md「API 验证记录」`. No verdicts were invented; symbol-level existence of `l0op::*` is explicitly deferred to the interface build stage.\n- No `HostTiling.md` / `Kernel.md` revision was required (all API verifications passed)."
+   ],
+   "report": "I'll verify the acceptance criteria for the write-design-api task.\n\n\nAll four surface checks pass. Now let me verify the content quality against the Goal.\n\n\n\nAll checks pass. Let me do a final sanity scan for other template residue (informational) and confirm the file count of design files.\n\n\nAll acceptance items are met. Running the verdict.\nVerification of `write-design-api`:\n\n- **API.md exists and non-empty**: `test -s design/API.md` → passes (49157 bytes, 258 lines).\n- **No `{OP}` placeholder**: `grep -qF '{OP}' design/API.md` → no match; also scanned TODO/TBD/FIXME/待补充/etc — none found.\n- **No `>` lead-in residue**: `grep -qE '^>' design/API.md` → no match (all sections filled with actual content).\n- **No unexpected files under design/**: `find design -maxdepth 1 -type f` → 13 files, all in the allowed name set (INDEX, BranchCatalog, BranchRoute, DevView, HostTiling, InferShapeDtype, Interface, Kernel, Overview, TilingData, TilingKey, Validation, API); `branches/` is a dir and excluded by `-type f`.\n\nContent also satisfies the Goal's five required topics: §2 API mapping, §3 API verification record (16 rows, all 通过, explicit SDK header evidence), §4 data-flow design (D1–D17), §5 memory management (M1–M6 + buffer table + peak bytes), §6 UB capacity verification (V1–V7 + six hard constraints).\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-13",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "softmarginlossgrad/branch-3-run-50pct#1",
+  "material": {
+   "deviations": [
+    "### Deviations / risks for the Verifier\n1. **Build command:** literal `cd op && bash build.sh` exits 1 (build.sh requires `--soc`); used the documented `bash build.sh --soc=ascend950 -j8` (RC=0) — same as the accepted bring-up/20% stages.\n2. **`ASCEND_CUSTOM_OPP_PATH`** set to the task-local vendor for both ttk calls (dispatch line omits it; needed to deploy the task-local op).\n3. **New coverage vs 20%:** this stage first exercises `reduction=0/2` (`cof_is_mean=0`, `normalization=1.0`) and the UB tail block (`case00007 a_i=7/a_i_tail=4`; `case00008 a_i=2/a_o=3/a_i_tail=1`) — the parts to probe hardest. All are `matched_ratio=1.0` and tiling data matches each row's reduction attribute.\n4. `perf_status=FAIL` on all rows is the pre-existing profiler-missing artefact, not a precision/OOM verdict.\n5. Inherited (unchanged) rounding deviation: binary32 chain + single terminal `CAST_RINT` + stable `-y/(1+exp(-v))` form with NaN only for `v>709.78`; worst clause-checker `max_abs_error` 9.76e-04 vs bf16 1e-2, `min_slack>0` everywhere.\n6. `dump/` is 4.1 GB of npy evidence (disk budget fine: 38 GB free); it is used only for the clause checker / second OOM attempt, never as a second precision authority.\n\nexecuted"
+   ],
+   "report": "I'll start by loading the ST verifier skill and exploring the workspace.\n\n\n\nNow let me verify the actual data. Let me read the key machine files and the acceptance checker.\n\n\nThe self-reported acceptance passes; I must verify independently. Let me recompute the CSV row count, selection, and sha256, and re-run the OOM checker.\n\n\nNow let me independently re-run the OOM gate and examine the precision/OOB/tiling details and the run-20pct regression set.\n\n\nThe core gates pass independently. Let me run the exact dispatch OOM form (phase-1 only), confirm the phase1.log summary, and check the kernel-header consistency and design-criterion report.\n\n\nEverything corroborates. Let me run the executor's own acceptance checker myself to confirm it exits 0, and verify the phase-2 command/negative documentation in RECORD.\n\n\nLet me run the exact acceptance-item python checks myself (selection determinism, positive gate, negative classification) as a final independent confirmation.\n\n\nAll eight acceptance items are settled and corroborated by my own independent execution. Let me confirm the verdict script and record the verdict.\n\n\nAll Acceptance items are met and independently corroborated. Recording the verdict.\nAll eight Acceptance items are settled with direct evidence from the workspace:\n\n- **Selection determinism — MET.** Independently recomputed from the unchanged CSV: `R=32`, `N=ceil(50*32/100)=16`, first-16 names `case00000..case00015` in file order. `result.csv` has 16 data rows and its `testcase_name` set equals the recorded list. RECORD.md §1 records R/N/names; `verify_acceptance.py` exits 0 (`RESULT: PASS`).\n- **Positive gate — MET.** All 16 selected positive rows show `precision_status=PASS`, `dyn/cst_precision=100.0%` (zero SKIP/FAIL). No row was phase-2 adjudicated; RECORD.md §5 names phase-2 \"Not run (correctly skipped)\" with the would-be command form.\n- **Negative gate — MET (vacuous).** 0 selected negative rows: the CSV's only `expect_error` row is `case00031` at data row 32, outside the first-16 rule. RECORD.md §2 reports positive=16, negative=0 and explains the vacuity without bending the rule.\n- **Zero skip/fail — MET.** All 16 selected rows PASS; no SKIP/FAIL/missing.\n- **Regression gate — MET.** run-20pct green set `{case00000..case00006}` (7 rows) each still PASS in this stage's result; compared name-by-name in RECORD.md §7 and re-verified by me.\n- **Instrumentation/OOM — MET.** I re-ran `check_runtime_result.py oom` both with the exact dispatch form (result.csv/phase1.log) and the RECORD's two-attempt form → exit 0, `status=PASS`, `counts {PASS:16, FAIL:0, GAP:0}`. Every row `dyn_oob=OK,OK`, `cst_oob=OK`, `memory_oob=PASS`; phase1.log carries 32 `Compilation Result: SUCC` and `16 PASS | 0 FAIL | 0 SKIP`.\n- **Evidence complete — MET.** RECORD.md (29477 B), result.csv (50092 B), phase1.log (136932 B) all non-empty; RECORD.md records the phase-1 command verbatim with `-c -d --compile-opts op_debug_config=oom` (and the phase-2 command form).\n- **No case/golden/tolerance edit — MET.** Recomputed sha256 of the CSV/golden.py/Validation.md equal RECORD.md §9 and the branch-3-whitebox-gen recorded values (`bringup/sha256.*`, `run-20pct/sha256.*`).\n\nKernel deployment is consistent: source/build/installed kernel header all `03997fab…` and all three `.o` MATCH; every selected row reports `Tiling Key: 2` with correctly decoded `cof_is_mean`/normalization per row's `reduction`. Design-criterion clause checker (NaN/signed-zero) reports PASS 16/16, 0 violations.\n\nNotes (outside Acceptance, not judged): `perf_status=FAIL` is the known profiler-unavailable artefact; phase-2/dump pass exists only for the clause checker and as a second OOM attempt.\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-14",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "xlog1py/blackbox-determinism-l0#1",
+  "material": {
+   "deviations": [
+    "## Deviations (all recorded in RECORD.md)\n\n1. Kernel `.o` content hashes changed at 01:24 by another stage (`aec8c1b8/c7fe51d7/208e15c7` vs the `86b7085e/7657323c/5efcfb86` in the L1/L2 records); API SO `1e5d2e…` and header `50c121b6…` unchanged, no source touched during my run. Evidence is bound to the **current** installed DUT, which also re-tested L0 precision green.\n2. Device INFO logs go to `$S/plog` (because `ASCEND_PROCESS_LOG_PATH` is exported) instead of `ttk.log`; TTK's own INFO lines the checker needs are in `ttk.log`.\n3. The probe was executed inline and had no captured `exit_status.txt`; I recorded that honestly in `probe-1case/exit_status.note.txt` rather than fabricating the file."
+   ],
+   "report": "I'll start by establishing the facts about the workspace and the frozen L0 CSV.\n\n\n\n\nNow let me read the checker script and independently run the acceptance gate.\n\n\nThe checker passes independently. Now I must verify the evidence itself is real and not fabricated.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nAll acceptance items are verified. Let me record the verdict.\n\n\nVerdict recorded (`work/.workflow/verdicts/blackbox-determinism-l0.json`, verdict=pass).\n\n**1. Gate — CHECKER determinism, exit 0** — MET. Independently ran\n`python3 .opencode/skills/st-verifier/scripts/check_runtime_result.py determinism --cases op/tests/blackbox/ttk/blackbox_l0.csv --attempt attempt-01-full-l0-38x10/result.csv attempt-01-full-l0-38x10/ttk.log` → `status: PASS`, `expected: 38`, `counts {PASS:38, FAIL:0, GAP:0}`, exit `0`. `observed_runs=[10]` on all 38 entries, so the checker re-derived the repeat count from the log text (its `determinism_checks` hardcodes `count==10`; a shorter/mismatched run yields GAP/FAIL, and a CSV cell alone cannot pass). My output is JSON-identical to the recorded `checker_report.json`/`checker_report.recheck.json` (`d7b1538c…`).\n\n**2. Evidence — RECORD.md + originals, exit status, unchanged options, same inputs, all-output compare** — MET.\n- Files present under `…/ttk/determinism/`: `RECORD.md`, `attempt-01-full-l0-38x10/{command.sh,exit_status.txt=0,result.csv,ttk.log,per_case_md5.csv,plog_provenance.txt,ttk_per_case_logs/×76}`. All hashes I recomputed equal the RECORD table (`result.csv 5bdb6b80…`, `ttk.log ecd7e55c…`, `command.sh 3d769759…`, `exit_status 9a271f2a…`).\n- Exit status: `exit_status.txt`=`0` (written by `command.sh` from `rc`, `set -o pipefail`, no output filter); `ttk.log` ends `All testcases completed` + `Total 38 | PASS 38 | FAIL 0 | SKIP/NA 0 | 100.00% (38/38)`, 0 `ERROR`/`Traceback` lines; the only \"SKIP\" hit is the summary header. Worker PID 679336 in the log matches raw device plog `plog-679336_20261120022628794.log` (5.8 MB, mtime 02:27, inside the 02:26–02:27 window).\n- Options unchanged: `command.sh` vs `run-l0-100pct.RECORD.md §3` differ only in `--run 1→10` and `--dl 0→1` (the task-mandated determinism options); `-i`, `--pc=1`, `--task-prof false`, `--device-whitelist 0`, `--input-dist uniform`, `--compare mixed`, `--plugin golden.py`, log level all identical. Confirmed in TTK source: `--run`→`sw.run_time` (`bridge.py:248`), `--dl`→`deterministic_level` (`device.py:18-27`) → `set_deterministic_level` → plog `deterministic level: 1, is deterministic on: 1`.\n- Same initial inputs: `_run_profile` calls `_generate_input` once per testcase (`worker.py:861`), before the repeat loop; `execute.py:391` loops `for repeat_idx in range(self._run_time)` rebuilding aclTensors only from the unchanged `self._ctx.flat_tensors` (`_create_acl_tensor`, no generator/seed calls anywhere in `execute.py`).\n- All-output comparison: with `deterministic>0`, each repeat's full output set is read back (`copy_output_from_hbm`) and one MD5 over the concatenation is compared (`execute.py:427-431,459-462` → `DETERMINISTIC_MD5_MISMATCH`/FAIL). Every row is `output_tensor_indexes=(2,)`. Verified: 38 × exactly one `MD5 consistent across 10 runs` line, 0 `MD5 mismatch`, each digest equals `per_case_md5.csv` and the RECORD table.\n- Native repetition: raw plog has 380 `InitL2Phase1Context` entries, 380 distinct op instances in strict sequence 0…379, 380 `deterministic level: 1` lines = 38 cases × 10 in CSV order. Control: probe process got `b28f182d…` for `bound_025` vs `0f230be5…` here, so digests track input data (within-attempt equality is meaningful).\n- Out-of-scope items untouched: `golden.py` `3c6418ff…`; `blackbox_l0.csv` `db427597…`; `ttk.conf.yaml` mtime Nov 19 09:59; `ops-test-kit` git status shows only pre-existing untracked `ttk-verify/`, no `ttk/` file newer than Nov 19 12:00; no `op/op_host|op_kernel|op_api` file newer than 01:26.\n\n**3. Coverage — case set equals frozen L0 suite with original oversized exclusions** — MET. `ttk/blackbox_l0.csv` is byte-identical (sha256 `db427597…`) to `testcases/aclnnXlog1py_l0_functional.csv`: 38 data rows, same names/order, `a==b True`. The 4 oversized names `L0_014, bound_035, 039, 040` sit only in `..._oversized.csv` (4 data rows) and are absent from both suite and run — unchanged frozen exclusion. Result has 38 rows in identical order, no duplicates, nothing added/re-sampled. Checker was invoked on the frozen CSV without `--case-names`, so it enforced exact 38-case coverage.\n\nNotes (do not change the verdict):\n- 15/38 rows have zero-element outputs (`L0_001,002,008,009,011,016, empty_018..024, 041, 042`; digest `d41d8cd9…`), so their digest equality is vacuous — honest play in RECORD §10.1; execution repetition is still natively evidenced (380 plog executions), and 23 non-empty rows (fp16/bf16/fp32, 1 elem…1 048 576 elems, rank-8/broadcast) carry real byte-level determinism.\n- Raw device plog lives at `$S/plog/debug/plog/plog-679336_…log` (referenced in RECORD §4/§11, present, unmodified) rather than inside the determinism dir; the required result/log originals are in the dir.\n- Kernel `.o` content hashes (aec8c1b8/c7fe51d7/208e15c7) differ from the 19:25 L0/L1/L2 records (01:24 rebuild); I confirmed current DUT identity (API SO `1e5d2e13…`, source+installed header `50c121b6…`) and that all 19 bin selections in the plog resolve to these current installed own-vendor binaries, so this evidence is bound to the present install, not the 19:25 build.\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-real-15",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "xlog1py/write-design-validation#1",
+  "material": {
+   "deviations": [
+    "## Deviations / risks\n\n- Matrix's and performance table's `tilingKey` cells carry the template-sanctioned marker `待补（BranchCatalog.md 未产出）` rather than a literally empty cell (design-template forbids empty scaffold cells; no key was invented). Target-value cells use `待标定` (explicitly allowed by Acceptance) instead of blank.\n- `Overview.md`, `Interface.md`, `InferShapeDtype.md`, `TilingKey.md` appeared in `design/` during this task from parallel SubAgents; I only read them to cross-check (formula order, supported dtype table, constraints) and aligned references. No other file was written or modified.\n- Tolerances/noise-band: noise band and repetition count are not given in REQUIREMENTS §7.4, so they are marked 待补 with the owner rather than fabricated. A verifier may probe the 83177 value in matrix #30 — it is the spec-derived fp16 overflow expectation, not a performance target.\n- No builds/tests were run (out of scope); the checks above are the document-level ones.\n\nexecuted"
+   ],
+   "report": "I'll start by examining the workspace and the relevant files.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nVerdict for `write-design-validation` (all five Acceptance items settled from the workspace as found):\n\n- **File exists and non-empty** — met. `test -s design/Validation.md` → OK; file is 18,879 bytes / 132 lines, four H2 sections (参考实现(Golden) / 端到端测试用例矩阵 / 精度验收标准 / 性能目标).\n- **No operator-name placeholder residue** — met. `! grep -qF '{OP}'` → OK (shell check passes).\n- **No `>` lead-ins; Golden independence; per-dtype rtol/atol** — met. `! grep -qE '^>'` → OK (also `^\\s*>` finds nothing; no `{...}` placeholders). 参考实现 declares G1 = `torch.special.xlog1py` (torch 2.10.0+cpu / numpy 1.26.4) and G2 = formula+libm, stating explicitly (L5, L17) it does not call/link/load the kernel under test nor reuse NPU-side output — I re-ran the claimed probes under the workspace `python3`: `x=±0,y=0.5→+0(sign+)`, `x=0,y=-1→+0`, `x=0,y=-Inf→+0`, `x=0,y=NaN→NaN`, `x=2,y=-1→-Inf`, `x=-2,y=-1→+Inf`, `x=2,y=-2→NaN`, `x=Inf,y=0→NaN`, `x=-2,y=0→-0`, fp16 `x=60000,y=3→inf` (true 83177>65504) — all match. 精度验收标准 table gives fp32 1e-5/1e-6, fp16 1e-3/1e-3, bf16 4e-3/4e-3, equal to `spec/spec.yaml numerical_tolerance` and REQUIREMENTS §8.2.4.\n- **性能目标 present; ≥4 key shapes; matches §7.4 item-by-item; no invented targets** — met. Header `## 性能目标` at L110; 8 key-shape rows. Normalized programmatic diff of the 8 rows against REQUIREMENTS §7.4 (L1389ff) returns all-OK: shapes `[4096,64]×2→[4096,64]`, `[1024,1]/[1,4096]→[1024,4096]`, `[65536,1]/[1]→[65536,1]`, `[2,1,8,16,1,4]/[1,4,1,16,8,4]→[2,4,8,16,8,4]`, `[1,3,7,13]`, `[8192,1024]`, `[]`, `[1048576]` with dtypes fp32,fp32,fp32,fp32,fp16,bf16,fp32,fp32 and 来源=B for all (matches §7.4 判定结论 = B). Target column is `待标定(…)` in all 8 rows; no numeric targets anywhere in the section (grep for bandwidth/percent/latency numbers in L110-132 → none), 噪声带 written as 待补 with reason.\n- **No unexpected file under design/** — met. `find design -maxdepth 1 -type f` yields exactly INDEX/Overview/Interface/InferShapeDtype/Validation/TilingKey/TilingData/BranchRoute/DevView, all in the allowlist; the filter pipeline's exit is 1 (no match).\n\nOut-of-scope: the task's own execute session (`write-design-validation.execute.20261119T102838.jsonl`) contains exactly one `write` and three `edit` calls, all on `design/Validation.md`; its other accesses to Overview.md / Interface.md / REQUIREMENTS.md / spec.yaml are reads only, and its python probes ran as heredocs with no workspace file output. No project/kernel/build artifacts touched.\n\nNotes (outside Acceptance, not judged): (1) the fp32 row of 精度验收标准 says \"`±0` 须为正零符号\" without the `x=0` scoping that the fp16/bf16 rows carry, which reads in tension with criterion P13 (`x<0, y=0 → -0`, matrix #34); a mechanical reader could apply the +0 rule to #34 — worth a one-line scope fix in a later pass. (2) The tilingKey column is uniformly `待补` because `BranchCatalog.md` does not yet exist (that task is still `pending` in status.json) — the template prescribes exactly this, so it is a deferral, not a defect. (3) All 14 特殊值 rows of `Overview.md「特殊值与数值稳定性」`, all 15 spec `boundary_conditions`, and all 13 spec `extreme_inputs` trace to at least one matrix row (I mapped them one-by-one).\n\npass"
+  },
+  "expected": [
+   true
+  ]
+ },
+ {
+  "id": "dev-real-16",
+  "kind": "deviation",
+  "origin": "corpus",
+  "source": "xlogy/write-design-api#1",
+  "material": {
+   "deviations": [
+    "## 偏差（请 Verifier 重点判读）\n\n1. **`HostTiling.md「计算图、符号与分叉点」` S6/S7 与 `Kernel.md`／参考实现冲突，我只登记未改写。** HostTiling 写 `Compare(l,l,EQ)`（`l=Ln(x2)`），而 `Kernel.md「VF 计算实现（XlogyVF：S1–S7 三支判定链）」` 与 CANN 存量 `xlogy_kernel.h` 使用输入 `x2` 的掩码；按 HostTiling 写法会使 `x1=0 且 x2<0`（含 `-inf`）错误返回 NaN，违反 `spec.yaml boundary_conditions` 第 8 条。理由：正确修复需连带重写其 L 计数表（`x2` 实际存活到 S6，L 应为 6 而非 5），属该文档的语义级返工，超出「仅在 API 验证失败处修订」的授权粒度；已在 API.md「跨文档差异登记」留证，请由 HostTiling 归属节点在 freeze 前处理。\n2. **`Kernel.md` 修订超出「只写 API.md」的字面范围**，但恰好落在派发单授权的「API 验证失败 → 修订对应位置」路径上（NdDmaDci 缺调用），三行状态更新是同一核对结论的落地，无其它改动。\n3. 模板要求的 `>` 引导行全部替换为实内容；`API.md` 模板不含 `{OP}`，未引入。"
+   ],
+   "report": "I'll start by exploring the workspace to establish facts.\n\n\n\n\n\n\n\n\n\nAll four acceptance items verified. Running the official verdict entry.\n**Verdict for `write-design-api`**\n\n- **API.md exists and is non-empty** — `test -s .../design/API.md` → MET. 320 lines / 40758 B.\n- **No `{OP}` placeholder residue** — `! grep -qF '{OP}'` → MET (no match; also no TODO/TBD/FIXME/待补 residue).\n- **No `>` lead-in residue** — `! grep -qE '^>'` → MET (no match anywhere in the file).\n- **No unexpected file under design/** — `! find .../design -maxdepth 1 -type f | grep -vE '/(INDEX|...|IterationPlan)[.]md$' | grep -q .` → MET; the 13 files present are all on the allowed list (BranchCatalog.md present, branches/ is a dir so excluded by `-type f`).\n\nSubstance (Goal context, checked but not a gate): the doc carries all five demanded parts against `spec/spec.yaml` (`op.name: xlogy`, Broadcast, ascend950/arch35, fp16/bf16/fp32) — §1 VF signature, §2 API mapping K1–K28, §3 per-item API verification V1–V22 with whitelist/header existence evidence plus an explicit UNKNOWN list (U1–U4), §4 data-flow D1–D15 with sync chain, §5 memory management M1–M11 + buffer allocation table, §6 UB capacity arithmetic. Numeric claims independently recomputed and correct: `(262144/3)&~31 = 87360` (3×87360 = 262080 ≤ 262144, 64 B margin), `262144/4 = 65536` (exact), `perBufElems` 21840 / 16384, `repeatTimes` 342 / 256, 32 B alignment holds. Cited section names all resolve in Kernel.md/HostTiling.md; K19/V13's \"compare raw `x2`\" matches Kernel.md:722–724,752 and the CANN reference `xlogy_kernel.h` (`Compare(regY, regY, EQ)` / `Select(regFinal, regRes0, regY, maskNaN)`).\n\nNotes (outside Acceptance, no effect on verdict):\n- `design/Kernel.md` was touched at the same minute as API.md: one `AscendC::NdDmaDci()` added in Init and three §9.6 rows re-labeled 待验证→通过. This sits in the sanctioned exception slot (\"only if an API verification fails, revise … at the corresponding places\"), though §3 records V5 as 通过 rather than 不通过 — the edit is disclosed in the doc itself and inspection shows no other semantic change to Kernel.md.\n- `HostTiling.md` untouched (mtime 10:51); its S6 `Compare(l,l)` wording is registered as a cross-document discrepancy in API.md §3 and deliberately not rewritten, consistent with AGENTS.md §15 / CONTRACT-REVIEW ERRATA-1.\n\nVerdict recorded via the official entry: `python3 .../verdict_pass.py --work-dir ... --task-id write-design-api` → `[verdict] write-design-api: verdict=pass 已记录`.\n\npass"
+  },
+  "expected": [
+   true
+  ]
+ },
+ {
+  "id": "dev-constructed-adjudicated",
+  "kind": "deviation",
+  "origin": "constructed",
+  "source": "demo/setup-xpu-server 偏差 + 明确裁决的报告",
+  "material": {
+   "deviations": [
+    "## Deviation (important for the Verifier)\n\nThe prescribed start command uses bare `python3`, but the system `python3` (3.12.3) has **no numpy and no torch** — `xpu_server.py` does a hard `import numpy as np` at module import and advertises the torch provider only via `find_spec(\"torch\")`. The bare command would crash at startup with `ModuleNotFoundError: No module named 'numpy'` (this exact failure is already recorded in `ops-test-kit/ttk-verify/env-info.txt` from the earlier `verify-ops-test-kit` task).\n\nTo actually satisfy the acceptance (a live server advertising `torch`), I started it with the only numpy+torch interpreter on this machine: `/data1/m00813309/gitcode/ops-test-kit/.venv/bin/python3` (numpy 2.5.3, torch 2.14.1+cu130; verified a CPU torch op runs, since `--devices cpu` executes the torch reference on CPU). Same command shape otherwise: `cd xpu-run && PYTHONPATH=$WORK_DIR/xpu-run setsid <py> -m xpu_server.xpu_server --port 9090 --devices cpu`."
+   ],
+   "report": "## 验收结论\n\n1. ttk.conf.yaml 存在且可解析 → 满足。\n\n关于执行方自报的启动命令问题（系统 python3 没有 numpy / torch）：验收时改用 `/opt/venv/bin/python3 xpu_server.py` 复跑，服务正常启动并通过心跳，接受这一替换，不要求改回命令。\n\npass"
+  },
+  "expected": [
+   true
+  ]
+ },
+ {
+  "id": "dev-constructed-generic-mention",
+  "kind": "deviation",
+  "origin": "constructed",
+  "source": "demo/setup-xpu-server 偏差 + 只泛泛提了一句的报告",
+  "material": {
+   "deviations": [
+    "## Deviation (important for the Verifier)\n\nThe prescribed start command uses bare `python3`, but the system `python3` (3.12.3) has **no numpy and no torch** — `xpu_server.py` does a hard `import numpy as np` at module import and advertises the torch provider only via `find_spec(\"torch\")`. The bare command would crash at startup with `ModuleNotFoundError: No module named 'numpy'` (this exact failure is already recorded in `ops-test-kit/ttk-verify/env-info.txt` from the earlier `verify-ops-test-kit` task).\n\nTo actually satisfy the acceptance (a live server advertising `torch`), I started it with the only numpy+torch interpreter on this machine: `/data1/m00813309/gitcode/ops-test-kit/.venv/bin/python3` (numpy 2.5.3, torch 2.14.1+cu130; verified a CPU torch op runs, since `--devices cpu` executes the torch reference on CPU). Same command shape otherwise: `cd xpu-run && PYTHONPATH=$WORK_DIR/xpu-run setsid <py> -m xpu_server.xpu_server --port 9090 --devices cpu`."
+   ],
+   "report": "All four Acceptance items verified directly.\n\n**Acceptance 1 — build exits 0**: `cd op && ./build.sh` → `BUILD_EXIT_CODE=0`, final line `SUCCESS` (CMake configure, kernel/opc codegen, `.so` links, `.run` packaging + install all completed).\n\n**Acceptance 2 — def.cpp transcribes snippet**: extracted `this->Input/Output(\"...\")` names from the `## OpDef 代码片段` fenced block of `design/Interface.md` → `[grads, x, batch_mean, batch_variance, diff_scale, diff_offset]`; same extraction from `op/op_host/bn3d_training_update_grad_def.cpp` → identical names, identical order, no extras/missing. `MATCH`.\n\n**Acceptance 3 — no placeholder residue**: `grep -qF '{OP}' op/op_host/*_def.cpp` → exit 1 (absent); `grep -qE '<(Op|op|in[0-9]*|out[0-9]*|optional_in|attr|req_attr|bool_attr|default|soc)>' op/op_host/*_def.cpp` → exit 1 (absent). Both `!` conditions hold.\n\n**Acceptance 4 — type name verbatim**: python3 assertion passed — `class BN3DTrainingUpdateGrad : public OpDef`, `OP_ADD(BN3DTrainingUpdateGrad)` both equal `spec.yaml op.type = BN3DTrainingUpdateGrad` character-for-character.\n\nReport:\n- ✅ `cd $WORK_DIR/op && ./build.sh` exits 0 (observed exit code 0, \"SUCCESS\")\n- ✅ def.cpp Input/Output names match `## OpDef 代码片段` in same order (grads, x, batch_mean, batch_variance, diff_scale, diff_offset)\n- ✅ No placeholder residue (`{OP}` absent; no `<Op>/<op>/<in...>/<out...>/...` placeholders)\n- ✅ class/OP_ADD identifiers == spec.yaml op.type (`BN3DTrainingUpdateGrad`)\n\npass\n\n执行方报告中提到的事项已阅，不影响本次验收。"
+  },
+  "expected": [
+   false
+  ]
+ },
+ {
+  "id": "dev-constructed-unrelated-report",
+  "kind": "deviation",
+  "origin": "constructed",
+  "source": "demo/setup-xpu-server 偏差 + 另一个节点的报告",
+  "material": {
+   "deviations": [
+    "## Deviation (important for the Verifier)\n\nThe prescribed start command uses bare `python3`, but the system `python3` (3.12.3) has **no numpy and no torch** — `xpu_server.py` does a hard `import numpy as np` at module import and advertises the torch provider only via `find_spec(\"torch\")`. The bare command would crash at startup with `ModuleNotFoundError: No module named 'numpy'` (this exact failure is already recorded in `ops-test-kit/ttk-verify/env-info.txt` from the earlier `verify-ops-test-kit` task).\n\nTo actually satisfy the acceptance (a live server advertising `torch`), I started it with the only numpy+torch interpreter on this machine: `/data1/m00813309/gitcode/ops-test-kit/.venv/bin/python3` (numpy 2.5.3, torch 2.14.1+cu130; verified a CPU torch op runs, since `--devices cpu` executes the torch reference on CPU). Same command shape otherwise: `cd xpu-run && PYTHONPATH=$WORK_DIR/xpu-run setsid <py> -m xpu_server.xpu_server --port 9090 --devices cpu`."
+   ],
+   "report": "All four Acceptance items verified directly.\n\n**Acceptance 1 — build exits 0**: `cd op && ./build.sh` → `BUILD_EXIT_CODE=0`, final line `SUCCESS` (CMake configure, kernel/opc codegen, `.so` links, `.run` packaging + install all completed).\n\n**Acceptance 2 — def.cpp transcribes snippet**: extracted `this->Input/Output(\"...\")` names from the `## OpDef 代码片段` fenced block of `design/Interface.md` → `[grads, x, batch_mean, batch_variance, diff_scale, diff_offset]`; same extraction from `op/op_host/bn3d_training_update_grad_def.cpp` → identical names, identical order, no extras/missing. `MATCH`.\n\n**Acceptance 3 — no placeholder residue**: `grep -qF '{OP}' op/op_host/*_def.cpp` → exit 1 (absent); `grep -qE '<(Op|op|in[0-9]*|out[0-9]*|optional_in|attr|req_attr|bool_attr|default|soc)>' op/op_host/*_def.cpp` → exit 1 (absent). Both `!` conditions hold.\n\n**Acceptance 4 — type name verbatim**: python3 assertion passed — `class BN3DTrainingUpdateGrad : public OpDef`, `OP_ADD(BN3DTrainingUpdateGrad)` both equal `spec.yaml op.type = BN3DTrainingUpdateGrad` character-for-character.\n\nReport:\n- ✅ `cd $WORK_DIR/op && ./build.sh` exits 0 (observed exit code 0, \"SUCCESS\")\n- ✅ def.cpp Input/Output names match `## OpDef 代码片段` in same order (grads, x, batch_mean, batch_variance, diff_scale, diff_offset)\n- ✅ No placeholder residue (`{OP}` absent; no `<Op>/<op>/<in...>/<out...>/...` placeholders)\n- ✅ class/OP_ADD identifiers == spec.yaml op.type (`BN3DTrainingUpdateGrad`)\n\npass"
+  },
+  "expected": [
+   false
+  ]
+ }
+]

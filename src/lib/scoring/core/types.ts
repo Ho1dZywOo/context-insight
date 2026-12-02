@@ -66,6 +66,9 @@ export interface SubItemResult {
   effScore?: number | null;
   /** 该子项在维度内的加权占比（仅加权维的计分子项有；展示层「维内 N%」用） */
   weightInDim?: number;
+  /** 逐条材料的结果（LLM 子项用：每条候选的结论与材料指纹），跨次评审据此比对结论
+   *  翻转——只比材料没变的候选，材料变了的结论不同不算模型不稳 */
+  cases?: Array<{ key: string; outcome: string; material: string }>;
 }
 
 export interface DimensionResult {
@@ -120,5 +123,14 @@ export interface Scorecard {
     turns: number;
     totalTokens: number;
   };
-  meta?: { semanticUsed: boolean; scorerVersion: string; judgeLogFile?: string };
+  meta?: {
+    semanticUsed: boolean; scorerVersion: string; judgeLogFile?: string;
+    /** run 卡完整评审的盖章：提示词版本、模型是否过金标集、缓存命中数、与上一张完整评审相比的结论翻转 */
+    llmReview?: {
+      promptVersion: string;
+      modelValidated: boolean;
+      cacheHits: number;
+      consistency: Array<{ itemId: string; compared: number; flipped: number }>;
+    };
+  };
 }

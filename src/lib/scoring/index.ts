@@ -20,7 +20,8 @@ export { buildScoreExport, SCORE_EXPORT_SCHEMA, type ScoreExportFile, type Score
 export { scorecardStore, FileScorecardStore, type ScorecardStore, type BaselineFilter } from './core/store';
 export { loadRegistry, type Registry } from './registry';
 export { BUILTIN_DIMENSIONS, RUN_DIMENSIONS } from './definitions';
-export { runRunScorecard, getDerivedRunScorecard, deriveForRunUi, RUN_SCORER_VERSION, type RunRunScorecardResult } from './run/runner';
+export { runRunScorecard, runRunScorecardWithLlm, getDerivedRunScorecard, deriveForRunUi, RUN_SCORER_VERSION, type RunRunScorecardResult, type RunLlmReviewOptions } from './run/runner';
+export { loadGoldenCases, evaluateGolden, recordGoldenValidation, isModelValidated, GOLDEN_MIN_ACCURACY, type GoldenCase, type GoldenEvaluation } from './run/llm-golden';
 export { assembleRunInput } from './run/assemble';
 export { loadRunRegistry, type RunRegistry } from './run/registry';
 export type { RunAssembledInput, RunTiming, NodeFacts, SessionFacts } from './run/types';

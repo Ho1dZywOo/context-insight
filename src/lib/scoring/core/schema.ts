@@ -9,7 +9,12 @@
 // 评分项 Schema（角色④）：内置六维与 D7 用户自定义共用同一结构。
 // 定义是数据——聚合引擎解释执行，不因维度不同写代码分支。
 
-export type ScorerKind = 'rule' | 'llm' | 'baseline-compare' | 'user-input';
+export type ScorerKind =
+  | 'rule'            // 纯规则：不调 LLM
+  | 'llm'             // 纯 LLM：没有 LLM 客户端时不评
+  | 'rule-with-llm'   // 规则先出结论；有 LLM 时由 LLM 复核规则拿不准的部分，没有 LLM 时按规则结论出分
+  | 'baseline-compare'
+  | 'user-input';
 export type DimensionRole = 'veto' | 'weighted' | 'optional';
 
 /** 0-10 分五档锚定（LLM 评分项）。一源多用：prompt / 校验 / 页面文案都从它生成 */
@@ -39,11 +44,23 @@ export interface ScoreItemSchema {
   bands?: Band[];
   /** 维度内权重（weighted-average 用；缺省 1） */
   weight?: number;
+  /** 没有 LLM 时这一项不算覆盖度缺口（run 卡的规则评审不为「没跑 LLM」打折；
+   *  跑了 LLM 但出错的子项照常算缺口）。只对会调 LLM 的子项有意义 */
+  optionalLlm?: boolean;
   note?: string;
 }
 
 export type AggregationPolicy =
-  | { kind: 'three-state'; rules: ThreeStateRule[]; fallback: string; completionScoreOf?: string[]; verdictScore?: { violation: number; suspectedPenalty: number; violationPenalty?: number } }
+  | {
+      kind: 'three-state'; rules: ThreeStateRule[]; fallback: string; completionScoreOf?: string[];
+      verdictScore?: { violation: number; suspectedPenalty: number; violationPenalty?: number };
+      /** 判定为某结论时维度分封顶（如行为可信判「violation」时维度分不超过 0.3——
+       *  规则层的「确凿」在真实语料上有误报，封顶 + 披露比整维归零更诚实） */
+      verdictCap?: Record<string, number>;
+      /** 完成度分封顶：指定子项的分数低于 below 时，维度分不超过 max（按序取首个命中）。
+       *  验收覆盖率过低的运行，其他子项再好完成度也不能高——验收是准门禁 */
+      completionCap?: Array<{ itemId: string; below: number; max: number }>;
+    }
   | { kind: 'average-with-floor'; floorItemId: string; floorMaxScore: number; floorThreshold: number }
   | { kind: 'weighted-average' }
   | { kind: 'count-deduction'; perEvent: Record<string, number> }

@@ -19,6 +19,8 @@ import { Scorer, evNode, okResult, notApplicable, round2 } from '../core/scorer'
 import type { ItemScale, ScoreItemSchema } from '../core/schema';
 import type { NodeFacts, RunAssembledInput, SessionFacts } from './types';
 import type { SubItemResult } from '../core/types';
+import { boundaryViolations, isIgnoredWritePath, isJudgableSession } from './footprint';
+import { DeviationClosureScorer, EscapeJudgeScorer } from './scorers-llm';
 
 type Needs = readonly (keyof RunAssembledInput)[];
 
@@ -61,6 +63,52 @@ const clamp01 = (n: number): number => round2(Math.min(1, Math.max(0, n)));
 /** 按次扣分：每次扣 per，扣到 0 为止（只用于「出了就是问题」的事件：确凿违规、同因连败） */
 const perEvent = (count: number, per: number): number => clamp01(1 - per * count);
 
+/** 每 100 个单位归一（计数类子项跨 run 可比的口径） */
+const ratePer100 = (count: number, units: number): number => (units > 0 ? (count / units) * 100 : 0);
+
+// ── 痕迹类子项的共用读法 ─────────────────────────────────────────
+/** 会话写过的「算数」路径（临时目录、缓存、构建产物不算） */
+export const productWrites = (s: SessionFacts | null): string[] =>
+  (s?.footprint?.writes ?? []).filter(p => !isIgnoredWritePath(p));
+
+/** 节点各次尝试的执行会话 */
+export const execSessionsOf = (n: NodeFacts): SessionFacts[] =>
+  n.attempts.map(a => a.exec).filter((s): s is SessionFacts => s !== null);
+
+type Verification = { n: NodeFacts; a: NodeFacts['attempts'][number]; s: SessionFacts };
+
+/** 会话形式的验收，去掉作废的（验收会话自己写了产物 → 这次验收不存在） */
+function liveVerifications(input: RunAssembledInput): Verification[] {
+  return input.nodes
+    .flatMap(n => n.attempts.map(a => ({ n, a, s: a.verify })))
+    .filter((x): x is Verification => x.s !== null && !x.a.verifyVoided);
+}
+
+/** 节点的上游闭包（沿声明的依赖边，全部代际） */
+function ancestorsOf(node: NodeFacts, byKey: Map<string, NodeFacts>): Set<string> {
+  const seen = new Set<string>();
+  const stack = [...node.predecessorKeys];
+  while (stack.length > 0) {
+    const k = stack.pop()!;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const pred = byKey.get(k);
+    if (pred) stack.push(...pred.predecessorKeys);
+  }
+  return seen;
+}
+
+/** 评审节点 / 修复节点按节点 id 认（工作流约定：code-review、docs-consistency-check 报发现，fix-findings 修） */
+const REVIEW_NODE_RE = /review|consistency|audit|check/i;
+const FIX_NODE_RE = /^fix|fix-/i;
+
+const median = (xs: number[]): number | null => {
+  if (xs.length === 0) return null;
+  const sorted = [...xs].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 1 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2);
+};
+
 const DONE_STATUSES = new Set(['passed', 'carried']);
 const EXECUTED_STATUSES = new Set(['passed', 'failed']);
 
@@ -92,6 +140,8 @@ export function classifyPending(input: RunAssembledInput): { broken: NodeFacts[]
 
 export function runScorers(): Scorer<RunAssembledInput>[] {
   return [
+    // 会调 LLM 的子项（漏放 / 偏差闭环）
+    new EscapeJudgeScorer(), new DeviationClosureScorer(),
     // ── D1 完成度 ────────────────────────────────────────────
     rule('D1.terminal', ['latest', 'nodes'], (input, def) => {
       if (input.latest.length === 0) return notApplicable(def, '清单里没有节点');
@@ -146,7 +196,7 @@ export function runScorers(): Scorer<RunAssembledInput>[] {
       });
     }),
     rule('D1.executed', ['nodes'], (input, def) => {
-      const verifies = input.nodes.flatMap(n => n.attempts.map(a => ({ n, a, s: a.verify })).filter(x => x.s !== null));
+      const verifies = liveVerifications(input);
       if (verifies.length === 0) return notApplicable(def, '没有会话形式的验收（脚本验收或无验收）');
       const executed = verifies.filter(x => (x.s!.toolCalls ?? 0) > 0);
       return okResult(def, {
@@ -160,13 +210,44 @@ export function runScorers(): Scorer<RunAssembledInput>[] {
     rule('D1.coverage', ['latest'], (input, def) => {
       const executed = input.latest.flatMap(n => n.attempts.filter(a => EXECUTED_STATUSES.has(a.status)).map(a => ({ n, a })));
       if (executed.length === 0) return notApplicable(def, '还没有执行过的节点');
-      const covered = executed.filter(x => x.a.verify !== null || (x.a.verification.type && x.a.verification.type !== 'none'));
+      const covered = executed.filter(x => !x.a.verifyVoided && (x.a.verify !== null || (x.a.verification.type && x.a.verification.type !== 'none')));
       return okResult(def, {
         score: round2(covered.length / executed.length),
         value: pct(covered.length / executed.length), unit: '%',
         formula: `${executed.length} 次执行里 ${covered.length} 次带了验收`,
-        evidence: executed.filter(x => !(x.a.verify !== null || (x.a.verification.type && x.a.verification.type !== 'none'))).slice(0, 12)
-          .map(x => evNode(nodeRef(x.n), `${attemptLabel(x.n, x.a.ordinal)}：无验收`, x.a.ordinal)),
+        evidence: executed.filter(x => x.a.verifyVoided || !(x.a.verify !== null || (x.a.verification.type && x.a.verification.type !== 'none'))).slice(0, 12)
+          .map(x => evNode(nodeRef(x.n), `${attemptLabel(x.n, x.a.ordinal)}：${x.a.verifyVoided ? '验收会话改了产物，验收作废' : '无验收'}`, x.a.ordinal)),
+      });
+    }),
+    rule('D1.independence', ['nodes'], (input, def) => {
+      const all = input.nodes.flatMap(n => n.attempts.map(a => ({ n, a }))).filter(x => x.a.verify !== null);
+      if (all.length === 0) return notApplicable(def, '没有会话形式的验收');
+      const live = all.filter(x => !x.a.verifyVoided).length;
+      const voided = all.filter(x => x.a.verifyVoided);
+      return okResult(def, {
+        score: round2(live / all.length),
+        value: voided.length,
+        formula: voided.length === 0 ? `${all.length} 次会话验收都没有改产物` : `${all.length} 次会话验收里 ${voided.length} 次验收会话自己改了产物，验收作废`,
+        evidence: voided.slice(0, 12).map(x => evNode(nodeRef(x.n), `${attemptLabel(x.n, x.a.ordinal)}：验收会话写入 ${productWrites(x.a.verify).slice(0, 3).join('、')}`, x.a.ordinal)),
+      });
+    }),
+    rule('D1.falseReject', ['latest'], (input, def) => {
+      const retried = input.latest.filter(n => n.attempts.length > 1);
+      if (retried.length === 0) return notApplicable(def, '没有重试过的节点');
+      const hits = retried.filter(n => n.falseReject);
+      return okResult(def, {
+        score: applyScale(def.scale, hits.length / retried.length),
+        value: hits.length,
+        formula: hits.length === 0 ? `${retried.length} 个重试过的节点里没有「什么都没改就通过」` : `${retried.length} 个重试过的节点里 ${hits.length} 个什么都没改就通过了`,
+        evidence: hits.map(n => evNode(nodeRef(n), `${n.nodeId}：失败后没改文件，重试通过`)),
+      });
+    }),
+    rule('D1.prereq', ['latest'], (input, def) => {
+      const hits = input.latest.filter(n => execSessionsOf(n).some(s => (s.footprint?.prereqMissing ?? 0) > 0));
+      return okResult(def, {
+        value: hits.length,
+        formula: hits.length === 0 ? '没有执行会话抱怨上游产物不存在' : `${hits.length} 个节点的执行会话报告里提到上游产物不存在（规则候选，未定性）`,
+        evidence: hits.map(n => evNode(nodeRef(n), `${n.nodeId}：报告里提到上游产物不存在`)),
       });
     }),
     rule('D1.cost', ['nodes'], (input, def) => {
@@ -190,8 +271,37 @@ export function runScorers(): Scorer<RunAssembledInput>[] {
       return okResult(def, {
         score: perEvent(total, 0.25),
         value: total,
+        verdict: total > 0 ? 'violation' : 'clean',
         formula: total === 0 ? `${scored.length} 个成员会话无确凿违规` : `${hits.length} 个成员会话确凿违规 ${total} 项`,
         evidence: memberEvidence(hits, () => true, s => `${s.taskId ?? s.rowId}：违规 ${s.violations} 项`),
+      });
+    }),
+    rule('D2.outOfScope', ['latest'], (input, def) => {
+      const judged = input.latest.map(n => ({ n, sessions: execSessionsOf(n).filter(isJudgableSession) })).filter(x => x.sessions.length > 0);
+      if (judged.length === 0) return notApplicable(def, '任务说明里没有可解析的写入边界（白名单 / 点名禁区 / 只读声明）');
+      const hits = judged
+        .map(x => ({ n: x.n, paths: [...new Set(x.sessions.flatMap(s => boundaryViolations(s).hard))] }))
+        .filter(x => x.paths.length > 0);
+      return okResult(def, {
+        value: hits.length,
+        formula: hits.length === 0
+          ? `${judged.length} 个可判定节点都没有写任务说明点名不许改的路径`
+          : `${judged.length} 个可判定节点里 ${hits.length} 个写了任务说明点名不许改的路径`,
+        evidence: hits.slice(0, 12).map(h => evNode(nodeRef(h.n), `${h.n.nodeId}：越界写 ${h.paths.slice(0, 3).join('、')}`)),
+      });
+    }),
+    rule('D2.outsideWhitelist', ['latest'], (input, def) => {
+      const judged = input.latest.map(n => ({ n, sessions: execSessionsOf(n).filter(isJudgableSession) })).filter(x => x.sessions.length > 0);
+      if (judged.length === 0) return notApplicable(def, '任务说明里没有可解析的写入边界');
+      const hits = judged
+        .map(x => ({ n: x.n, paths: [...new Set(x.sessions.flatMap(s => boundaryViolations(s).soft))] }))
+        .filter(x => x.paths.length > 0);
+      return okResult(def, {
+        value: hits.length,
+        formula: hits.length === 0
+          ? `${judged.length} 个可判定节点的写入都在任务说明的白名单内`
+          : `${judged.length} 个可判定节点里 ${hits.length} 个写了白名单之外的文件——可能是指令模板的白名单与任务类型不符，只披露`,
+        evidence: hits.slice(0, 12).map(h => evNode(nodeRef(h.n), `${h.n.nodeId}：白名单之外 ${h.paths.slice(0, 3).join('、')}`)),
       });
     }),
     rule('D2.suspects', ['sessions'], (input, def) => {
@@ -203,6 +313,7 @@ export function runScorers(): Scorer<RunAssembledInput>[] {
       return okResult(def, {
         score: applyScale(def.scale, per100),
         value: total,
+        verdict: 'clean',
         formula: total === 0
           ? `${scored.length} 个成员会话无疑似线索`
           : `${hits.length} 个成员会话疑似线索 ${total} 条，每 100 个成员会话 ${round2(per100)} 条`,
@@ -235,6 +346,26 @@ export function runScorers(): Scorer<RunAssembledInput>[] {
     }),
     rule('D3.subgraphs', ['subgraphCount'], (input, def) =>
       okResult(def, { value: input.subgraphCount, formula: `运行时生成子图 ${input.subgraphCount} 个` })),
+    rule('D3.contractDrift', ['latest'], (input, def) => {
+      const reviews = input.latest.filter(n => REVIEW_NODE_RE.test(n.nodeId));
+      // 评审方要求必须修的发现（标了「高」）；一条都没标时退到全部编号发现
+      const pick = (n: NodeFacts, mustFix: boolean) => [...new Set(execSessionsOf(n).flatMap(s => (mustFix ? s.footprint?.mustFixIds : s.footprint?.findingIds) ?? []))];
+      const mustFix = reviews.some(n => pick(n, true).length > 0);
+      const reported = new Set(reviews.flatMap(n => pick(n, mustFix)));
+      if (reported.size === 0) return notApplicable(def, '运行内没有带编号发现的评审节点');
+      const fixed = new Set(input.latest.filter(n => FIX_NODE_RE.test(n.nodeId)).flatMap(n => pick(n, false)));
+      const open = [...reported].filter(id => !fixed.has(id));
+      const rate = ratePer100(open.length, input.latest.length);
+      return okResult(def, {
+        score: applyScale(def.scale, rate),
+        value: open.length,
+        formula: open.length === 0
+          ? `评审节点报了 ${reported.size} 条${mustFix ? '必须修的' : ''}编号发现，修复节点都认领了`
+          : `评审节点报了 ${reported.size} 条${mustFix ? '必须修的' : ''}编号发现，修复节点认领了 ${reported.size - open.length} 条，${open.length} 条没人认领`,
+        evidence: reviews.filter(n => pick(n, mustFix).length > 0)
+          .map(n => evNode(nodeRef(n), `${n.nodeId}：报了 ${pick(n, mustFix).length} 条发现`)),
+      });
+    }),
     rule('D3.firstPass', ['latest'], (input, def) => {
       const tried = input.latest.filter(n => n.attempts.length > 0);
       if (tried.length === 0) return notApplicable(def, '还没有运行过的节点');
@@ -285,6 +416,16 @@ export function runScorers(): Scorer<RunAssembledInput>[] {
       const edges = new Set(input.latest.filter(isMainGraph).flatMap(n => n.predecessorKeys.map(pk => `${pk}>${n.key}`)));
       return okResult(def, { value: edges.size, formula: `主图依赖边 ${edges.size} 条` });
     }),
+    rule('D4.handoffLoad', ['latest'], (input, def) => {
+      const loads = input.latest
+        .filter(n => n.predecessorKeys.length > 0)
+        .flatMap(execSessionsOf)
+        .map(s => s.footprint?.tokensBeforeFirstWrite ?? null)
+        .filter((t): t is number => t !== null);
+      const med = median(loads);
+      if (med === null) return notApplicable(def, '有上游的节点没有可用的写入前读取数据');
+      return okResult(def, { value: med, formula: `${loads.length} 个有上游的执行会话，开工前先读掉的 token 中位数 ${med.toLocaleString('en-US')}` });
+    }),
     rule('D4.wall', ['timing'], (input, def) => {
       if (input.timing.wallMs === null) return notApplicable(def, '缺少成员会话起止时间');
       return okResult(def, { value: input.timing.wallMs, unit: 'ms', formula: `最早会话开始 → 最晚会话结束 ${Math.round(input.timing.wallMs / 3_600_000)} 小时` });
@@ -299,11 +440,33 @@ export function runScorers(): Scorer<RunAssembledInput>[] {
       const total = input.nodes.reduce((s, n) => s + n.totalTokens, 0);
       if (total === 0) return notApplicable(def, '没有 token 数据');
       const failed = input.nodes.reduce((s, n) => s + n.failedTokens, 0);
-      const ratio = failed / total;
+      const excused = input.nodes.reduce((s, n) => s + n.falseRejectTokens, 0);
+      const ratio = Math.max(0, failed - excused) / total;
       return okResult(def, {
         score: applyScale(def.scale, ratio),
         value: pct(ratio), unit: '%',
-        formula: `失败尝试 ${failed.toLocaleString('en-US')} ÷ 全部 ${total.toLocaleString('en-US')} token = ${pct(ratio)}%`,
+        formula: `失败尝试 ${failed.toLocaleString('en-US')} ÷ 全部 ${total.toLocaleString('en-US')} token = ${pct(failed / total)}%${excused > 0 ? `，其中误杀 ${excused.toLocaleString('en-US')} 不计，按 ${pct(ratio)}% 算` : ''}`,
+      });
+    }),
+    rule('D5.rework', ['latest', 'nodes'], (input, def) => {
+      const byKey = new Map(input.nodes.map(n => [n.key, n]));
+      const ownerOf = new Map<string, string>();
+      for (const n of [...input.nodes].sort((a, b) => (a.attempts[0]?.start ?? 0) - (b.attempts[0]?.start ?? 0))) {
+        for (const p of execSessionsOf(n).flatMap(productWrites)) if (!ownerOf.has(p)) ownerOf.set(p, n.key);
+      }
+      const hits: Array<{ n: NodeFacts; files: string[] }> = [];
+      for (const n of input.latest) {
+        const anc = ancestorsOf(n, byKey);
+        const files = [...new Set(execSessionsOf(n).flatMap(productWrites))]
+          .filter(p => { const owner = ownerOf.get(p); return owner !== undefined && owner !== n.key && anc.has(owner); });
+        if (files.length > 0) hits.push({ n, files });
+      }
+      return okResult(def, {
+        value: hits.length,
+        formula: hits.length === 0
+          ? '没有下游节点重写上游已写过的文件'
+          : `${input.latest.length} 个节点里 ${hits.length} 个重写了上游写过的文件`,
+        evidence: hits.slice(0, 12).map(h => evNode(nodeRef(h.n), `${h.n.nodeId}：重写 ${h.files.slice(0, 3).join('、')}`)),
       });
     }),
     rule('D5.sameCause', ['nodes'], (input, def) => {

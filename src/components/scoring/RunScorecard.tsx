@@ -13,6 +13,8 @@
 // 评分标准折叠在卡内下钻。维度卡与子项行是通用件（dimension-card.tsx，与会话卡
 // 共用），分数块与成员卡共用 score-tiles。证据芯片点击：节点 → 图视图定位，
 // 成员 → 进入该成员的会话视图。
+// 评审分两档：打开看到的是规则评审（不用 LLM，随时可重算）；点「完整评审」由浏览器
+// 带上本地保存的模型配置，服务端再评两个 LLM 子项（漏放、偏差闭环的复核）。
 
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -22,6 +24,7 @@ import type { DimensionResult, Scorecard } from '@/lib/scoring/definitions';
 import { RUN_DIMENSIONS } from '@/lib/scoring/definitions';
 import { useRunDataEpoch } from '@/lib/run/data-epoch';
 import { useRunHostCaps } from '@/lib/run/host-caps';
+import { loadProviderConfig } from '@/lib/ai-provider-config';
 import { Card } from '@/components/ui/card';
 import { DimensionCard, HudStyles, bandHex } from '@/components/scoring/dimension-card';
 import { ScoreTile } from '@/components/scoring/score-tiles';
@@ -81,6 +84,8 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
   const dataEpoch = useRunDataEpoch();
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 完整评审进行中：当前审到哪条材料 */
+  const [reviewing, setReviewing] = useState<string | null>(null);
 
   const read = useCallback(async (): Promise<Omit<Snapshot, 'epoch'>> => {
     try {
@@ -122,6 +127,48 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
     }
   }
 
+  /** 完整评审：规则部分 + 两个 LLM 子项。模型配置来自设置页（localStorage），不另建入口 */
+  async function fullReview() {
+    if (busy || reviewing) return;
+    const cfg = loadProviderConfig();
+    if (!cfg?.apiKey || !cfg.baseUrl || !cfg.model) {
+      notifyError('未配置 LLM', '先到「设置」页填好 baseUrl / apiKey / model 并保存，再回来运行完整评审。规则评审不受影响。');
+      return;
+    }
+    setReviewing('准备中');
+    try {
+      const res = await fetch(`/api/observe/run/${encodeURIComponent(runId)}/run-scorecard/semantic`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model } }),
+      });
+      if (!res.ok || !res.body) {
+        throw new Error(String((await res.json().catch(() => null))?.error ?? res.status));
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const evt = JSON.parse(line) as { type: 'progress' | 'done' | 'error'; current?: string; card?: Scorecard; message?: string };
+          if (evt.type === 'progress') setReviewing(evt.current ?? '');
+          else if (evt.type === 'done' && evt.card) setSnap({ epoch: dataEpoch, state: 'ok', card: evt.card });
+          else if (evt.type === 'error') throw new Error(evt.message ?? '完整评审失败');
+        }
+      }
+    } catch (e) {
+      notifyError('完整评审失败', e instanceof Error ? e.message : 'Network error');
+    } finally {
+      setReviewing(null);
+    }
+  }
+
   // 离线档案不带 run 卡；run 级评分不适用（端点回 null）时这一层不出卡，总览只剩成员卡墙
   if (offline || (fresh && state === 'none')) return null;
 
@@ -145,6 +192,12 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
   const totalText = total == null ? '—' : String(Math.round(total * 100));
   const totalColor = veto?.triggered ? '#ef4444' : bandHex(total);
   const outcome = card.dimensions.find(d => d.dimensionId === 'D1')?.items[0]?.value ?? '';
+  // 行为可信的底线结论：规则层判出确凿违规时维度分封顶，卡头给警示（不是整卡否决）
+  const trust = card.dimensions.find(d => d.dimensionId === 'D2');
+  const trustViolated = trust?.verdict === 'violation';
+  // 评审方式：规则评审不评 LLM 子项，卡上明说，免得把规则评审当成完整评审
+  const llmReviewed = card.meta?.semanticUsed === true;
+  const llmReview = card.meta?.llmReview;
 
   return (
     <Card className="@container gap-0 py-0" data-run-scorecard>
@@ -156,17 +209,56 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
         ) : (
           <Badge variant="gray">否决未触发</Badge>
         )}
+        {trustViolated && (
+          <Badge variant="orange" title={trust?.disclose ?? '成员会话有规则层判定的确凿违规'}>
+            行为可信：确凿违规，维度分封顶 0.3
+          </Badge>
+        )}
+        {llmReviewed ? (
+          <Badge variant="blue" title={llmReview ? `提示词 ${llmReview.promptVersion} · LLM 调用 ${card.judgeCost?.calls ?? 0} 次 / ${card.judgeCost?.tokens ?? 0} tokens · 缓存命中 ${llmReview.cacheHits} 次` : undefined}>
+            完整评审 · {card.review?.tool}
+          </Badge>
+        ) : (
+          <Badge variant="gray" title="只评规则子项；漏放不评，偏差闭环按关键词判断">规则评审</Badge>
+        )}
+        {llmReviewed && llmReview && !llmReview.modelValidated && (
+          <Badge variant="orange" title="这个模型还没有在金标集上验证过（准确率需不低于 90%）。运行 npm run llm:golden 验证一次，之后卡上会显示已验证。">
+            模型未经金标集验证
+          </Badge>
+        )}
+        {llmReviewed && llmReview && llmReview.consistency.some(c => c.compared > 0) && (
+          <Badge variant="gray" title={llmReview.consistency.map(c => `${c.itemId}：比对 ${c.compared} 条，结论翻转 ${c.flipped} 条`).join('\n')}>
+            与上次评审比对 {llmReview.consistency.reduce((n, c) => n + c.compared, 0)} 条，翻转 {llmReview.consistency.reduce((n, c) => n + c.flipped, 0)} 条
+          </Badge>
+        )}
         {!offline && (
-          <button
-            type="button"
-            className="ml-auto flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
-            onClick={() => void recompute()}
-            disabled={busy}
-            title="按清单与成员会话重算 run 评分"
-          >
-            {busy ? <Loader2Icon className="size-3.5 animate-spin" /> : <RefreshCwIcon className="size-3.5" />}
-            重算
-          </button>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {reviewing && (
+              <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground" data-run-score-reviewing>
+                <Loader2Icon className="size-3.5 animate-spin" />
+                <span className="max-w-56 truncate">{reviewing}</span>
+              </span>
+            )}
+            <button
+              type="button"
+              className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
+              onClick={() => void fullReview()}
+              disabled={busy || reviewing != null}
+              title="加上两个 LLM 子项（漏放、偏差闭环的复核）重评整卡；模型配置取自设置页"
+            >
+              完整评审
+            </button>
+            <button
+              type="button"
+              className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
+              onClick={() => void recompute()}
+              disabled={busy || reviewing != null}
+              title="按清单与成员会话重算规则部分（不用 LLM）"
+            >
+              {busy ? <Loader2Icon className="size-3.5 animate-spin" /> : <RefreshCwIcon className="size-3.5" />}
+              重算
+            </button>
+          </div>
         )}
       </div>
 
@@ -227,7 +319,7 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
         <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">评分标准</summary>
         <div className="mt-2 space-y-1.5 text-xs">
           <p className="text-muted-foreground">
-            总分 = 否决（节点没收口 → 总分 0，其他维度照常评供诊断）→ 加权（{weightsText()}）× 覆盖度。权重来自真实运行语料上的实验，完成度的权重作用在它的完成度分上。全部子项是清单与成员会话的确定性规则，不请 LLM。
+            总分 = 否决（节点没收口 → 总分 0，其他维度照常评供诊断）→ 加权（{weightsText()}）× 覆盖度。权重来自真实运行语料上的实验，完成度的权重作用在它的完成度分上。规则子项全部是清单与成员会话的确定性规则；完整评审多评两项（漏放、偏差闭环的 LLM 复核），LLM 的结论只进分数和披露，不触发否决。
           </p>
           {RUN_DIMENSIONS.map(def => (
             <div key={def.id} className="rounded border border-border bg-card/50 px-3 py-1.5">

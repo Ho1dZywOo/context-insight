@@ -57,13 +57,29 @@ export function aggregateDimension(
       const wSum = vals.reduce((s, v) => s + v.weight, 0);
       return vals.length > 0 ? round2(vals.reduce((s, v) => s + v.score * v.weight, 0) / wSum) : undefined;
     };
+    // 完成度分封顶：验收覆盖率这类「准门禁」子项太低时，其余子项的分不许把它拉回来
+    const cappedCompletionScore = () => {
+      const base = completionScore();
+      if (base === undefined) return base;
+      const caps = (policy.completionCap ?? [])
+        .filter(c => {
+          const item = items.find(i => i.itemId === c.itemId);
+          return item?.status === 'ok' && typeof item.score === 'number' && (item.score as number) < c.below;
+        })
+        .map(c => c.max);
+      return caps.length > 0 ? Math.min(base, ...caps) : base;
+    };
+    const applyVerdictCap = (combined: string, score: number | undefined) => {
+      const cap = policy.verdictCap?.[combined];
+      return cap !== undefined && score !== undefined ? round2(Math.min(score, cap)) : score;
+    };
     // 判定转分（可选）：分数跟着**组合规则的结论**走——声明 violationPenalty 的维
     // 按次扣分（违规每次 −violationPenalty、疑似每次 −suspectedPenalty，扣到 0 为止，
     // 不整维归零）；未声明的维维持"violation → 定值"（豁免等降级规则命中的按疑似
     // 口径轻扣）；无 verdictScore 的维度（D1）仍走完成度分
     const verdictScoreOf = (combined: string) => {
       const vs = policy.verdictScore;
-      if (!vs) return completionScore();
+      if (!vs) return applyVerdictCap(combined, cappedCompletionScore());
       if (combined === 'violation') {
         if (vs.violationPenalty == null) return vs.violation;
         const nV = items.filter(i => i.verdict === 'violation').length;
@@ -81,7 +97,9 @@ export function aggregateDimension(
       );
       if (hit) return { status: 'scored', verdict: rule.then, disclose: rule.disclose, score: verdictScoreOf(rule.then) };
     }
-    return { status: allNa ? 'not-applicable' : 'scored', verdict: policy.fallback, score: verdictScoreOf(policy.fallback) };
+    return {
+      status: allNa ? 'not-applicable' : 'scored', verdict: policy.fallback, score: verdictScoreOf(policy.fallback),
+    };
   }
 
   if (okItems.length === 0) return { status: noData };
@@ -159,7 +177,8 @@ export function aggregateCard(dimResults: DimensionResult[], defs: DimensionDefi
     for (const item of def.items) {
       if (diagnosticIds.has(item.id)) continue;
       const res = result?.items.find(i => i.itemId === item.id);
-      if (res?.status === 'not-applicable' && !isNaReviewGap(res)) continue;   // 材料缺失弃权：不进分母
+      // 材料缺失弃权：不进分母；规则评审没跑的可选 LLM 项同理（不算评审缺口）
+      if (res?.status === 'not-applicable' && (item.optionalLlm || !isNaReviewGap(res))) continue;
       applicable++;
       if (res?.status === 'ok') covered++;
     }
@@ -235,7 +254,10 @@ export function deriveItemScores(card: Scorecard, defs: DimensionDefinition[]): 
     if (!def) return dim;
     // 维内占比（展示用）：标加权维与「完成度分进总分」的否决维的计分子项——
     // 按次扣分 / 只做门禁的三态维没有逐项权重
-    const weightOf = def.aggregation.kind === 'weighted-average' || def.completionInTotal
+    const showsWeights = def.aggregation.kind === 'weighted-average'
+      || def.completionInTotal
+      || (def.aggregation.kind === 'three-state' && def.aggregation.completionScoreOf != null);
+    const weightOf = showsWeights
       ? new Map(def.items.filter(i => !i.diagnostic && i.weight != null).map(i => [i.id, i.weight as number]))
       : null;
     let changed = false;
@@ -260,7 +282,7 @@ export function deriveItemScores(card: Scorecard, defs: DimensionDefinition[]): 
     for (const item of def.items) {
       if (diagnosticIds.has(item.id)) continue;
       const res = result?.items.find(i => i.itemId === item.id);
-      if (res?.status === 'not-applicable' && !isNaReviewGap(res)) continue;   // 材料缺失弃权：不算未覆盖
+      if (res?.status === 'not-applicable' && (item.optionalLlm || !isNaReviewGap(res))) continue;
       if (res?.status !== 'ok') coverageGap.push(`${item.id} ${item.name}`);
     }
   }

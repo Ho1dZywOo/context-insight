@@ -11,6 +11,8 @@
 // 评分器不再碰 ISO 字符串、不再认得 SessionRef / NodeInstance。
 
 import type { FailureKind } from '@/lib/run/failure-attribution';
+import type { SessionFootprint } from '@/lib/run/model';
+import type { SessionTexts } from './footprint';
 
 /** 一个成员会话在评分眼里的事实（去重到 DB 行） */
 export interface SessionFacts {
@@ -23,6 +25,8 @@ export interface SessionFacts {
   toolCalls: number | null;
   userTurns: number | null;
   questionCalls: number | null;
+  /** 痕迹：写入路径 / 说明里的写入边界 / 自报偏差等（没导入的行 null） */
+  footprint: SessionFootprint | null;
   /** 规则层 D2（没跑过的行 null） */
   ruleD2: number | null;
   violations: number;
@@ -41,6 +45,8 @@ export interface AttemptFacts {
   verification: { type: string; status: string; reason: string | null };
   exec: SessionFacts | null;
   verify: SessionFacts | null;
+  /** 这次会话验收作废：验收会话自己写了产物（独立性缺失，通过不可信） */
+  verifyVoided: boolean;
 }
 
 export interface NodeFacts {
@@ -63,6 +69,10 @@ export interface NodeFacts {
   turns: number;
   /** 失败归因（attributeFailures 同源；无失败尝试 null） */
   failure: { kind: FailureKind | null; envCount: number; sameCause: boolean } | null;
+  /** 误杀：某次失败之后的下一次尝试什么都没改就通过了（验收把对的判成了错的） */
+  falseReject: boolean;
+  /** 被判误杀的失败尝试烧掉的 token（重试损耗不再计这部分——那不是执行方的浪费） */
+  falseRejectTokens: number;
 }
 
 export interface RunTiming {
@@ -98,6 +108,8 @@ export interface RunAssembledInput {
   sessions: SessionFacts[];
   /** 不属于任何节点的成员会话（主控 / 独立会话） */
   mainSessions: SessionFacts[];
+  /** 成员会话交给 LLM 评审的原文（任务说明 / 报告 / 命令），按会话行 id；规则层不可评的行不在 */
+  texts: Record<string, SessionTexts>;
   timing: RunTiming;
   /** 成员总数 / join 上 DB 行的成员数（覆盖缺口披露用） */
   members: { total: number; linked: number };

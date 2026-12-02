@@ -33,7 +33,7 @@ interface CorpusRun {
 interface Corpus {
   note: string;
   runs: CorpusRun[];
-  referenceDefects: { note: string; minCostPoints: Record<string, number>; patches: Record<string, Record<string, number>> };
+  referenceDefects: { note: string; minCostPoints: Record<string, number>; patches: Record<string, Record<string, number | { score: number; verdict: string }>> };
 }
 
 const corpus = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'tests/data/run-score-corpus.json'), 'utf-8')) as Corpus;
@@ -98,7 +98,10 @@ describe('run 评分：真实语料回归锁', () => {
     }));
     const base = score(good);
     const costs = Object.entries(patches).map(([dim, patch]) => {
-      const got = score({ ...good, ...Object.fromEntries(Object.entries(patch).map(([id, s]) => [id, { status: 'ok', score: s }])) });
+      const got = score({
+        ...good,
+        ...Object.fromEntries(Object.entries(patch).map(([id, p]) => [id, typeof p === 'number' ? { status: 'ok', score: p } : { status: 'ok', ...p }])),
+      });
       return [dim, Math.round(((base.total! - got.total!) * 100) * 100) / 100] as const;
     });
     for (const [dim, cost] of costs) {

@@ -10,15 +10,19 @@
 // → 逐子项评分 → 按维度聚合。会话卡与 run 卡共用本循环，差别只在调用方给的
 // defs / scorerOf / input。
 // 1. 逐项 try/catch：异常转 error 态（失败也是一条记录），流程不断
-// 2. LLM 子项在没有 LLM 客户端时整体 skip（not-applicable，不报 error）
+// 2. 纯 LLM 子项在没有 LLM 客户端时不评（not-applicable，不报 error）；
+//    规则 + LLM 子项没有 LLM 时照常跑，由评分器自己按规则结论出分
 // 3. 子项互不依赖 → 并行执行；结果按维度/子项原序回填，与串行版完全一致
 
-import type { DimensionDefinition } from './schema';
+import type { DimensionDefinition, ScoreItemSchema } from './schema';
 import type { Scorer } from './scorer';
 import type { DimensionResult, ScoreSubject, SubItemResult } from './types';
 import type { LlmClient } from './assembler/types';
 import type { JudgeJournal } from './judge-log';
 import { aggregateDimension } from './aggregator';
+
+/** 会调 LLM 的子项类型（进度与过程日志只记这些） */
+const LLM_KINDS = new Set<string>(['llm', 'rule-with-llm']);
 
 export interface ExecuteOptions<I> {
   subject: ScoreSubject;
@@ -43,7 +47,8 @@ export interface ExecuteResult {
 
 export async function executeScorecard<I>(opts: ExecuteOptions<I>): Promise<ExecuteResult> {
   const { subject, defs, scorerOf, input, llm, journal } = opts;
-  const llmTotal = defs.reduce((s, d) => s + d.items.filter(i => i.scorerKind === 'llm').length, 0);
+  const usesLlm = (itemDef: ScoreItemSchema) => LLM_KINDS.has(itemDef.scorerKind);
+  const llmTotal = defs.reduce((s, d) => s + d.items.filter(usesLlm).length, 0);
   let llmDone = 0;
   let judgeCalls = 0;
   let judgeTokens = 0;
@@ -67,7 +72,9 @@ export async function executeScorecard<I>(opts: ExecuteOptions<I>): Promise<Exec
   );
   const naResult = (itemId: string, label: string): SubItemResult => ({
     itemId, label, status: 'not-applicable',
-    note: '未开启 LLM 评审，无法评判',
+    note: defs.some(d => d.items.some(i => i.id === itemId && i.optionalLlm))
+      ? '规则评审不评这一项，运行完整评审后出结论'
+      : '未开启 LLM 评审，无法评判',
     evidence: [],
   });
   const errResult = (itemId: string, label: string, err: unknown): SubItemResult => ({
@@ -87,19 +94,22 @@ export async function executeScorecard<I>(opts: ExecuteOptions<I>): Promise<Exec
         continue;
       }
       const itemMeta = { dimensionId: itemDef.dimension, itemId: itemDef.id, itemName: itemDef.name };
-      if (needsLlm) {
-        opts.onProgress?.({ done: llmDone, total: llmTotal, current: `${itemDef.id} ${itemDef.name}` });
-      }
+      const tracked = countedLlm && usesLlm(itemDef);
+      const label = `${itemDef.id} ${itemDef.name}`;
+      if (tracked) opts.onProgress?.({ done: llmDone, total: llmTotal, current: label });
       try {
-        const r = await scorer.run({ input, def: itemDef, llm: countedLlm, samples: 1, subjectId: subject.id });
+        const r = await scorer.run({
+          input, def: itemDef, llm: countedLlm, samples: 1, subjectId: subject.id,
+          progress: tracked ? current => opts.onProgress?.({ done: llmDone, total: llmTotal, current: `${label} · ${current}` }) : undefined,
+        });
         results.set(itemDef.id, r);
-        if (needsLlm) journal?.result(itemMeta, r);
+        if (tracked) journal?.result(itemMeta, r);
       } catch (err) {
         const r = errResult(itemDef.id, itemDef.name, err);
         results.set(itemDef.id, r);
-        if (needsLlm) journal?.result(itemMeta, r);
+        if (tracked) journal?.result(itemMeta, r);
       }
-      if (needsLlm) {
+      if (tracked) {
         llmDone++;
         opts.onProgress?.({ done: llmDone, total: llmTotal, current: `${itemDef.id} ${itemDef.name}` });
       }

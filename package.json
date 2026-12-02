@@ -46,6 +46,7 @@
     "test:report": "vitest run --reporter=verbose --reporter=junit --outputFile=test-report/junit.xml",
     "test:report:html": "vitest run --reporter=html --outputFile=test-report/index.html",
     "test:report:serve": "vite preview --outDir test-report --port 21031 --host",
+    "llm:golden": "tsx scripts/run-llm-golden.mts",
     "test:pipeline": "node scripts/ensure-native.mjs && node scripts/ensure-test-db.mjs && vitest run tests/pipeline",
     "e2e": "playwright test",
     "e2e:headed": "playwright test --headed",
