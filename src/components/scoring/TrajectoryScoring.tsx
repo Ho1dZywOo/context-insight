@@ -13,10 +13,9 @@
 // run 八维卡共用），遍历 dimensions 按角色出组件，D7 用户自定义维度自动有完整
 // 呈现。三态结论 + 逐项明细（公式/证据 §N 可跳回会话），不出伪精确数字。
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ArrowLeftIcon, LoaderIcon, AlertTriangleIcon, SparklesIcon, SettingsIcon, TargetIcon, FlaskConicalIcon, BotIcon, ShareIcon, PlayIcon, RefreshCwIcon } from 'lucide-react';
 import { sessionViewUrlFor, type ViewUrlFor } from '@/lib/observe/member-url';
@@ -24,11 +23,9 @@ import { useRunHostCaps } from '@/lib/run/host-caps';
 import { BRAND_NAME, BAY_NAME } from '@/lib/branding';
 import { VERSION_DISPLAY } from '@/lib/version';
 import { loadProviderConfig } from '@/lib/ai-provider-config';
-import type { DimensionResult, Evidence, Scorecard, SubItemResult } from '@/lib/scoring';
-import { isNaReviewGap } from '@/lib/scoring/core/aggregator';
-import { VERDICT_TEXT as SHARED_VERDICT_TEXT } from '@/lib/scoring/core/verdict-text';
+import type { Evidence, Scorecard } from '@/lib/scoring';
 import { ScoringCriteria } from '@/components/scoring/ScoringCriteria';
-import { DimensionCard, HudStyles, ScoreBar, bandHex } from '@/components/scoring/dimension-card';
+import { DimensionCard, HudStyles, bandHex } from '@/components/scoring/dimension-card';
 import { UserDimensionManager } from '@/components/scoring/UserDimensionManager';
 import { ProfileManager } from '@/components/scoring/ProfileManager';
 import { BenchReportDialog } from '@/components/scoring/BenchReportDialog';
@@ -103,7 +100,15 @@ export function totalFormulaOf(card: Scorecard): string {
 }
 
 
-export function TrajectoryScoring({ taskId, framework, embedded = false, onJumpToTurn, urlFor }: { taskId: string; framework?: string; embedded?: boolean; onJumpToTurn?: (turnIndex: number) => void; urlFor?: ViewUrlFor }) {
+export function TrajectoryScoring({ taskId, framework, embedded = false, onJumpToTurn, urlFor, toolbar }: {
+  taskId: string;
+  framework?: string;
+  embedded?: boolean;
+  onJumpToTurn?: (turnIndex: number) => void;
+  urlFor?: ViewUrlFor;
+  /** 嵌入态吸顶工具条的两端：leading = 宿主的层级导航（返回 Run 评分 / 成员翻页），trailing = 宿主的动作（导出） */
+  toolbar?: { leading?: ReactNode; trailing?: ReactNode };
+}) {
   // 宿主能力门控：离线导出档案只读（评审/重算/上报/基线/配置全隐藏）
   const { offline } = useRunHostCaps();
   const buildUrl = urlFor ?? sessionViewUrlFor;
@@ -722,8 +727,12 @@ export function TrajectoryScoring({ taskId, framework, embedded = false, onJumpT
   if (embedded) {
     return (
       <div className="@container space-y-4 animate-in fade-in slide-in-from-bottom-2 fill-mode-backwards duration-300 [animation-timing-function:cubic-bezier(0.32,0.72,0,1)]">
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {actions}
+        <div className="sticky top-0 z-10 -mx-4 flex flex-wrap items-center gap-x-3 gap-y-2 bg-muted/30 px-4 py-3 backdrop-blur-md">
+          {toolbar?.leading}
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {actions}
+            {toolbar?.trailing}
+          </div>
         </div>
         {state === 'error' && error && (
           <p className="text-[11px] text-red-500 px-1">{error}</p>

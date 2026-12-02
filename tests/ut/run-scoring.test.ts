@@ -357,6 +357,22 @@ describe('run 评分卡：端点与存储', () => {
     expect(solo.status).toBe(404);
   });
 
+  it('Graph N=1：图里只有一个成员会话 → run 级不适用（single-member，不落盘）；同一节点挂上验收会话后适用', async () => {
+    const oneNode = (members: unknown[]) => ({
+      schema: 'workflow-bundle', version: 1, id: 'one-node', kind: 'workflow', name: '单节点',
+      data: { exportDataComplete: true, members: [{ id: 'S_MAIN', kind: 'session', name: '主控', sessionId: 'ses_main' }, ...members], relations: [] },
+    } as never);
+    saveRun(oneNode([exec('M_A', 'a', 0, 1, 'succeeded', 'ses_a_e')]), null, path.join(tmpHome, 'runs'));
+    const res = await runScoreGET(get(), await paramsOf('one-node'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ scorecard: null, reason: 'single-member' });
+    expect(fs.existsSync(path.join(process.env.SCORING_DATA_DIR!, 'runs'))).toBe(false);
+
+    saveRun(oneNode([exec('M_A', 'a', 0, 1, 'succeeded', 'ses_a_e'), verify('M_AV', 'a', 0, 1, passed, 'ses_a_v')]), null, path.join(tmpHome, 'runs'));
+    const two = await runScoreGET(get(), await paramsOf('one-node'));
+    expect(((await two.json()) as { scorecard: { subject: unknown } | null }).scorecard?.subject).toEqual({ kind: 'run', id: 'one-node' });
+  });
+
   it('score-export 信封带 run 级卡与 run 维度定义快照', async () => {
     const res = await scoreExportGET(get(), await paramsOf(RUN_ID));
     expect(res.status).toBe(200);

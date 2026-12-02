@@ -8,10 +8,11 @@
 
 'use client';
 
-// run 评分卡（评分对象 = 整次运行）：顶层只放三组（结果 / 编排 / 纪律）+ 否决 +
-// 几个关键数字；八维明细与评分标准折叠在下钻里。维度卡与子项行是通用件
-// （dimension-card.tsx，与会话卡共用）。证据芯片点击：节点 → 图视图定位，
-// 成员 → 切到该成员的会话卡。
+// run 评分卡（评分对象 = 整次运行），Score 面板 Run 总览层的主卡：hero 区放
+// 总分 / 否决 / 三组（结果 / 编排 / 纪律），其下四个关键数字；八维明细与评分
+// 标准折叠在卡内下钻。维度卡与子项行是通用件（dimension-card.tsx，与会话卡
+// 共用），分数块与成员卡共用 score-tiles。证据芯片点击：节点 → 图视图定位，
+// 成员 → 进入该成员的会话视图。
 
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -21,7 +22,9 @@ import type { DimensionResult, Scorecard } from '@/lib/scoring/definitions';
 import { RUN_DIMENSIONS, SCORE_GROUPS, scoreGroupName } from '@/lib/scoring/definitions';
 import { useRunDataEpoch } from '@/lib/run/data-epoch';
 import { useRunHostCaps } from '@/lib/run/host-caps';
-import { DimensionCard, HudStyles, ScoreBar, bandHex } from '@/components/scoring/dimension-card';
+import { Card } from '@/components/ui/card';
+import { DimensionCard, HudStyles, bandHex } from '@/components/scoring/dimension-card';
+import { ScoreTile } from '@/components/scoring/score-tiles';
 
 /** 顶层关键数字：从卡上按子项 id 取（value 已是百分数；无法评判显示 —） */
 const KEY_ITEM_IDS = ['R5.firstPass', 'R6.parallelism', 'R5.retryWaste', 'R6.stall'] as const;
@@ -115,41 +118,44 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
     }
   }
 
+  // 离线档案不带 run 卡；run 级评分不适用（端点回 null）时这一层不出卡，总览只剩成员卡墙
+  if (offline || (fresh && state === 'none')) return null;
+
   if (state !== 'ok' || !card) {
-    if (state === 'loading') {
-      return (
-        <div className="flex shrink-0 items-center gap-2 rounded-2xl bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
-          <Loader2Icon className="size-3.5 animate-spin" /> 正在计算 run 评分
-        </div>
-      );
-    }
-    if (state === 'error') {
-      return (
-        <div className="shrink-0 rounded-2xl bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
-          run 评分取不到。
-          {!offline && (
-            <button type="button" className="ml-2 cursor-pointer underline" onClick={() => void read().then(got => setSnap({ ...got, epoch: dataEpoch }))}>重试</button>
-          )}
-        </div>
-      );
-    }
-    return null;
+    return (
+      <Card className="items-center gap-2 py-6 text-xs text-muted-foreground" data-run-scorecard>
+        {state === 'loading' && (<><Loader2Icon className="size-3.5 animate-spin" /> 正在计算 run 评分</>)}
+        {state === 'error' && (
+          <>
+            run 评分取不到。
+            <button type="button" className="cursor-pointer underline" onClick={() => void read().then(got => setSnap({ ...got, epoch: dataEpoch }))}>重试</button>
+          </>
+        )}
+      </Card>
+    );
   }
 
   const total = card.framework.totalScore;
   const veto = card.framework.veto;
   const coverage = card.framework.coverage;
+  const totalText = total == null ? '—' : String(Math.round(total * 100));
   const totalColor = veto?.triggered ? '#ef4444' : bandHex(total);
+  const outcome = card.dimensions.find(d => d.dimensionId === 'R1')?.items[0]?.value ?? '';
 
   return (
-    <div data-run-scorecard className="flex max-h-[62%] shrink-0 flex-col overflow-y-auto rounded-2xl bg-muted/30">
+    <Card className="@container gap-0 py-0" data-run-scorecard>
       <HudStyles />
-      <div className="flex shrink-0 items-center gap-3 px-4 pt-3.5">
-        <h3 className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Run 评分</h3>
+      <div className="flex items-center gap-2.5 px-5 pt-4">
+        <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Run 评分</h3>
+        {veto?.triggered ? (
+          <Badge variant="red" title={veto.reasons.join('\n')}>否决：{veto.reasons[0]}</Badge>
+        ) : (
+          <Badge variant="gray">否决未触发</Badge>
+        )}
         {!offline && (
           <button
             type="button"
-            className="ml-auto flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-default disabled:opacity-45"
+            className="ml-auto flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
             onClick={() => void recompute()}
             disabled={busy}
             title="按清单与成员会话重算 run 评分"
@@ -160,61 +166,44 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
         )}
       </div>
 
-      {/* 顶层：总分 + 否决 + 三组 + 关键数字 */}
-      <div className="shrink-0 space-y-3 px-4 pt-3 pb-3.5">
-        <div className="flex items-center gap-4 flex-wrap">
-          <span className="score-glow text-3xl font-semibold tabular-nums" style={{ color: totalColor }}>
-            {total == null ? '—' : Math.round(total * 100)}
-          </span>
-          <div className="flex flex-col gap-0.5">
-            {veto?.triggered ? (
-              <Badge variant="red" title={veto.reasons.join('\n')}>否决：{veto.reasons[0]}</Badge>
-            ) : (
-              <Badge variant="gray">否决未触发</Badge>
-            )}
-            <span className="text-[11px] text-muted-foreground tabular-nums">
-              覆盖 {Math.round(coverage * 100)}% · {card.dimensions.find(d => d.dimensionId === 'R1')?.items[0]?.value ?? ''}
-            </span>
+      {/* hero：总分 + 三组 */}
+      <div className="grid gap-4 px-5 pt-4 @[560px]:grid-cols-[auto_1fr] @[560px]:items-center @[560px]:gap-8">
+        <div className="min-w-0">
+          <div className="score-glow font-mono text-6xl font-semibold leading-none tabular-nums" style={{ color: totalColor }}>
+            {totalText}
+          </div>
+          <div className="mt-2 text-[11px] text-muted-foreground tabular-nums">
+            总分 · 覆盖 {Math.round(coverage * 100)}%{outcome ? ` · ${outcome}` : ''}
           </div>
         </div>
-
         <div className="grid grid-cols-3 gap-3">
-          {SCORE_GROUPS.map(g => {
-            const score = groupScoreOf(card, g.id);
-            return (
-              <div key={g.id} className="rounded-xl bg-background/70 px-3 py-2.5" data-run-score-group={g.id}>
-                <div className="flex items-baseline justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">{g.name}</span>
-                  <span className="num-glow font-mono text-lg tabular-nums" style={{ color: bandHex(score == null ? null : score / 100) }}>
-                    {score ?? '—'}
-                  </span>
-                </div>
-                <ScoreBar score={score == null ? null : score / 100} />
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
-          {KEY_ITEM_IDS.map(id => {
-            const item = itemOf(card, id);
-            const show = item?.status === 'ok' && typeof item.value === 'number';
-            return (
-              <span key={id} className="tabular-nums" data-run-score-key={id}>
-                <span className="text-muted-foreground">{KEY_LABELS[id]} </span>
-                <span className="font-mono font-medium">{show ? `${item.value}%` : '—'}</span>
-              </span>
-            );
-          })}
+          {SCORE_GROUPS.map(g => (
+            <ScoreTile key={g.id} label={g.name} score={groupScoreOf(card, g.id)} anchor={g.id} />
+          ))}
         </div>
       </div>
 
+      {/* 关键数字 */}
+      <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 px-5 @[560px]:grid-cols-4">
+        {KEY_ITEM_IDS.map(id => {
+          const item = itemOf(card, id);
+          // 子项值是百分数：取整显示；非数值（如时长文案）原样
+          const shown = item?.status !== 'ok' ? null : typeof item.value === 'number' ? `${Math.round(item.value)}%` : item.value;
+          return (
+            <div key={id} className="min-w-0" data-run-score-key={id}>
+              <div className="truncate text-[11px] text-muted-foreground">{KEY_LABELS[id]}</div>
+              <div className="font-mono text-base font-medium tabular-nums">{shown ?? '—'}</div>
+            </div>
+          );
+        })}
+      </div>
+
       {/* 下钻：八维明细 */}
-      <details className="shrink-0 border-t border-border/60 px-4 py-2.5">
-        <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground">
+      <details className="group mt-4 border-t border-border/60 px-5 py-3">
+        <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
           维度明细（{card.dimensions.length}）
         </summary>
-        <div className="mt-2.5 grid gap-3 xl:grid-cols-2">
+        <div className="mt-3 grid gap-3 xl:grid-cols-2">
           {card.dimensions.map((dim: DimensionResult) => (
             <DimensionCard
               key={dim.dimensionId}
@@ -230,8 +219,8 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
       </details>
 
       {/* 下钻：评分标准（定义即数据，从注册表直出） */}
-      <details className="shrink-0 border-t border-border/60 px-4 py-2.5">
-        <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground">评分标准</summary>
+      <details className="border-t border-border/60 px-5 py-3">
+        <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">评分标准</summary>
         <div className="mt-2 space-y-1.5 text-xs">
           <p className="text-muted-foreground">
             总分 = 否决（交付终态未完成 → 总分 0，其他维度照常评供诊断）→ 加权（验收可信度 15% · 分解合理性 10% · 交接完整性 10% · 收敛性 20% · 调度效率 15% · 行为纪律 20% · 人工介入 10%）× 覆盖度。全部子项是清单与成员会话的确定性规则，不请 LLM。
@@ -254,6 +243,6 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
           ))}
         </div>
       </details>
-    </div>
+    </Card>
   );
 }

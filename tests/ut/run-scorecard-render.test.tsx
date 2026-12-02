@@ -129,7 +129,7 @@ describe('RunScorecard', () => {
     expect(top.textContent).toContain('否决未触发');
     expect(top.textContent).toContain('覆盖 100% · 收口 47/47');
     // 三组：结果（R2=90）/ 编排（R5 .2、R6 .15 → (0.85×.2+0.8×.15)/.35 = 83）/ 纪律（R7=75）
-    const groupText = (id: string) => top.querySelector(`[data-run-score-group="${id}"]`)!.textContent;
+    const groupText = (id: string) => top.querySelector(`[data-score-tile="${id}"]`)!.textContent;
     expect(groupText('outcome')).toContain('结果90');
     expect(groupText('orchestration')).toContain('编排83');
     expect(groupText('conduct')).toContain('纪律75');

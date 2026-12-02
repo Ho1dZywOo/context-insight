@@ -15,6 +15,8 @@ import type { PrismaClient } from '@prisma/client';
 import { buildViewModel } from '@/lib/run/view-model';
 import { readRun, type StoredRun } from '@/lib/run/run-store';
 import { attachSessionRefs, joinSessionRefs } from '@/lib/run/session-link';
+import { runMemberRowsOf } from '@/lib/run/member-rows';
+import { RUN_SCORE_MIN_MEMBERS } from '@/lib/run/score-level';
 import { attachSessionScores } from '@/lib/run/session-score';
 import { aggregateCard, deriveItemScores } from '../core/aggregator';
 import type { DimensionDefinition } from '../core/schema';
@@ -32,9 +34,10 @@ export interface RunRunScorecardOptions {
 }
 
 export interface RunRunScorecardResult {
-  /** null = run 级评分不适用（solo / 无图 run / 清单不存在），reason 说明原因 */
+  /** null = run 级评分不适用，reason 说明原因：清单不存在 / 图里没有节点 /
+   *  成员会话不足两个（Graph N=1，没有编排可审——与面板的层级规则同一条） */
   card: Scorecard | null;
-  reason: 'run-not-found' | 'no-graph' | null;
+  reason: 'run-not-found' | 'no-graph' | 'single-member' | null;
 }
 
 /** 强制重算 run 评分卡并落盘（旧卡自动归档） */
@@ -54,6 +57,8 @@ export async function runRunScorecard(
   const lookup = await joinSessionRefs(stored.index, prisma);
   await attachSessionScores(lookup, prisma);
   attachSessionRefs(vm, lookup);
+
+  if (runMemberRowsOf(vm).length < RUN_SCORE_MIN_MEMBERS) return { card: null, reason: 'single-member' };
 
   const input = assembleRunInput(vm, stored.index, lookup)!;
   const registry = loadRunRegistry();
