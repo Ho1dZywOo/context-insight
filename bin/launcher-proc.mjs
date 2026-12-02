@@ -40,10 +40,15 @@ export function listPids() {
 /**
  * 进程的参数数组。next-server 启动后会自改进程标题，此时 args[0] 就是新标题
  * （如 `next-server (v16.2.9)`）；取不到 → null。
+ * Linux 走 /proc cmdline（\0 分隔，保留参数内空格）；非 Linux 走 `ps -o args= -p <pid>`
+ * （按空白切分，够形态判断用——next-server 自改的进程标题在 ps args 里同样可见）。
  */
 export function readArgs(pid) {
-  if (!LINUX) return null
-  try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean) } catch { return null }
+  if (LINUX) {
+    try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean) } catch { return null }
+  }
+  const out = ps(['-o', 'args=', '-p', String(pid)])
+  return out == null ? null : out.trim().split(/\s+/).filter(Boolean)
 }
 
 /**
