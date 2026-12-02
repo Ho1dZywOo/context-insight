@@ -21,7 +21,8 @@ import { runScorecard } from '../../src/lib/scoring/core/runner';
 import { TrackedLlmClient } from '../../src/lib/scoring/core/llm';
 import { FileScorecardStore } from '../../src/lib/scoring/core/store';
 import { JudgeJournal, JUDGE_SYSTEM_USER_SPLIT } from '../../src/lib/scoring/core/judge-log';
-import { CONTEXT_HOME, migrateLegacyDir } from '../../src/lib/scoring/core/store';
+import { migrateLegacyDir } from '../../src/lib/scoring/core/store';
+import { insightDataHome } from '../../src/lib/run/run-store';
 import { userDefinitionsDir } from '../../src/lib/scoring/user/loader';
 
 const prisma = new PrismaClient();
@@ -93,14 +94,22 @@ describe('评分产物迁用户目录（一次性迁移）', () => {
     expect(fs.existsSync(path.join(legacy, 'old.json'))).toBe(true);
     expect(migrateLegacyDir(path.join(root, 'nope'), target)).toBe('skipped-no-legacy');
   });
-  it('默认根在用户目录（~/.context-insight），与 cpx 捕获文件同址', () => {
-    expect(CONTEXT_HOME).toBe(path.join(os.homedir(), '.context-insight'));
+  it('数据根跟 CONTEXT_INSIGHT_HOME 走（run 清单 / lake / proxy 同一个根），没设时是 ~/.context-insight', () => {
+    const prev = process.env.CONTEXT_INSIGHT_HOME;
+    try {
+      process.env.CONTEXT_INSIGHT_HOME = '/tmp/insight-home-x';
+      expect(insightDataHome()).toBe('/tmp/insight-home-x');
+      delete process.env.CONTEXT_INSIGHT_HOME;
+      expect(insightDataHome()).toBe(path.join(os.homedir(), '.context-insight'));
+    } finally {
+      if (prev === undefined) delete process.env.CONTEXT_INSIGHT_HOME; else process.env.CONTEXT_INSIGHT_HOME = prev;
+    }
   });
   it('D7 用户定义目录：默认用户目录，SCORING_USER_DEF_DIR 覆盖', () => {
     const prev = process.env.SCORING_USER_DEF_DIR;
     try {
       delete process.env.SCORING_USER_DEF_DIR;
-      expect(userDefinitionsDir()).toBe(path.join(CONTEXT_HOME, 'user-definitions'));
+      expect(userDefinitionsDir()).toBe(path.join(insightDataHome(), 'user-definitions'));
       process.env.SCORING_USER_DEF_DIR = '/tmp/user-def-override';
       expect(userDefinitionsDir()).toBe('/tmp/user-def-override');
     } finally {

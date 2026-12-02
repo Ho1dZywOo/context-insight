@@ -14,14 +14,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { profileMatches, aggregateCard, aggregateDimension } from './aggregator';
-import { CONTEXT_HOME } from './store';
+import { insightDataHome } from '../../ingest/import-paths';
 import type { DimensionDefinition } from './schema';
 import type { Evidence, Scorecard, SubItemResult } from './types';
 
 export type AdjudicationVerdict = 'problem' | 'fine';
 
 export function adjudicationDir(): string {
-  return process.env.SCORING_ADJUDICATION_DIR ?? path.join(CONTEXT_HOME, 'adjudications');
+  return process.env.SCORING_ADJUDICATION_DIR ?? path.join(insightDataHome(), 'adjudications');
 }
 
 /** 疑似点标识：子项 × 轮次 × 标签（评分可重算，轮次与标签稳定即可对上） */

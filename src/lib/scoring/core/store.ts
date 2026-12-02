@@ -12,16 +12,18 @@
 // 历史各归各的 archive/<sessionId>/ 与 archive/runs/<runId>/。
 // 事实源永远是 turns 数据 / run 清单，盘上的卡只是缓存——随时可删、可整目录重算。
 // 不动 Prisma（"零 schema 变更"红线不破例）；将来上库只换本文件一个实现。
-// 运行时产物住用户目录不住代码目录（与 cpx 捕获文件同惯例，dev.db 迁移另议）；
+// 运行时产物住数据根不住代码目录（CONTEXT_INSIGHT_HOME，缺省 ~/.context-insight——与 run 清单 /
+// lake / proxy 同一个根，多份数据目录或多实例互不串台；SCORING_DATA_DIR 单独覆盖本目录）；
+// 这里用相对路径引叶子模块 import-paths：lake 的测试子进程经 logger 走相对路径加载本文件，没有 @/ 别名。
 // 旧仓库 data/scorecards/ 首次访问时自动搬过来。
 // 读时归一：上一代卡（workflow-scorecard@2，只有 sessionId）读进来就是
 // subject = session 的现行卡，盘上文件不动、下次写入自然升级。
 
 import { promises as fs } from 'node:fs';
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type { Scorecard, ScoreSubject } from './types';
+import { insightDataHome } from '../../ingest/import-paths';
 import { LEGACY_SCORECARD_SCHEMA, SCORECARD_SCHEMA } from './types';
 
 export interface BaselineFilter {
@@ -163,10 +165,8 @@ export class FileScorecardStore implements ScorecardStore {
   }
 }
 
-/** 用户目录下的应用数据根（cpx 捕获文件同址） */
-export const CONTEXT_HOME = path.join(os.homedir(), '.context-insight');
-
-const DEFAULT_DIR = path.join(CONTEXT_HOME, 'scorecards');
+/** 评分卡默认落在数据根的 scorecards/ 下；数据根与 run 清单、lake、proxy 同源 */
+const DEFAULT_DIR = (): string => path.join(insightDataHome(), 'scorecards');
 
 /**
  * 一次性迁移：把仓库内旧位置的数据搬到用户目录（目标已有数据则不动，防覆盖；
@@ -199,9 +199,9 @@ let defaultStore: FileScorecardStore | null = null;
 export function scorecardStore(): FileScorecardStore {
   if (!defaultStore) {
     if (!process.env.SCORING_DATA_DIR) {
-      migrateLegacyDir(path.join(process.cwd(), 'data', 'scorecards'), DEFAULT_DIR);
+      migrateLegacyDir(path.join(process.cwd(), 'data', 'scorecards'), DEFAULT_DIR());
     }
-    defaultStore = new FileScorecardStore(process.env.SCORING_DATA_DIR ?? DEFAULT_DIR);
+    defaultStore = new FileScorecardStore(process.env.SCORING_DATA_DIR ?? DEFAULT_DIR());
   }
   return defaultStore;
 }

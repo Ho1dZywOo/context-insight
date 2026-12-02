@@ -14,7 +14,7 @@
 import { promises as fs } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { CONTEXT_HOME } from '../store';
+import { insightDataHome } from '../../../ingest/import-paths';
 
 const BENCH_REPORT_SCHEMA = 'workflow-session-bench-report';
 const LEGACY_BENCH_REPORT_SCHEMA = 'workflow-session-op-bench';
@@ -32,12 +32,12 @@ export interface SessionBenchReportFile {
 export function benchReportDir(): string {
   if (process.env.SCORING_BENCH_REPORT_DIR) return process.env.SCORING_BENCH_REPORT_DIR;
   if (process.env.SCORING_DATA_DIR) return path.join(process.env.SCORING_DATA_DIR, 'bench-reports');
-  return path.join(CONTEXT_HOME, 'bench-reports');
+  return path.join(insightDataHome(), 'bench-reports');
 }
 
 function legacyBenchReportDir(): string {
   if (process.env.SCORING_DATA_DIR) return path.join(process.env.SCORING_DATA_DIR, 'op-benchmarks');
-  return path.join(CONTEXT_HOME, 'op-benchmarks');
+  return path.join(insightDataHome(), 'op-benchmarks');
 }
 
 function isValidBenchReportShape(v: unknown, schemas: readonly string[]): v is SessionBenchReportFile {

@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '@prisma/client';
 import { exportMaterial, safeId } from './material';
 import { logWarn } from '@/lib/logger';
-import { CONTEXT_HOME } from '../core/store';
+import { insightDataHome } from '../../ingest/import-paths';
 import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
 import type { MateAgentItem } from './coerce';
 import {
@@ -83,7 +83,7 @@ export interface MateAgentRunOptions {
 
 /** mate 失败留痕目录（默认用户数据目录；测试可用 MATE_AGENT_LOG_DIR 覆写） */
 export const mateFailureLogDir = (): string =>
-  process.env.MATE_AGENT_LOG_DIR ?? path.join(CONTEXT_HOME, 'mate-agent-logs');
+  process.env.MATE_AGENT_LOG_DIR ?? path.join(insightDataHome(), 'mate-agent-logs');
 
 /** 解析失败时把原始输出/ stderr /退出码落盘——失败提示只有一句，agent 到底回了什么必须可回查 */
 export async function writeMateFailureLog(

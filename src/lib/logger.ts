@@ -26,7 +26,7 @@
 //   目录被外部删除（ENOENT）时重建一次再写——文件通道不因目录消失静默失效
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONTEXT_HOME } from './scoring/core/store';
+import { insightDataHome } from './ingest/import-paths';
 import { loggerConfigPath, normalizeLoggerLevel, readLoggerConfigFile, type LoggerConfigFile, type LoggerLevel } from './logger-config';
 
 export type LogLevel = LoggerLevel;
@@ -102,7 +102,7 @@ function resolveConfig(): LoggerRuntimeConfig {
     level: envLevel() ?? file?.level ?? 'info',
     file: envFlag(process.env.CONTEXT_LOG_FILE) ?? file?.file ?? true,
     stdout: envFlag(process.env.CONTEXT_LOG_STDOUT) ?? file?.stdout ?? true,
-    dir: process.env.CONTEXT_LOG_DIR?.trim() || path.join(CONTEXT_HOME, 'logs'),
+    dir: process.env.CONTEXT_LOG_DIR?.trim() || path.join(insightDataHome(), 'logs'),
   };
 }
 
