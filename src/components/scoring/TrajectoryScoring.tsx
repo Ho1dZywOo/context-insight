@@ -10,7 +10,7 @@
 
 // 评分卡 v2（六维评价体系）：会话卡的页级编排——取卡 / 重算 / 评审 / 基线 /
 // 配置入口 + 总分横幅 + 雷达图；维度卡与子项行是通用件（dimension-card.tsx，
-// run 八维卡共用），遍历 dimensions 按角色出组件，D7 用户自定义维度自动有完整
+// run 六维卡共用），遍历 dimensions 按角色出组件，D7 用户自定义维度自动有完整
 // 呈现。三态结论 + 逐项明细（公式/证据 §N 可跳回会话），不出伪精确数字。
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';

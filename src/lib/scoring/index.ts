@@ -19,7 +19,7 @@ export { getDerivedScorecard, deriveForUi, type DerivedScorecard } from './core/
 export { buildScoreExport, SCORE_EXPORT_SCHEMA, type ScoreExportFile, type ScoreExportMember, type ScoreExportMemberInput, type ScoreExportRunMeta, type ScoreExportSource } from './core/score-export';
 export { scorecardStore, FileScorecardStore, type ScorecardStore, type BaselineFilter } from './core/store';
 export { loadRegistry, type Registry } from './registry';
-export { BUILTIN_DIMENSIONS, RUN_DIMENSIONS, SCORE_GROUPS, scoreGroupName } from './definitions';
+export { BUILTIN_DIMENSIONS, RUN_DIMENSIONS } from './definitions';
 export { runRunScorecard, getDerivedRunScorecard, deriveForRunUi, RUN_SCORER_VERSION, type RunRunScorecardResult } from './run/runner';
 export { assembleRunInput } from './run/assemble';
 export { loadRunRegistry, type RunRegistry } from './run/registry';

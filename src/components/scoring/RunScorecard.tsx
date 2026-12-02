@@ -9,8 +9,8 @@
 'use client';
 
 // run 评分卡（评分对象 = 整次运行），Score 面板 Run 总览层的主卡：hero 区放
-// 总分 / 否决 / 三组（结果 / 编排 / 纪律），其下四个关键数字；八维明细与评分
-// 标准折叠在卡内下钻。维度卡与子项行是通用件（dimension-card.tsx，与会话卡
+// 总分 / 否决 / 六维分数块（与会话卡同一副骨架），其下四个关键数字；维度明细与
+// 评分标准折叠在卡内下钻。维度卡与子项行是通用件（dimension-card.tsx，与会话卡
 // 共用），分数块与成员卡共用 score-tiles。证据芯片点击：节点 → 图视图定位，
 // 成员 → 进入该成员的会话视图。
 
@@ -19,7 +19,7 @@ import { Badge } from '@/components/ui/badge';
 import { Loader2Icon, RefreshCwIcon } from 'lucide-react';
 import { notifyError } from '@/components/NoticeHud';
 import type { DimensionResult, Scorecard } from '@/lib/scoring/definitions';
-import { RUN_DIMENSIONS, SCORE_GROUPS, scoreGroupName } from '@/lib/scoring/definitions';
+import { RUN_DIMENSIONS } from '@/lib/scoring/definitions';
 import { useRunDataEpoch } from '@/lib/run/data-epoch';
 import { useRunHostCaps } from '@/lib/run/host-caps';
 import { Card } from '@/components/ui/card';
@@ -27,13 +27,13 @@ import { DimensionCard, HudStyles, bandHex } from '@/components/scoring/dimensio
 import { ScoreTile } from '@/components/scoring/score-tiles';
 
 /** 顶层关键数字：从卡上按子项 id 取（value 已是百分数；无法评判显示 —） */
-const KEY_ITEM_IDS = ['R5.firstPass', 'R6.parallelism', 'R5.retryWaste', 'R6.stall'] as const;
+const KEY_ITEM_IDS = ['D3.firstPass', 'D4.parallelism', 'D5.retryWaste', 'D4.stall'] as const;
 
 const KEY_LABELS: Record<(typeof KEY_ITEM_IDS)[number], string> = {
-  'R5.firstPass': '首次通过率',
-  'R6.parallelism': '并行度兑现',
-  'R5.retryWaste': '重试 token 占比',
-  'R6.stall': '最长停摆',
+  'D3.firstPass': '首次通过率',
+  'D4.parallelism': '并行度兑现',
+  'D5.retryWaste': '重试 token 占比',
+  'D4.stall': '最长停摆',
 };
 
 type CardState = 'ok' | 'none' | 'error';
@@ -53,19 +53,23 @@ function itemOf(card: Scorecard, itemId: string) {
   return null;
 }
 
-/** 组分 = 组内已评出分数的加权维按权重平均；一组全无法评判 → null */
-export function groupScoreOf(card: Scorecard, groupId: string): number | null {
-  let wSum = 0;
-  let acc = 0;
-  for (const dim of card.dimensions) {
-    const def = RUN_DIMENSIONS.find(d => d.id === dim.dimensionId);
-    if (!def || def.group !== groupId || def.role !== 'weighted') continue;
-    if (dim.status !== 'scored' || typeof dim.score !== 'number') continue;
-    const w = def.weightInTotal ?? 0;
-    wSum += w;
-    acc += w * dim.score;
-  }
-  return wSum > 0 ? Math.round((acc / wSum) * 100) : null;
+/** 维度分（百分数）：完成度给的是完成度分（门禁之外的那部分）；无法评判 → null */
+export function dimScoreOf(card: Scorecard, dimensionId: string): number | null {
+  const dim = card.dimensions.find(d => d.dimensionId === dimensionId);
+  return dim && dim.status === 'scored' && typeof dim.score === 'number' ? Math.round(dim.score * 100) : null;
+}
+
+/** 评分标准里的权重文案：从定义现算，不手抄 */
+function weightsText(): string {
+  return RUN_DIMENSIONS.map(def => `${def.name} ${Math.round((def.weightInTotal ?? 0) * 100)}%`).join(' · ');
+}
+
+/** 维内占比文案：加权维与「完成度分进总分」的否决维才有逐项权重 */
+function itemShareText(def: (typeof RUN_DIMENSIONS)[number], itemId: string): string {
+  const item = def.items.find(i => i.id === itemId);
+  const weighted = def.aggregation.kind === 'weighted-average' || def.completionInTotal === true;
+  if (!item || item.diagnostic) return '（只披露不计分）';
+  return weighted ? `（维内 ${Math.round((item.weight ?? 1) * 100)}%）` : '';
 }
 
 export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
@@ -140,7 +144,7 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
   const coverage = card.framework.coverage;
   const totalText = total == null ? '—' : String(Math.round(total * 100));
   const totalColor = veto?.triggered ? '#ef4444' : bandHex(total);
-  const outcome = card.dimensions.find(d => d.dimensionId === 'R1')?.items[0]?.value ?? '';
+  const outcome = card.dimensions.find(d => d.dimensionId === 'D1')?.items[0]?.value ?? '';
 
   return (
     <Card className="@container gap-0 py-0" data-run-scorecard>
@@ -166,7 +170,7 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
         )}
       </div>
 
-      {/* hero：总分 + 三组 */}
+      {/* hero：总分 + 六维 */}
       <div className="grid gap-4 px-5 pt-4 @[560px]:grid-cols-[auto_1fr] @[560px]:items-center @[560px]:gap-8">
         <div className="min-w-0">
           <div className="score-glow font-mono text-6xl font-semibold leading-none tabular-nums" style={{ color: totalColor }}>
@@ -176,9 +180,9 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
             总分 · 覆盖 {Math.round(coverage * 100)}%{outcome ? ` · ${outcome}` : ''}
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-3">
-          {SCORE_GROUPS.map(g => (
-            <ScoreTile key={g.id} label={g.name} score={groupScoreOf(card, g.id)} anchor={g.id} />
+        <div className="grid grid-cols-3 gap-3 @[900px]:grid-cols-6">
+          {card.dimensions.map((dim: DimensionResult) => (
+            <ScoreTile key={dim.dimensionId} label={dim.name} score={dimScoreOf(card, dim.dimensionId)} anchor={dim.dimensionId} />
           ))}
         </div>
       </div>
@@ -198,7 +202,7 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
         })}
       </div>
 
-      {/* 下钻：八维明细 */}
+      {/* 下钻：维度明细 */}
       <details className="group mt-4 border-t border-border/60 px-5 py-3">
         <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
           维度明细（{card.dimensions.length}）
@@ -223,18 +227,18 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
         <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">评分标准</summary>
         <div className="mt-2 space-y-1.5 text-xs">
           <p className="text-muted-foreground">
-            总分 = 否决（交付终态未完成 → 总分 0，其他维度照常评供诊断）→ 加权（验收可信度 15% · 分解合理性 10% · 交接完整性 10% · 收敛性 20% · 调度效率 15% · 行为纪律 20% · 人工介入 10%）× 覆盖度。全部子项是清单与成员会话的确定性规则，不请 LLM。
+            总分 = 否决（节点没收口 → 总分 0，其他维度照常评供诊断）→ 加权（{weightsText()}）× 覆盖度。权重来自真实运行语料上的实验，完成度的权重作用在它的完成度分上。全部子项是清单与成员会话的确定性规则，不请 LLM。
           </p>
           {RUN_DIMENSIONS.map(def => (
             <div key={def.id} className="rounded border border-border bg-card/50 px-3 py-1.5">
               <span className="font-mono text-muted-foreground">{def.id}</span>{' '}
               <span className="font-medium">{def.name}</span>
-              <span className="text-muted-foreground"> · {scoreGroupName(def.group)} · {def.role === 'veto' ? '否决维' : `${Math.round((def.weightInTotal ?? 0) * 100)}%`}</span>
+              <span className="text-muted-foreground"> · {def.role === 'veto' ? `否决维，完成度分进总分 ${Math.round((def.weightInTotal ?? 0) * 100)}%` : `${Math.round((def.weightInTotal ?? 0) * 100)}%`}</span>
               <ul className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
                 {def.items.map(item => (
                   <li key={item.id}>
                     <span className="font-mono">{item.id}</span> {item.name}
-                    {item.diagnostic ? '（只披露不计分）' : def.aggregation.kind === 'weighted-average' ? `（维内 ${Math.round((item.weight ?? 1) * 100)}%）` : ''}
+                    {itemShareText(def, item.id)}
                     ：{item.note}
                   </li>
                 ))}

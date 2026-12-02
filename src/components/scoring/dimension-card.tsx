@@ -8,7 +8,7 @@
 
 'use client';
 
-// 评分卡的维度明细件（会话六维卡与 run 八维卡共用）：维度卡 + 子项行 + 档位色 /
+// 评分卡的维度明细件（会话六维卡与 run 六维卡共用）：维度卡 + 子项行 + 档位色 /
 // 进度条 / 判定徽标。不认识具体维度——遍历 dimensions 按角色出组件；证据芯片
 // 去哪由宿主通过 onEvidence 决定（会话卡跳轮次，run 卡跳节点 / 成员）。
 
@@ -271,7 +271,7 @@ export function SubItemRow({ taskId, item, onEvidence, onAdjudicate, adjBusy }: 
   );
 }
 
-/** 维度卡：通用组件——不认识具体维度，按角色出组件（会话六维 / run 八维共用） */
+/** 维度卡：通用组件——不认识具体维度，按角色出组件（会话卡六维 / run 卡六维共用） */
 export function DimensionCard({ taskId, dim, onEvidence, onAdjudicate, adjBusy }: {
   taskId: string;
   dim: DimensionResult;

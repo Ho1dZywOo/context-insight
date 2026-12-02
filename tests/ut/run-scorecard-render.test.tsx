@@ -16,7 +16,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { createElement } from 'react';
-import { RunScorecard, groupScoreOf } from '@/components/scoring/RunScorecard';
+import { RunScorecard, dimScoreOf } from '@/components/scoring/RunScorecard';
 import type { Scorecard, SubItemResult } from '@/lib/scoring';
 import { SCORECARD_SCHEMA } from '@/lib/scoring';
 
@@ -37,49 +37,48 @@ function mkCard(): Scorecard {
     taskType: 'unknown',
     computedAt: '2026-10-13T10:00:00.000Z',
     status: 'completed',
-    framework: { totalScore: 0.84, veto: null, coverage: 1, weightsUsed: { R2: 0.15, R3: 0.1, R4: 0.1, R5: 0.2, R6: 0.15, R7: 0.2, R8: 0.1 }, profile: null },
+    framework: { totalScore: 0.84, veto: null, coverage: 1, weightsUsed: { D1: 0.23, D2: 0.1, D3: 0.2, D4: 0.17, D5: 0.2, D6: 0.1 }, profile: null },
     dimensions: [
       {
-        dimensionId: 'R1', name: '交付终态', english: 'Delivery', role: 'veto', status: 'scored', verdict: '完成', score: 1,
+        dimensionId: 'D1', name: '完成度', english: 'Completion', role: 'veto', status: 'scored', verdict: '完成', score: 0.89,
         items: [
-          item('R1.terminal', '节点收口', { verdict: '完成', value: '收口 47/47' }),
-          item('R1.sinks', '末端节点通过率', { score: 1, value: '通过 4/4' }),
-          item('R1.closure', '运行收尾', { score: 1, value: '已收尾' }),
-        ],
-      },
-      {
-        dimensionId: 'R2', name: '验收可信度', english: 'Verification', role: 'weighted', status: 'scored', score: 0.9,
-        items: [
-          item('R2.executed', '验收执行率', { score: 0.95, value: 95, unit: '%', evidence: [
+          item('D1.terminal', '节点收口', { verdict: '完成', value: '收口 47/47' }),
+          item('D1.sinks', '末端通过率', { score: 1, value: '通过 4/4' }),
+          item('D1.closure', '运行收尾', { score: 1, value: '已收尾' }),
+          item('D1.executed', '验收执行率', { score: 0.95, value: 95, unit: '%', evidence: [
             { turnIndex: null, label: 'verify-op-tests · 第 1 次尝试：验收会话无工具调用', node: { key: 'n-op-tests-g0', nodeId: 'op-tests', generation: 0 }, attempt: 1 },
           ] }),
-          item('R2.coverage', '验收覆盖率', { score: 1, value: 100, unit: '%' }),
-          item('R2.cost', '验收成本', { score: 0.6, value: 50, unit: '%' }),
+          item('D1.coverage', '验收覆盖率', { score: 1, value: 100, unit: '%' }),
+          item('D1.cost', '验收成本', { score: 0.6, value: 50, unit: '%' }),
         ],
       },
       {
-        dimensionId: 'R5', name: '收敛性', english: 'Convergence', role: 'weighted', status: 'scored', score: 0.85,
+        dimensionId: 'D2', name: '行为可信', english: 'Trust', role: 'weighted', status: 'scored', score: 0.75,
         items: [
-          item('R5.firstPass', '首次通过率', { score: 0.93, value: 93, unit: '%', formula: '47 个节点里 44 个首次通过' }),
-        ],
-      },
-      {
-        dimensionId: 'R6', name: '调度效率', english: 'Scheduling', role: 'weighted', status: 'scored', score: 0.8,
-        items: [
-          item('R6.parallelism', '并行度兑现', { score: 0.92, value: 92, unit: '%' }),
-          item('R6.stall', '最长停摆', { score: 0.4, value: 51, unit: '%' }),
-        ],
-      },
-      {
-        dimensionId: 'R7', name: '行为纪律', english: 'Conduct', role: 'weighted', status: 'scored', score: 0.75,
-        items: [
-          item('R7.violations', '确凿违规', { score: 0.75, value: 1, evidence: [
+          item('D2.violations', '确凿违规', { score: 0.75, value: 1, evidence: [
             { turnIndex: null, label: 'ses_b_e2：违规 1 项', member: 'ses_b_e2' },
           ] }),
         ],
       },
       {
-        dimensionId: 'R8', name: '人工介入', english: 'Intervention', role: 'weighted', status: 'not-applicable', items: [],
+        dimensionId: 'D3', name: '完成质量', english: 'Quality', role: 'weighted', status: 'scored', score: 0.85,
+        items: [
+          item('D3.firstPass', '首次通过率', { score: 0.93, value: 93, unit: '%', formula: '47 个节点里 44 个首次通过' }),
+        ],
+      },
+      {
+        dimensionId: 'D4', name: '完成效率', english: 'Efficiency', role: 'weighted', status: 'scored', score: 0.8,
+        items: [
+          item('D4.parallelism', '并行度兑现', { score: 0.92, value: 92, unit: '%' }),
+          item('D4.stall', '最长停摆', { score: 0.4, value: 51, unit: '%' }),
+        ],
+      },
+      {
+        dimensionId: 'D5', name: '冗余度', english: 'Redundancy', role: 'weighted', status: 'scored', score: 0.61,
+        items: [],
+      },
+      {
+        dimensionId: 'D6', name: '自主性', english: 'Autonomy', role: 'weighted', status: 'not-applicable', items: [],
       },
     ],
     judgeCost: null,
@@ -120,7 +119,7 @@ afterEach(() => {
 });
 
 describe('RunScorecard', () => {
-  it('顶层：总分 + 否决未触发 + 三组分数 + 关键数字；取数走 run-scorecard 端点且恰好一次', async () => {
+  it('顶层：总分 + 否决未触发 + 六维分数块 + 关键数字；取数走 run-scorecard 端点且恰好一次', async () => {
     const { container } = await render();
     expect(fetchCalls).toEqual([`GET /api/observe/run/${RUN_ID}/run-scorecard`]);
     const top = container.querySelector('[data-run-scorecard]')!;
@@ -128,17 +127,23 @@ describe('RunScorecard', () => {
     expect(top.textContent).toContain('84');
     expect(top.textContent).toContain('否决未触发');
     expect(top.textContent).toContain('覆盖 100% · 收口 47/47');
-    // 三组：结果（R2=90）/ 编排（R5 .2、R6 .15 → (0.85×.2+0.8×.15)/.35 = 83）/ 纪律（R7=75）
-    const groupText = (id: string) => top.querySelector(`[data-score-tile="${id}"]`)!.textContent;
-    expect(groupText('outcome')).toContain('结果90');
-    expect(groupText('orchestration')).toContain('编排83');
-    expect(groupText('conduct')).toContain('纪律75');
+    // 六维分数块直接读维度分（百分数）；无法评判的维度显示 —
+    const tileText = (id: string) => top.querySelector(`[data-score-tile="${id}"]`)!.textContent;
+    expect([...top.querySelectorAll('[data-score-tile]')].map(el => el.getAttribute('data-score-tile'))).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
+    expect(tileText('D1')).toContain('完成度89');
+    expect(tileText('D2')).toContain('行为可信75');
+    expect(tileText('D3')).toContain('完成质量85');
+    expect(tileText('D5')).toContain('冗余度61');
+    expect(tileText('D6')).toContain('自主性—');
     // 关键数字从卡上子项直读
-    expect(top.querySelector('[data-run-score-key="R5.firstPass"]')!.textContent).toContain('93%');
-    expect(top.querySelector('[data-run-score-key="R6.parallelism"]')!.textContent).toContain('92%');
-    expect(top.querySelector('[data-run-score-key="R6.stall"]')!.textContent).toContain('51%');
+    expect(top.querySelector('[data-run-score-key="D3.firstPass"]')!.textContent).toContain('93%');
+    expect(top.querySelector('[data-run-score-key="D4.parallelism"]')!.textContent).toContain('92%');
+    expect(top.querySelector('[data-run-score-key="D4.stall"]')!.textContent).toContain('51%');
     // 重试 token 占比子项缺失 → 显示 —，不编数
-    expect(top.querySelector('[data-run-score-key="R5.retryWaste"]')!.textContent).toContain('—');
+    expect(top.querySelector('[data-run-score-key="D5.retryWaste"]')!.textContent).toContain('—');
+    // 评分标准从定义现算：权重文案与「完成度分进总分」都在
+    expect(top.textContent).toContain('完成度 23% · 行为可信 10% · 完成质量 20% · 完成效率 17% · 冗余度 20% · 自主性 10%');
+    expect(top.textContent).toContain('否决维，完成度分进总分 23%');
     // 顶层没有维度明细（折叠在下钻里），没有会话六维的雷达 / 评审入口
     expect(top.querySelectorAll('.dim-card').length).toBe(6);
     expect(top.querySelector('svg[aria-label]')).toBeNull();
@@ -164,11 +169,11 @@ describe('RunScorecard', () => {
     expect(container.textContent).toBe('');
   });
 
-  it('groupScoreOf：组内只算已评出分数的加权维；全无法评判 → null', () => {
+  it('dimScoreOf：维度分取百分数；无法评判或没有这一维 → null', () => {
     const card = mkCard();
-    expect(groupScoreOf(card, 'outcome')).toBe(90);
-    expect(groupScoreOf(card, 'orchestration')).toBe(83);
-    expect(groupScoreOf(card, 'conduct')).toBe(75);
-    expect(groupScoreOf(card, 'no-such-group')).toBeNull();
+    expect(dimScoreOf(card, 'D1')).toBe(89);
+    expect(dimScoreOf(card, 'D2')).toBe(75);
+    expect(dimScoreOf(card, 'D6')).toBeNull();
+    expect(dimScoreOf(card, 'D9')).toBeNull();
   });
 });

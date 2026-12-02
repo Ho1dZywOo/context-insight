@@ -6,10 +6,12 @@
 // INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
-// run 评分注册表：run 维度定义 × 评分器。与会话注册表的差别：没有 profile 覆盖
-// （run 维度的权重口径只有一套，校准后再谈覆盖）、没有用户自定义维——所以是
-// 同步纯函数，不读盘。新增 run 维度 = definitions.ts 加定义 + scorers.ts 加评分器
-// + 在此登记。
+// run 评分注册表：run 维度定义 × 评分器。与会话卡同一副六维骨架（D1~D6），但是
+// 另一套定义：run 卡**默认不吃**评分配置（profile）——profile 是用户给会话卡调的
+// 口径，维度 id 相同不代表含义相同（会话 D4 量的是单会话的 token / 时长，run D4
+// 量的是并行与空等），按 id 套过去只会改错对象。run 维度要单独可配时在这里接入，
+// 以评分对象类型区分。没有用户自定义维——所以是同步纯函数，不读盘。
+// 新增 run 维度 = definitions.ts 加定义 + scorers.ts 加评分器 + 在此登记。
 
 import type { DimensionDefinition } from '../core/schema';
 import type { Scorer } from '../core/scorer';

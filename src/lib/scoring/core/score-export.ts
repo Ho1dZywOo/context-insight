@@ -18,7 +18,7 @@
 // 消费入口两份一源：页面按钮与 API GET 同款载荷（RSI 管线 curl 直拉）。
 // GET 语义 = 读最新缓存卡（无则现算确定性层）——幂等只读；要新卡先 POST
 // scorecard 重算。summary 是成员分数的派生便利聚合（无权重统计）；run 级
-// 评分在 runScorecard（八维 / 三组，清单 + 成员会话的确定性函数）。缺卡成员带
+// 评分在 runScorecard（与会话卡同一副六维骨架，清单 + 成员会话的确定性函数）。缺卡成员带
 // error 照实导出，不炸整包。
 
 import type { PrismaClient } from '@prisma/client';

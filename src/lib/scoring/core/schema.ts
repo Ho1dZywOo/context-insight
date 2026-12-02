@@ -19,11 +19,20 @@ export interface Band {
   description: string;    // 什么样算这一档（大白话）
 }
 
+/** 比例类子项的扣分形状（刻度是数据，评分器只解释执行）：
+ *  x ≤ flatUntil 不扣（正常区）；x ≥ floorAt 记 floor（扣到底）；中间 ramp 线性、
+ *  log-ramp 按数量级线性（重尾的量用：8 次和 80 次的区别不该被 5 次就封底的刻度抹平） */
+export type ItemScale =
+  | { kind: 'ramp'; flatUntil: number; floorAt: number; floor: number }
+  | { kind: 'log-ramp'; flatUntil: number; floorAt: number; floor: number };
+
 export interface ScoreItemSchema {
   id: string;             // 'D1.verifiedRun' / 'D3.correctness' / D7 用 'D7.<name>'
-  dimension: string;      // 所属维度 id（'D1' ~ 'D6' / 'D7' / 'R1' ~ 'R8'）
+  dimension: string;      // 所属维度 id（'D1' ~ 'D6' / 'D7'）；run 卡同用 'D1' ~ 'D6'
   name: string;           // 展示名
   scorerKind: ScorerKind;
+  /** 比例类子项的刻度（锚在真实语料分布上，见 run/definitions.ts 的标定说明） */
+  scale?: ItemScale;
   /** 诊断项：出现在评分卡上但不参与维度聚合（如 D4 浪费归因只解释不扣分） */
   diagnostic?: boolean;
   /** LLM 评分项的档位（一源多用） */
@@ -48,16 +57,19 @@ export interface ThreeStateRule {
 }
 
 export interface DimensionDefinition {
-  id: string;             // 会话卡 'D1' ~ 'D6'（D7 用户自定义）；run 卡 'R1' ~ 'R8'
+  id: string;             // 'D1' ~ 'D6'（会话卡与 run 卡同一副骨架，各是各的定义）；'D7' 用户自定义
   name: string;           // '完成度'
   english: string;        // 'Completion'
   role: DimensionRole;
   /** optional 维（D7）默认只展示不进总分；定义时可选进总分 */
   includeInTotal?: boolean;
-  /** 加权维在总分里的权重（四维权重待校准，记进评分卡 weightsUsed） */
+  /** 维度分在总分里的权重（记进评分卡 weightsUsed）。加权维必填；否决维只在
+   *  completionInTotal 时使用 */
   weightInTotal?: number;
-  /** 所属分组（呈现层顶层按组汇总；组名查 SCORE_GROUPS）。会话六维不分组（隐藏为 null） */
-  group?: string;
+  /** 否决维的维度分也进总分（缺省不进——会话 D1 只做门禁）。run 的完成度是
+   *  「交付门禁 + 交付质量」两件事：门禁过了之后，验收可不可信仍要计入总分，
+   *  否则验收只看不做的运行和认真验收的运行总分相同 */
+  completionInTotal?: boolean;
   /** 维度级聚合策略（子项聚合之上；three-state 用于否决维出判定） */
   aggregation: AggregationPolicy;
   items: ScoreItemSchema[];

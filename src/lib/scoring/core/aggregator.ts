@@ -44,15 +44,18 @@ export function aggregateDimension(
 
   if (policy.kind === 'three-state') {
     const verdictOf = (id: string) => items.find(i => i.itemId === id)?.verdict;
-    // 完成度分（可选）：指定子项的数值分取均值——D1 自身的维度分（雷达/明细用）
+    // 完成度分（可选）：指定子项的数值分按子项权重加权（没声明权重的子项权重 1，
+    // 退化为均值——会话 D1 就是）；D1 自身的维度分，声明了 completionInTotal 的还进总分
     const completionScore = () => {
       const of = policy.completionScoreOf;
       if (!of) return undefined;
+      const weightOf = new Map(def.items.map(i => [i.id, i.weight ?? 1]));
       const vals = of
         .map(id => items.find(i => i.itemId === id))
         .filter((i): i is SubItemResult => i != null && i.status === 'ok' && typeof i.score === 'number')
-        .map(i => i.score as number);
-      return vals.length > 0 ? round2(vals.reduce((a, b) => a + b, 0) / vals.length) : undefined;
+        .map(i => ({ score: i.score as number, weight: weightOf.get(i.itemId) ?? 1 }));
+      const wSum = vals.reduce((s, v) => s + v.weight, 0);
+      return vals.length > 0 ? round2(vals.reduce((s, v) => s + v.score * v.weight, 0) / wSum) : undefined;
     };
     // 判定转分（可选）：分数跟着**组合规则的结论**走——声明 violationPenalty 的维
     // 按次扣分（违规每次 −violationPenalty、疑似每次 −suspectedPenalty，扣到 0 为止，
@@ -163,12 +166,18 @@ export function aggregateCard(dimResults: DimensionResult[], defs: DimensionDefi
   }
   const coverage = applicable === 0 ? 1 : round2(covered / applicable);
 
-  // 3. 总分：veto → 0（否决是 0 分，不是没分）；否则加权维（有分的）按参与权重归一 × 覆盖度
+  // 3. 总分：veto → 0（否决是 0 分，不是没分）；否则参与总分的维度（加权维、
+  //    选进总分的可选维、声明了 completionInTotal 的否决维——门禁没触发时它的
+  //    维度分就是完成质量）按参与权重归一 × 覆盖度
   const weightsUsed: Record<string, number> = {};
   const participants: Array<{ id: string; score: number; weight: number }> = [];
   for (const dim of dimResults) {
     const def = defOf.get(dim.dimensionId);
-    if (!def || (def.role !== 'weighted' && !(def.role === 'optional' && def.includeInTotal))) continue;
+    if (!def) continue;
+    const participates = def.role === 'weighted'
+      || (def.role === 'optional' && def.includeInTotal)
+      || (def.role === 'veto' && def.completionInTotal === true);
+    if (!participates) continue;
     if (dim.status !== 'scored' || typeof dim.score !== 'number') continue;
     participants.push({ id: dim.dimensionId, score: dim.score, weight: def.weightInTotal ?? 0 });
   }
@@ -224,8 +233,9 @@ export function deriveItemScores(card: Scorecard, defs: DimensionDefinition[]): 
   const dimensions = card.dimensions.map(dim => {
     const def = defOf.get(dim.dimensionId);
     if (!def) return dim;
-    // 维内占比（展示用）：只标加权维的计分子项——按次扣分/三态组合维没有逐项权重
-    const weightOf = def.aggregation.kind === 'weighted-average'
+    // 维内占比（展示用）：标加权维与「完成度分进总分」的否决维的计分子项——
+    // 按次扣分 / 只做门禁的三态维没有逐项权重
+    const weightOf = def.aggregation.kind === 'weighted-average' || def.completionInTotal
       ? new Map(def.items.filter(i => !i.diagnostic && i.weight != null).map(i => [i.id, i.weight as number]))
       : null;
     let changed = false;

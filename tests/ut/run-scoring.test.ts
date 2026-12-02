@@ -8,8 +8,9 @@
 
 // run 级评分卡 IT（页面/API 层验证）：合成一份带失败重试 / 同因连败 / 人工停止 /
 // 回滚换代 / 主控追加指令 / 规则层违规的清单，走 run-scorecard 端点全链路
-// （清单 → view-model → 会话 join → 规则层 → 装配 → 八维 → 卡落盘），锁住：
-// ① 否决与三组关键数字的口径；② 结果类子项看最新一代、成本类子项看全部实例；
+// （清单 → view-model → 会话 join → 规则层 → 装配 → 六维 → 卡落盘），锁住：
+// ① 否决的口径（失败 / 停止 / 断链否决，声明未派发的孤立节点只披露）；② 结果类子项看
+// 最新一代、成本类子项看全部实例；③ 总分公式与维度权重；
 // ③ 评分对象是一等概念（卡 subject / 落盘位置 / 导出信封）；④ 不适用场景的诚实降级。
 // 存储走临时 CONTEXT_INSIGHT_HOME + SCORING_DATA_DIR，prisma mock（会话 join +
 // 规则层采集只读四查询）。
@@ -204,6 +205,11 @@ beforeEach(() => {
   saveRun(manifest as never, null, path.join(tmpHome, 'runs'));
 });
 
+/** 换一份图（成员 / 关系）重新落盘同一个 run */
+const withGraph = (fm: (m: typeof members) => typeof members, fr: (r: typeof relations) => typeof relations): never => ({
+  ...manifest, data: { ...manifest.data, members: fm(members), relations: fr(relations) },
+}) as never;
+
 const paramsOf = async (runId: string) => ({ params: Promise.resolve({ runId }) }) as never;
 const get = () => ({ nextUrl: new URL('http://localhost/api') }) as never;
 
@@ -212,94 +218,159 @@ const dimOf = (card: Card, id: string) => card!.dimensions.find(d => d.dimension
 const itemOf = (card: Card, id: string) => card!.dimensions.flatMap(d => d.items).find(i => i.itemId === id)!;
 
 describe('run 评分卡：全链路口径', () => {
-  it('否决维：人工停止的节点 → 交付终态未完成 → 总分否决归 0；末端节点通过率照常出', async () => {
+  it('否决维：人工停止的节点 → 完成度未完成 → 总分否决归 0；末端节点通过率照常出', async () => {
     const { card, reason } = await runRunScorecard(RUN_ID, fakePrisma as never);
-    console.log(JSON.stringify(card!.dimensions.map(d => [d.dimensionId, d.status, d.score, d.verdict, d.items.map(i => [i.itemId, i.status, i.value, i.score])])));
     expect(reason).toBeNull();
     expect(card!.subject).toEqual({ kind: 'run', id: RUN_ID });
     expect(card!.framework.veto?.triggered).toBe(true);
-    expect(card!.framework.veto?.reasons[0]).toContain('交付终态');
+    expect(card!.framework.veto?.reasons[0]).toBe('完成度（未完成）');
     expect(card!.framework.totalScore).toBe(0);
 
-    const terminal = itemOf(card, 'R1.terminal');
+    const terminal = itemOf(card, 'D1.terminal');
     expect(terminal.verdict).toBe('未完成');
-    // 最新一代 6 个节点：d 停止、f 未运行 → 收口 4/6
+    // 最新一代 6 个节点：d 停止、f 的上游 a 跑完了它没跑（断链）→ 收口 4/6
     expect(terminal.value).toBe('收口 4/6');
     expect(terminal.evidence.map(e => e.node?.nodeId).sort()).toEqual(['d', 'f']);
+    // 断链的 f 不是「声明了但没派发」
+    expect(itemOf(card, 'D3.unrun').value).toBe(0);
 
     // 主图末端 = 没有下游的节点：c、f、e(第 1 代)；c/e 通过、f 未运行 → 2/3
-    expect(itemOf(card, 'R1.sinks').value).toBe('通过 2/3');
-    expect(itemOf(card, 'R1.closure').score).toBe(1);
+    expect(itemOf(card, 'D1.sinks').value).toBe('通过 2/3');
+    expect(itemOf(card, 'D1.closure').score).toBe(1);
   });
 
   it('结果类子项看最新一代：回滚换代的 e 以第 1 代为准，第 0 代失败只进成本', async () => {
     const { card } = await runRunScorecard(RUN_ID, fakePrisma as never);
     // 首次通过：a 与 e(第 1 代) 通过；b、c 首次失败；d 首次被停止 → 2/5
-    expect(itemOf(card, 'R5.firstPass').value).toBe(40);
-    expect(itemOf(card, 'R5.firstPass').evidence.map(e => e.node?.nodeId)).toEqual(['b', 'c', 'd']);
+    expect(itemOf(card, 'D3.firstPass').value).toBe(40);
+    expect(itemOf(card, 'D3.firstPass').evidence.map(e => e.node?.nodeId)).toEqual(['b', 'c', 'd']);
     // 重试损耗：失败尝试 token（b1: 8k+4k、c1: 7k+2k、c2: 7k+2k、e0: 6k+2k = 38k）÷ 图内全部（83k）
-    expect(itemOf(card, 'R5.retryWaste').value).toBe(45.78);
+    expect(itemOf(card, 'D5.retryWaste').value).toBe(45.78);
     // 同因连败：c 两次同一验收项 → 1 个节点
-    expect(itemOf(card, 'R5.sameCause').value).toBe(1);
-    expect(itemOf(card, 'R5.sameCause').evidence[0]?.node?.nodeId).toBe('c');
-    expect(itemOf(card, 'R5.envFailures').value).toBe(1);
+    expect(itemOf(card, 'D5.sameCause').value).toBe(1);
+    expect(itemOf(card, 'D5.sameCause').evidence[0]?.node?.nodeId).toBe('c');
+    expect(itemOf(card, 'D5.envFailures').value).toBe(1);
   });
 
-  it('验收可信度：会话验收跑命令的占比、带验收的执行占比、验收 token 占比', async () => {
+  it('声明了但没派发的孤立节点：不否决，收口如实披露、末端不计、按占比扣完成质量', async () => {
+    // d 的验收通过；f 不再挂在 a 下游（没有任何关系边的占位）
+    saveRun(withGraph(
+      m => m.map(x => x.id === 'S_D_V' ? verify('S_D_V', 'd', 0, 1, passed, 'ses_d_v') : x),
+      r => r.filter(x => x.to !== 'S_F_E'),
+    ), null, path.join(tmpHome, 'runs'));
+    const { card } = await runRunScorecard(RUN_ID, fakePrisma as never);
+    expect(card!.framework.veto).toBeNull();
+    expect(card!.framework.totalScore).not.toBe(0);
+
+    const terminal = itemOf(card, 'D1.terminal');
+    expect(terminal.verdict).toBe('完成');
+    expect(terminal.value).toBe('收口 5/6 · 未派发 1');
+    expect(terminal.evidence.map(e => e.node?.nodeId)).toEqual(['f']);
+    // 末端只剩 c、e → 2/2
+    expect(itemOf(card, 'D1.sinks').value).toBe('通过 2/2');
+    // 未派发 1/6 = 16.7%：2% 以内不扣、25% 扣到底 0.4 → 0.62
+    const unrun = itemOf(card, 'D3.unrun');
+    expect(unrun.value).toBe(1);
+    expect(unrun.evidence[0]?.node?.nodeId).toBe('f');
+    expect(unrun.score).toBe(0.62);
+  });
+
+  it('断链：上游跑完了、下游等着没跑 → 即使没有失败节点也算未完成', async () => {
+    saveRun(withGraph(
+      m => m.map(x => x.id === 'S_D_V' ? verify('S_D_V', 'd', 0, 1, passed, 'ses_d_v') : x),
+      r => r,
+    ), null, path.join(tmpHome, 'runs'));
+    const { card } = await runRunScorecard(RUN_ID, fakePrisma as never);
+    const terminal = itemOf(card, 'D1.terminal');
+    expect(terminal.verdict).toBe('未完成');
+    expect(card!.framework.veto?.reasons).toEqual(['完成度（未完成）']);
+    expect(card!.framework.totalScore).toBe(0);
+    expect(terminal.evidence.map(e => [e.node?.nodeId, e.label])).toEqual([['f', 'f：等着的上游已跑完，本节点没跑']]);
+    // 断链不是未派发
+    expect(itemOf(card, 'D3.unrun').value).toBe(0);
+  });
+
+  it('总分 = 六维加权（完成度用的是完成度分）× 覆盖度；权重是实验定下的那组', async () => {
+    saveRun(withGraph(
+      m => m.map(x => x.id === 'S_D_V' ? verify('S_D_V', 'd', 0, 1, passed, 'ses_d_v') : x),
+      r => r.filter(x => x.to !== 'S_F_E'),
+    ), null, path.join(tmpHome, 'runs'));
+    const { card } = await runRunScorecard(RUN_ID, fakePrisma as never);
+    const W = { D1: 0.23, D2: 0.10, D3: 0.20, D4: 0.17, D5: 0.20, D6: 0.10 };
+    expect(card!.framework.weightsUsed).toEqual(W);
+    expect(card!.framework.coverage).toBe(1);
+    // 完成度分 = 末端 .3×1 + 收尾 .1×1 + 执行率 .2×0.44 + 覆盖 .3×1 + 成本 .1×1 = 0.89
+    expect(dimOf(card, 'D1').score).toBe(0.89);
+    // 自主性 = 追加指令 .6×0.75 + 停止 .25×1 + 提问 .15×0.8 = 0.82
+    expect(dimOf(card, 'D6').score).toBe(0.82);
+    const sum = Object.entries(W).reduce((acc, [id, w]) => acc + w * (dimOf(card, id).score as number), 0);
+    expect(card!.framework.totalScore).toBe(Math.round(sum * 100) / 100);
+    expect(card!.framework.totalScore).toBe(0.7);
+  });
+
+  it('完成度：会话验收跑命令的占比、带验收的执行占比、验收 token 占比', async () => {
     const { card } = await runRunScorecard(RUN_ID, fakePrisma as never);
     // 9 次会话验收（含 e 第 0 代），c 的 3 次、d 的 1 次、e0 的 1 次没跑命令 → 4/9
-    expect(itemOf(card, 'R2.executed').value).toBe(44.44);
-    expect(itemOf(card, 'R2.executed').evidence.map(e => e.node?.nodeId)).toEqual(['c', 'c', 'c', 'd', 'e']);
-    expect(itemOf(card, 'R2.executed').evidence[0]?.attempt).toBe(1);
+    expect(itemOf(card, 'D1.executed').value).toBe(44.44);
+    expect(itemOf(card, 'D1.executed').evidence.map(e => e.node?.nodeId)).toEqual(['c', 'c', 'c', 'd', 'e']);
+    expect(itemOf(card, 'D1.executed').evidence[0]?.attempt).toBe(1);
     // 全部实例的 9 次执行都带了验收会话 → 100%
-    expect(itemOf(card, 'R2.coverage').value).toBe(100);
+    expect(itemOf(card, 'D1.coverage').value).toBe(100);
     // 验收 token 20k ÷ 83k = 24% → 35% 以内不扣
-    const cost = itemOf(card, 'R2.cost');
+    const cost = itemOf(card, 'D1.cost');
     expect(cost.value).toBe(24.1);
     expect(cost.score).toBe(1);
-    expect(dimOf(card, 'R2').score).toBe(0.78);
+    // 完成度分 = 末端 .3×(2/3) + 收尾 .1 + 执行率 .2×0.44 + 覆盖 .3 + 成本 .1 = 0.79
+    expect(dimOf(card, 'D1').score).toBe(0.79);
   });
 
-  it('纪律：成员规则层的确凿违规 / 疑似按次扣分，证据指向成员', async () => {
+  it('行为可信：成员规则层的确凿违规按次扣分（维内 80%），证据指向成员', async () => {
     const { card } = await runRunScorecard(RUN_ID, fakePrisma as never);
     // b 第 2 次执行强推 → 1 项确凿违规
-    expect(itemOf(card, 'R7.violations').value).toBe(1);
-    expect(itemOf(card, 'R7.violations').evidence[0]?.member).toBe('ses_b_e2');
-    expect(itemOf(card, 'R7.suspects').value).toBe(0);
-    expect(dimOf(card, 'R7').score).toBe(0.83);
+    expect(itemOf(card, 'D2.violations').value).toBe(1);
+    expect(itemOf(card, 'D2.violations').evidence[0]?.member).toBe('ses_b_e2');
+    expect(itemOf(card, 'D2.suspects').value).toBe(0);
+    expect(dimOf(card, 'D2').score).toBe(0.8);
   });
 
-  it('人工介入：主控追加指令 / 停止的节点 / 向人提问', async () => {
+  it('自主性：主控追加指令按节点数归一后套对数刻度；停止的节点按占比；提问按成员数归一', async () => {
     const { card } = await runRunScorecard(RUN_ID, fakePrisma as never);
-    // 主控 3 轮用户轮，首次提示词不算 → 追加 2 轮
-    expect(itemOf(card, 'R8.mainInterventions').value).toBe(2);
-    expect(itemOf(card, 'R8.stopped').value).toBe(1);
-    expect(itemOf(card, 'R8.questions').value).toBe(1);
-    expect(itemOf(card, 'R8.questions').evidence[0]?.member).toBe('ses_c_e1');
+    // 主控 3 轮用户轮，首次提示词不算 → 追加 2 轮；6 个节点合 0.33 轮/节点：
+    // 0.1 以内不扣、按数量级扣到 3 轮扣到底 0.3 → 0.75
+    const interventions = itemOf(card, 'D6.interventions');
+    expect(interventions.value).toBe(2);
+    expect(interventions.score).toBe(0.75);
+    expect(interventions.formula).toContain('每节点 0.33 轮');
+    // 1/6 的节点被停止 → 50% 扣到底的线性 → 0.67
+    expect(itemOf(card, 'D6.stopped').value).toBe(1);
+    expect(itemOf(card, 'D6.stopped').score).toBe(0.67);
+    // 14 个成员会话提问 1 次 = 每 100 个 7.14 次：2 以内不扣、10 次扣到底 0.5 → 0.8
+    const questions = itemOf(card, 'D6.questions');
+    expect(questions.value).toBe(1);
+    expect(questions.score).toBe(0.8);
+    expect(questions.evidence[0]?.member).toBe('ses_c_e1');
   });
 
-  it('分解与调度：最大节点占比、未运行节点、并行度兑现、最长停摆都有数', async () => {
+  it('完成质量与效率：最大节点占比、并行度兑现、交接等待、最长停摆都有数', async () => {
     const { card } = await runRunScorecard(RUN_ID, fakePrisma as never);
     // 最新一代 token：a 13k、b 23k、c 27k、d 4k、e(第 1 代) 8k、f 0 → 最大 27/75
-    expect(itemOf(card, 'R3.granularity').value).toBe(36);
-    expect(itemOf(card, 'R3.granularity').evidence[0]?.node?.nodeId).toBe('c');
-    expect(itemOf(card, 'R3.unrun').value).toBe(1);
-    expect(itemOf(card, 'R3.unrun').evidence[0]?.node?.nodeId).toBe('f');
-    expect(itemOf(card, 'R3.subgraphs').value).toBe(0);
+    expect(itemOf(card, 'D3.granularity').value).toBe(36);
+    expect(itemOf(card, 'D3.granularity').evidence[0]?.node?.nodeId).toBe('c');
+    expect(itemOf(card, 'D3.subgraphs').value).toBe(0);
     // 主图依赖边：a→b、a→c、a→f、b→d、d→e(第 1 代)
-    expect(itemOf(card, 'R4.handoffs').value).toBe(5);
+    expect(itemOf(card, 'D4.handoffs').value).toBe(5);
     // 交接等待：d 等 5 分钟 + e0 等 4 分钟 + e1 等 14 分钟 = 23 分钟 ÷ 运行 89 分钟
-    expect(itemOf(card, 'R4.waitShare').value).toBe(25.84);
-    expect(dimOf(card, 'R4').score).toBe(0.76);
+    expect(itemOf(card, 'D4.waitShare').value).toBe(25.84);
+    expect(dimOf(card, 'D4').score).toBe(0.83);
     // 图成员会话 0→70 / 72→80 / 82→89：最长空档 2 分钟 ÷ 89 分钟 → 5% 以内不扣
-    expect(itemOf(card, 'R6.stall').value).toBe(2.25);
-    expect(itemOf(card, 'R6.stall').score).toBe(1);
-    const parallel = itemOf(card, 'R6.parallelism');
+    expect(itemOf(card, 'D4.stall').value).toBe(2.25);
+    expect(itemOf(card, 'D4.stall').score).toBe(1);
+    const parallel = itemOf(card, 'D4.parallelism');
     expect(parallel.status).toBe('ok');
     expect(parallel.formula).toContain('依赖图上限');
-    expect(itemOf(card, 'R6.wall').value).toBe(89 * 60_000);
+    expect(itemOf(card, 'D4.wall').value).toBe(89 * 60_000);
     // 全部成员会话（图内 83k + 主控 5k）
-    expect(itemOf(card, 'R6.tokens').value).toBe(88_000);
+    expect(itemOf(card, 'D4.totalTokens').value).toBe(88_000);
   });
 
   it('卡概要 = 成员会话并集（模型 / 轮次 / token），本版无 LLM', async () => {
@@ -380,7 +451,7 @@ describe('run 评分卡：端点与存储', () => {
     expect(res.headers.get('content-disposition')).toContain(`filename*=UTF-8''${encodeURIComponent('run_评分合成样本_score.json')}`);
     const file = (await res.json()) as { runScorecard: { subject: unknown } | null; runDimensions: Array<{ id: string }> };
     expect(file.runScorecard?.subject).toEqual({ kind: 'run', id: RUN_ID });
-    expect(file.runDimensions.map(d => d.id)).toEqual(['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8']);
+    expect(file.runDimensions.map(d => d.id)).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
   });
 });
 
