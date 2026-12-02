@@ -111,13 +111,8 @@ describe("启动器端口编排（bin/ports.mjs）", () => {
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r))
     const port = (server.address() as net.AddressInfo).port
     try {
-      if (process.platform === "linux") {
-        // 自己的监听 socket → 属主就是当前进程；他人进程天然定位不到（权限模型）
-        expect(findPortOwnerPid(port)).toBe(process.pid)
-      } else {
-        // 非 Linux 无 /proc → 结构性降级 null（启动器据此避让而非击杀）
-        expect(findPortOwnerPid(port)).toBeNull()
-      }
+      // 自己的监听 socket → 属主就是当前进程（Linux 走 /proc fd，非 Linux 走 lsof）
+      expect(findPortOwnerPid(port)).toBe(process.pid)
     } finally {
       await new Promise<void>((r) => server.close(() => r()))
     }

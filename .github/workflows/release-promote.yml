@@ -30,7 +30,7 @@ concurrency:
 jobs:
   promote:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     environment: npm-release
     permissions:
       contents: read
@@ -63,4 +63,4 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          node scripts/release/verify-registry.mjs --tag latest --version "$VERSION" --wait-seconds 300 --poll-seconds 30
+          node scripts/release/verify-registry.mjs --tag latest --version "$VERSION" --wait-seconds 900 --poll-seconds 30

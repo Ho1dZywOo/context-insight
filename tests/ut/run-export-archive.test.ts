@@ -10,9 +10,9 @@ import { saveRun } from '@/lib/run/run-store';
 import { prisma } from '@/lib/db';
 import { compressCaptureFile } from '@/lib/compression';
 import { planSessionArchive, buildSessionArchive } from '@/lib/observe/session-archive';
+import { resolveRunScope } from '@/lib/run/observe/scope';
 import { sevenZipBin } from '@/lib/seven-zip-bin';
 import { GET as exportArchiveGET } from '@/app/api/observe/run/[runId]/export-archive/route';
-import { GET as exportArchivePlanGET } from '@/app/api/observe/run/[runId]/export-archive/plan/route';
 
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'insight-run-export-archive-home-'));
 const ORIG_HOME = process.env.CONTEXT_INSIGHT_HOME;
@@ -34,8 +34,8 @@ const claudeLine = (type: string, text: string) => JSON.stringify({
   sessionId: SID_CLAUDE, cwd: '/proj', version: '2.1.278', gitBranch: 'main',
 });
 
-const call = (handler: typeof exportArchiveGET | typeof exportArchivePlanGET, runId: string, suffix: string) =>
-  handler(new NextRequest(`http://localhost/api/observe/run/${encodeURIComponent(runId)}${suffix}`), {
+const call = (runId: string) =>
+  exportArchiveGET(new NextRequest(`http://localhost/api/observe/run/${encodeURIComponent(runId)}/export-archive`), {
     params: Promise.resolve({ runId }),
   });
 
@@ -137,7 +137,7 @@ afterAll(async () => {
 
 describe('export-archive 端点：会话原始文件 → zip（有原件出原件，没有出导出 db）', () => {
   it('solo / claude 布局：主文件 + meta + 子代理文件及其 meta 逐字节原样入包', async () => {
-    const res = await call(exportArchiveGET, `solo:${SID_CLAUDE}`, '/export-archive');
+    const res = await call(`solo:${SID_CLAUDE}`);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/zip');
     expect(res.headers.get('content-disposition')).toContain(`context_session_${SID_CLAUDE}.zip`);
@@ -178,13 +178,10 @@ describe('export-archive 端点：会话原始文件 → zip（有原件出原�
     }
   });
 
-  it('plan 端点：逐会话说明用的是哪种载荷；与实际归档一致', async () => {
-    const res = await call(exportArchivePlanGET, RUN_ID, '/export-archive/plan');
-    expect(res.status).toBe(200);
-    const plan = await res.json() as {
-      originals: number; dbs: number; fileCount: number; name: string;
-      members: Array<{ taskId: string; kind: string; absentReason: string | null }>;
-    };
+  it('归档计划：逐会话定下用哪种载荷；实际归档照此执行', async () => {
+    const scope = await resolveRunScope(RUN_ID, prisma);
+    if (!scope) throw new Error('run not found');
+    const plan = await planSessionArchive(RUN_ID, scope, prisma);
     expect(plan.name).toBe(RUN_NAME);
     expect(plan.originals).toBe(1);
     expect(plan.dbs).toBe(2);
@@ -193,10 +190,20 @@ describe('export-archive 端点：会话原始文件 → zip（有原件出原�
       ['arc-m-b', 'db', 'source-missing'],
       ['arc-m-c', 'db', 'source-missing'],
     ]);
+
+    // 装配端点返回的清单就是这份计划的落盘形态（7za 独立解包读回）
+    const res = await call(RUN_ID);
+    expect(res.status).toBe(200);
+    const manifest = JSON.parse(fs.readFileSync(path.join(extract(Buffer.from(await res.arrayBuffer())), 'export-manifest.json'), 'utf-8')) as {
+      sessions: Array<{ taskId: string; kind: string; absentReason: string | null }>;
+    };
+    expect(manifest.sessions.map(m => [m.taskId, m.kind, m.absentReason])).toEqual(
+      plan.members.map(m => [m.taskId, m.kind, m.absentReason]),
+    );
   });
 
   it('bundle run：混合载荷；没有原件的成员以导出 db（7z）代替，解压即得可读导出件', async () => {
-    const res = await call(exportArchiveGET, RUN_ID, '/export-archive');
+    const res = await call(RUN_ID);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-disposition')).toContain(`context_session_run_${RUN_NAME}.zip`);
 
@@ -239,7 +246,7 @@ describe('export-archive 端点：会话原始文件 → zip（有原件出原�
       [SID_MISSING, 'source-missing'],
     ];
     for (const [sid, reason] of cases) {
-      const res = await call(exportArchiveGET, `solo:${sid}`, '/export-archive');
+      const res = await call(`solo:${sid}`);
       expect(res.status).toBe(200);
       const dir = extract(Buffer.from(await res.arrayBuffer()));
       const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'export-manifest.json'), 'utf-8'));
@@ -249,7 +256,7 @@ describe('export-archive 端点：会话原始文件 → zip（有原件出原�
   });
 
   it('从 insight 导出件导入的会话：原件 = 那个导出件本身，原样入包', async () => {
-    const res = await call(exportArchiveGET, `solo:${SID_INSIGHT_DB}`, '/export-archive');
+    const res = await call(`solo:${SID_INSIGHT_DB}`);
     expect(res.status).toBe(200);
     const dir = extract(Buffer.from(await res.arrayBuffer()));
     expect(walk(dir)).toEqual(['export-manifest.json', `sessions/${SID_INSIGHT_DB}/context_session_insight.db`]);
@@ -269,7 +276,7 @@ describe('export-archive 端点：会话原始文件 → zip（有原件出原�
     });
     try {
       for (const taskId of evil) {
-        const res = await call(exportArchiveGET, `solo:${taskId}`, '/export-archive');
+        const res = await call(`solo:${taskId}`);
         expect(res.status, taskId).toBe(200);
         const dir = extract(Buffer.from(await res.arrayBuffer()));
         // 目录名 = taskId 收敛后的安全段（'/' 与 '..' 均不再作为路径分量）
@@ -338,11 +345,9 @@ describe('export-archive 端点：会话原始文件 → zip（有原件出原�
     }
   });
 
-  it('run 不存在 → 404（plan 与归档同一口径）', async () => {
-    for (const [handler, suffix] of [[exportArchiveGET, '/export-archive'], [exportArchivePlanGET, '/export-archive/plan']] as const) {
-      const res = await call(handler, 'solo:arc-no-such-session', suffix);
-      expect(res.status).toBe(404);
-      expect(((await res.json()) as { reason: string }).reason).toBe('run-not-found');
-    }
+  it('run 不存在 → 404', async () => {
+    const res = await call('solo:arc-no-such-session');
+    expect(res.status).toBe(404);
+    expect(((await res.json()) as { reason: string }).reason).toBe('run-not-found');
   });
 });

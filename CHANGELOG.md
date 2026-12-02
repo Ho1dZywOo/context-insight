@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- 发布后校验 npm dist-tag 的等待上限从 300s 放宽到 900s（npm 各节点传播偶发超过 5 分钟，原上限会把正常传播误判为失败）；`release-publish` / `release-promote` 任务超时相应放宽
+- 删除界面未使用的 `GET /api/observe/run/[runId]/export-archive/plan`（Run 工作台导出不预览归档计划）；归档计划仍是导出端点的内核
+- 发布冒烟（`release:verify`）从只跑 `--version` 改为全新全局安装后真实启动到 HTTP 200 再停止，且宿主 npm 与 npm 12 各跑一遍
+
+### Fixed
+- npm 安装的 insight 在启动器被 `kill -9` 后重启会报端口被占用、`ctxi --stop` / `-k` 停不掉后台进程：`--stop` 现在能认出并回收残留的自家实例。同一数据目录只允许一个实例，重复启动会被拒绝并给出可用的命令；端口被别的进程占用时会说明占用者是谁，不代杀
+- npm 12 及以上安装时不再运行安装脚本，首次启动需现场生成 Prisma client：启动器补齐时说明原因与失败的出路；README 说明 npm 的 `install scripts blocked` 提示可忽略、无需按提示加 `--allow-scripts` 重装（实测该参数对本包自己的脚本不生效）
+
 ## [1.0.9] - 2026-11-28
 
 ### Added

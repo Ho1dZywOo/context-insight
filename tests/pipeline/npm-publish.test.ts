@@ -20,6 +20,7 @@
 
 import { describe, it, expect } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import { createServer } from "node:http"
 import os from "node:os"
@@ -27,6 +28,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { VERSION } from "../../src/lib/version"
 import { BRAND_NAME } from "../../src/lib/branding"
+import { distPlatform, pickNodeRelease, verifySha256 } from "../../scripts/release/toolchain.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PKG_DIR = path.resolve(__dirname, "../..")
@@ -65,8 +67,19 @@ describe("npm publish readiness (npm pack --dry-run)", () => {
     for (const must of [
       "bin/context-insight.mjs",
       "bin/ports.mjs",
+      // 启动器生命周期模块：入口只做分发，缺任何一个 --stop / 互斥 / 身份判定都残缺
+      "bin/launcher-context.mjs",
+      "bin/launcher-control.mjs",
+      "bin/launcher-identity.mjs",
+      "bin/launcher-instances.mjs",
+      "bin/launcher-proc.mjs",
+      "bin/launcher-records.mjs",
+      "bin/launcher-stop.mjs",
+      "bin/launcher-web.mjs",
       "scripts/postinstall.mjs",
       "src/lib/version.ts",
+      "src/lib/instance-identity.ts",
+      "src/app/api/instance/identity/route.ts",
       "src/lib/ingest/adapters/claude-jsonl.ts",
       "prisma/schema.prisma",
       "public/export-view.js",
@@ -148,7 +161,7 @@ describe("release registry verification workflow", () => {
     const verifyStep = publishWorkflow.indexOf("name: Verify selected dist-tag")
     expect(publishStep).toBeGreaterThan(-1)
     expect(verifyStep).toBeGreaterThan(publishStep)
-    expect(publishWorkflow).toContain("--wait-seconds 300 --poll-seconds 30")
+    expect(publishWorkflow).toContain("--wait-seconds 900 --poll-seconds 30")
     expect(publishWorkflow).not.toContain("dist-tag add")
 
     const publishJob = publishWorkflow.slice(publishWorkflow.indexOf("\n  publish:"))
@@ -173,7 +186,7 @@ describe("release registry verification workflow", () => {
     expect(promoteStep).toBeGreaterThan(-1)
     expect(verifyStep).toBeGreaterThan(promoteStep)
     expect(promoteWorkflow).toContain(
-      '--tag latest --version "$VERSION" --wait-seconds 300 --poll-seconds 30',
+      '--tag latest --version "$VERSION" --wait-seconds 900 --poll-seconds 30',
     )
   })
 
@@ -231,6 +244,35 @@ describe("release registry verification workflow", () => {
 
 })
 
+describe("release install smoke", () => {
+  const runSmoke = (args: string[]) =>
+    spawnSync(process.execPath, ["scripts/release/smoke-install.mjs", ...args], { cwd: PKG_DIR, encoding: "utf8", timeout: 60_000 })
+
+  it("两种 npm 各跑一遍是默认行为：dry-run 与 publish 都经 release:verify 走到冒烟", () => {
+    const dryRun = fs.readFileSync(path.join(PKG_DIR, ".github/workflows/release-dry-run.yml"), "utf8")
+    const prepareAt = dryRun.indexOf("run: npm run release:prepare")
+    const verifyAt = dryRun.indexOf("run: npm run release:verify")
+    expect(prepareAt).toBeGreaterThan(-1)
+    expect(verifyAt).toBeGreaterThan(prepareAt)
+    const publish = fs.readFileSync(path.join(PKG_DIR, ".github/workflows/release-publish.yml"), "utf8")
+    expect(publish).toContain("run: npm run release:verify")
+    const pkgScripts = JSON.parse(fs.readFileSync(path.join(PKG_DIR, "package.json"), "utf8")).scripts
+    expect(pkgScripts["release:verify"]).toContain("smoke-install.mjs")
+  })
+
+  it("npm 版本与未知选项在动手之前就被拒绝，错误说清用法", () => {
+    const flavor = runSmoke(["--npm-flavors", "host,bogus"])
+    expect(flavor.status).not.toBe(0)
+    expect(flavor.stderr).toContain('unknown npm flavor: bogus (expected "host" or a major version like "12")')
+    const option = runSmoke(["--nope"])
+    expect(option.status).not.toBe(0)
+    expect(option.stderr).toContain("unknown option: --nope")
+    const missing = runSmoke(["--npm-flavors"])
+    expect(missing.status).not.toBe(0)
+    expect(missing.stderr).toContain("--npm-flavors needs a value")
+  })
+})
+
 describe("automatic beta version", () => {
   const fakeNpm = `#!/usr/bin/env node
 const args = process.argv.slice(2)
@@ -239,19 +281,29 @@ if (args[1].includes("@")) process.exit(1)
 process.stdout.write(JSON.stringify({ latest: "1.0.8", beta: "1.0.6-beta.1" }))
 `
 
+  // 用例自带一份版本为 1.0.8 的 package.json，不读仓库里的那份。原因：dry-run 工作流在跑
+  // 这组测试之前，已经把仓库 package.json 改写成下一个 beta 版本；用例若依赖它，期望值
+  // 就随「当前 latest 是几」漂移，而且测到的不再是「从 stable 基线算下一个 patch」。
   it("从 stable 基线生成下一个 patch 的 beta 版本", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "prepare-beta-version-"))
     fs.writeFileSync(path.join(tmp, "npm"), fakeNpm, { mode: 0o755 })
-    const result = spawnSync(process.execPath, ["scripts/release/prepare-beta-version.mjs", "--print"], {
-      cwd: PKG_DIR,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${tmp}${path.delimiter}${process.env.PATH ?? ""}`,
-        GITHUB_RUN_NUMBER: "777",
-        GITHUB_RUN_ATTEMPT: "2",
+    const root = path.join(tmp, "root")
+    fs.mkdirSync(root)
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "context-insight", version: "1.0.8" }))
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/release/prepare-beta-version.mjs", "--print", "--root", root],
+      {
+        cwd: PKG_DIR,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${tmp}${path.delimiter}${process.env.PATH ?? ""}`,
+          GITHUB_RUN_NUMBER: "777",
+          GITHUB_RUN_ATTEMPT: "2",
+        },
       },
-    })
+    )
     fs.rmSync(tmp, { recursive: true, force: true })
 
     expect(result.status, result.stderr).toBe(0)
@@ -389,4 +441,43 @@ for (const [command, output] of Object.entries(commands)) {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   }, 15_000)
+})
+
+describe("release toolchain", () => {
+  const index = [
+    { version: "v26.1.0", files: ["linux-x64", "darwin-arm64"] },
+    { version: "v24.21.1", files: ["linux-x64", "darwin-arm64"] },
+    { version: "v22.23.5", files: ["linux-x64", "darwin-arm64"] },
+    { version: "v22.14.0", files: ["linux-x64", "darwin-arm64"] },
+    { version: "v25.0.0", files: ["linux-x64"] },
+    { version: "v22.24.0-rc.1", files: ["linux-x64"] },
+    { version: "v23.0.0", files: [] },
+  ]
+  const npm12 = "^22.22.2 || ^24.15.0 || >=26.0.0"
+
+  it("宿主 Node 同一大版本里有满足的就取那条线最新的", () => {
+    expect(pickNodeRelease(npm12, { index, platform: "linux-x64", hostVersion: "v22.14.0" })?.version).toBe("v22.23.5")
+    expect(pickNodeRelease(npm12, { index, platform: "linux-x64", hostVersion: "v24.1.0" })?.version).toBe("v24.21.1")
+  })
+
+  it("同线没有才看其他大版本，取最新；预发布版与没有本平台包的都不算", () => {
+    expect(pickNodeRelease(npm12, { index, platform: "linux-x64", hostVersion: "v20.19.0" })?.version).toBe("v26.1.0")
+    expect(pickNodeRelease(npm12, { index, platform: "linux-arm64", hostVersion: "v22.14.0" })).toBeNull()
+    expect(pickNodeRelease(">=30", { index, platform: "linux-x64", hostVersion: "v22.14.0" })).toBeNull()
+  })
+
+  it("下载文件按 SHASUMS256.txt 核对，不符或缺项都拒绝", () => {
+    const content = Buffer.from("tarball bytes")
+    const digest = createHash("sha256").update(content).digest("hex")
+    const shasums = `${digest}  node-v22.23.5-linux-x64.tar.gz\n${"0".repeat(64)}  node-v22.23.5-darwin-arm64.tar.gz\n`
+    expect(verifySha256(content, shasums, "node-v22.23.5-linux-x64.tar.gz")).toBe(digest)
+    expect(() => verifySha256(Buffer.from("other"), shasums, "node-v22.23.5-linux-x64.tar.gz")).toThrow(/sha256 mismatch/)
+    expect(() => verifySha256(content, shasums, "node-v9.0.0-linux-x64.tar.gz")).toThrow(/not listed in SHASUMS256.txt/)
+  })
+
+  it("没有官方构建的平台直接说清，而不是装到一半失败", () => {
+    expect(distPlatform("linux", "x64")).toBe("linux-x64")
+    expect(distPlatform("darwin", "arm64")).toBe("darwin-arm64")
+    expect(() => distPlatform("win32", "x64")).toThrow(/no official Node build for win32-x64/)
+  })
 })

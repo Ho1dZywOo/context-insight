@@ -397,7 +397,7 @@ function runSiftAuditStreaming(opts: {
       clearTimeout(silenceTimer)
       if (e.code === "ENOENT") {
         logError("sift", "sift 未找到（不在 PATH）", { ms: Date.now() - t0 })
-        onEvent({ stage: "error", msg: "sift 未找到：装好 sift 并确保 `sift` 在 PATH。" })
+        onEvent({ stage: "error", msg: "sift 未找到：`npm i -g context-sift`（cannbot 用户 `cannbot-sift`），并确保 `sift` 在 PATH。" })
       } else {
         logError("sift", "spawn 失败", { error: e.message, ms: Date.now() - t0 })
         onEvent({ stage: "error", msg: e.message })
