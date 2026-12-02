@@ -26,7 +26,7 @@ const TASKID = 'render-v2-t1';
 function mkCard(): Scorecard {
   return {
     schemaVersion: SCORECARD_SCHEMA,
-    sessionId: 's-render',
+    subject: { kind: 'session', id: 's-render' },
     taskType: 'general',
     computedAt: '2026-08-31T10:00:00.000Z',
     status: 'completed',

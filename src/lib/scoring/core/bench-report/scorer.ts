@@ -27,7 +27,7 @@ export class BenchReportScorer extends Scorer {
     if (ctx.input.taskType !== 'operator') {
       return notApplicable(ctx.def, '非算子类任务，无法评判');
     }
-    const bench = ctx.sessionId ? await loadSessionBenchReport(ctx.sessionId) : null;
+    const bench = ctx.subjectId ? await loadSessionBenchReport(ctx.subjectId) : null;
     if (!bench) {
       return okResult(ctx.def, {
         value: 8,

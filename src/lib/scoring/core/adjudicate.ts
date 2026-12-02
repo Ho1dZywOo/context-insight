@@ -73,7 +73,9 @@ export function applyAdjudications(
   defs: DimensionDefinition[],
   liveProfile?: { id: string; name: string } | null,
 ): Scorecard {
-  const rec = loadAdjudications(card.sessionId);
+  // 人工复核是会话级覆盖层：run 卡没有疑似点复核，直接原样返回
+  if (card.subject.kind !== 'session') return card;
+  const rec = loadAdjudications(card.subject.id);
   const recordOf = (itemId: string, e: Evidence): AdjudicationVerdict | null =>
     rec[pointKeyOf(itemId, e)]?.verdict ?? null;
   const reaggregate = profileMatches(card, liveProfile);

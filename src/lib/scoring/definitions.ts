@@ -12,6 +12,7 @@
 // 客户端组件按值导入一律走这里；index.ts 是服务端全量出口（API 路由用）。
 
 import type { DimensionDefinition } from './core/schema';
+import { RUN_DIMENSIONS, SCORE_GROUPS, scoreGroupName, type ScoreGroupId } from './run/definitions';
 import { d1Completion } from './d1-completion/definition';
 import { d2Trust } from './d2-trust/definition';
 import { d3Quality } from './d3-quality/definition';
@@ -28,6 +29,9 @@ export const BUILTIN_DIMENSIONS: DimensionDefinition[] = [
   d6Autonomy,
 ];
 
+export { RUN_DIMENSIONS, SCORE_GROUPS, scoreGroupName };
+export type { ScoreGroupId };
+
 export type { DimensionDefinition, ScoreItemSchema, Band, DimensionRole, AggregationPolicy, ThreeStateRule } from './core/schema';
-export type { Scorecard, DimensionResult, SubItemResult, Evidence } from './core/types';
+export type { Scorecard, DimensionResult, SubItemResult, Evidence, ScoreSubject } from './core/types';
 export type { UserDimensionFile } from './user/loader';

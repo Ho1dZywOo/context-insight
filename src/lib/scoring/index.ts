@@ -11,14 +11,19 @@
 
 export type { DimensionDefinition, ScoreItemSchema, Band, DimensionRole, AggregationPolicy, ThreeStateRule } from './core/schema';
 export type { AssembledInput, Measures, WireSummary, WorkflowDeclaration, RedactionEvent, LlmClient, ScoreToolCall, ScoreTurn } from './core/assembler/types';
-export type { Scorecard, DimensionResult, SubItemResult, Evidence } from './core/types';
-export { SCORECARD_SCHEMA } from './core/types';
+export type { Scorecard, DimensionResult, SubItemResult, Evidence, ScoreSubject } from './core/types';
+export { SCORECARD_SCHEMA, LEGACY_SCORECARD_SCHEMA } from './core/types';
+export { normalizeCard } from './core/store';
 export { runScorecard, SCORER_VERSION, type RunScorecardOptions } from './core/runner';
 export { getDerivedScorecard, deriveForUi, type DerivedScorecard } from './core/scorecard-read';
 export { buildScoreExport, SCORE_EXPORT_SCHEMA, type ScoreExportFile, type ScoreExportMember, type ScoreExportMemberInput, type ScoreExportRunMeta, type ScoreExportSource } from './core/score-export';
 export { scorecardStore, FileScorecardStore, type ScorecardStore, type BaselineFilter } from './core/store';
 export { loadRegistry, type Registry } from './registry';
-export { BUILTIN_DIMENSIONS } from './definitions';
+export { BUILTIN_DIMENSIONS, RUN_DIMENSIONS, SCORE_GROUPS, scoreGroupName } from './definitions';
+export { runRunScorecard, getDerivedRunScorecard, deriveForRunUi, RUN_SCORER_VERSION, type RunRunScorecardResult } from './run/runner';
+export { assembleRunInput } from './run/assemble';
+export { loadRunRegistry, type RunRegistry } from './run/registry';
+export type { RunAssembledInput, RunTiming, NodeFacts, SessionFacts } from './run/types';
 export { aggregateCard, aggregateDimension, deriveItemScores, itemEffScoreOf, isNaReviewGap, VETO_VERDICTS } from './core/aggregator';
 export { isValidBaseline, positionScore, gradeOf, lookupMetric, displayBaselineValue, type BaselineFile, type BaselineMetric, type BaselineGrade } from './core/baseline/service';
 export { loadSessionBaseline, writeSessionBaseline, ratioScore, ratioGrade, isValidSessionBaseline, sessionBaselinesDir, type SessionBaselineFile } from './core/baseline/session-baseline';

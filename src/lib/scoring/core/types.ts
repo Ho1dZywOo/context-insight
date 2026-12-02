@@ -7,14 +7,32 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 // 评分卡类型（角色④产出）：列表结构，不写死维度——新维度 = dimensions 多一个元素。
+// 评分对象（subject）是一等概念：会话卡与 run 卡同一张卡结构，差别只在对象种类、
+// 装配器备的料和维度定义集；聚合器 / 存储 / 呈现对两者一视同仁。
 
 import type { DimensionRole } from './schema';
 
-export const SCORECARD_SCHEMA = 'workflow-scorecard@2' as const;
+export const SCORECARD_SCHEMA = 'workflow-scorecard@3' as const;
+/** 上一代卡（只有 sessionId、隐含会话对象）：读时归一为 subject = session，盘上文件不动 */
+export const LEGACY_SCORECARD_SCHEMA = 'workflow-scorecard@2' as const;
+
+/** 评分对象：session 的 id 是 Prisma 行 id（不是 taskId），run 的 id 是 runId */
+export type ScoreSubject =
+  | { kind: 'session'; id: string }
+  | { kind: 'run'; id: string };
+
+export type ScoreSubjectKind = ScoreSubject['kind'];
 
 export interface Evidence {
+  /** 会话证据：轮次序号（1-based） */
   turnIndex: number | null;
   label: string;
+  /** run 证据：指向节点实例（图视图定位键 + 节点 id + 代际） */
+  node?: { key: string; nodeId: string; generation: number };
+  /** run 证据：节点内的第几次尝试（按尝试归因的子项才有） */
+  attempt?: number;
+  /** run 证据：指向成员会话（taskId；成员级归因的子项用，点击切到该成员） */
+  member?: string;
   quote?: string;
   /** 疑似点人工复核结果：problem = 确认有问题（扣分），fine = 确认没问题（出疑似池） */
   adj?: 'problem' | 'fine';
@@ -65,7 +83,8 @@ export interface DimensionResult {
 
 export interface Scorecard {
   schemaVersion: typeof SCORECARD_SCHEMA;
-  sessionId: string;
+  subject: ScoreSubject;
+  /** 会话卡 = 任务分类；run 卡恒 'unknown'（run 级任务分类尚未定义，不借用成员口径） */
   taskType: 'operator' | 'general' | 'unknown';
   computedAt: string;
   /** 截断 → aborted：整卡出局，不写盘、不进基线语料 */
@@ -92,7 +111,8 @@ export interface Scorecard {
     completedAt: string;
     durationMs?: number;
   } | null;
-  /** 概要：会话身份信息（模型/工具/版本等）——不参与任何评分，跨 session 对比时的参考上下文 */
+  /** 概要：对象身份信息（模型/工具/版本等）——不参与任何评分，跨对象对比时的参考上下文；
+   *  run 卡 = 全部成员会话的并集（模型/工具）与合计（轮次/token） */
   context?: {
     models: string[];
     tools: string[];

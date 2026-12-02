@@ -18,7 +18,7 @@ import { execSync } from 'node:child_process';
 import { NextRequest } from 'next/server';
 import { PrismaClient } from '@prisma/client';
 import { makeBareLake } from '../../ut/lake_viewer/helpers/makeLake';
-import type { Scorecard } from '../../../src/lib/scoring';
+import { SCORECARD_SCHEMA, type Scorecard } from '../../../src/lib/scoring';
 import { seedLakeConfig, switchLakeConfig } from '../../helpers/lake-env';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-viewer-notes-'));
@@ -55,8 +55,8 @@ beforeAll(async () => {
     select: { id: true },
   });
   const card: Scorecard = {
-    schemaVersion: 'workflow-scorecard@2',
-    sessionId: row.id,
+    schemaVersion: SCORECARD_SCHEMA,
+    subject: { kind: 'session', id: row.id },
     taskType: 'operator',
     computedAt: '2026-09-16T09:00:00+08:00',
     status: 'completed',
@@ -148,7 +148,7 @@ describe('notes api（本地 bare 湖 + 真测试库评分卡）', () => {
     const { scorecardStore } = await import('../../../src/lib/scoring');
     const { prisma } = await import('../../../src/lib/db');
     const session = await prisma.session.findFirst({ where: { taskId: 'ele-note0001' }, select: { id: true } });
-    const stored = await scorecardStore().get(session!.id);
+    const stored = await scorecardStore().get({ kind: 'session', id: session!.id });
     await scorecardStore().put({ ...stored!, framework: { ...stored!.framework, totalScore: 0.42 } });
     const res = await POST(notesReq('ele-note0001', { kind: 'scorecard' }));
     expect(res.status).toBe(200);

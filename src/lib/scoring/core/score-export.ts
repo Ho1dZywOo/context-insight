@@ -8,16 +8,18 @@
 
 // Score 评测数据导出（issue #116：数据用于自循环演进 RSI）：单一 JSON 文件，
 // 三层可回溯——
-// ① 分数层：每成员完整评分卡（workflow-scorecard@2 原样内嵌不重造——分
-//   数/判定/原始值/证据 turnIndex 都在卡里）；
+// ① 分数层：run 级评分卡（runScorecard，solo / 无图 run 为 null）+ 每成员完整
+//   评分卡（workflow-scorecard@3 原样内嵌不重造——分数/判定/原始值/证据都在
+//   卡里）；
 // ② 匹配关系层：维度定义快照（维度↔子项↔权重↔聚合策略，含 profile 覆
 //   盖与 D7 用户维——导出即当时生效口径，RSI 侧无需读码即可解释分数）；
 // ③ 溯源层：insight/scorer 版本、profile、时刻、run·成员身份（跨 run
 //   对比的口径可比性）。
 // 消费入口两份一源：页面按钮与 API GET 同款载荷（RSI 管线 curl 直拉）。
 // GET 语义 = 读最新缓存卡（无则现算确定性层）——幂等只读；要新卡先 POST
-// scorecard 重算。summary 是派生便利聚合（无权重统计），不是 run 级融合
-// 评分（融合仍是后续版本议题）。缺卡成员带 error 照实导出，不炸整包。
+// scorecard 重算。summary 是成员分数的派生便利聚合（无权重统计）；run 级
+// 评分在 runScorecard（八维 / 三组，清单 + 成员会话的确定性函数）。缺卡成员带
+// error 照实导出，不炸整包。
 
 import type { PrismaClient } from '@prisma/client';
 import { VERSION as INSIGHT_VERSION } from '@/lib/version';
@@ -70,6 +72,10 @@ export interface ScoreExportFile {
   run: ScoreExportRunMeta;
   /** 匹配关系·静态半边：生效口径的维度定义快照（定义是数据，可整体序列化） */
   dimensions: DimensionDefinition[];
+  /** run 级评分卡（UI 同款派生形态；solo / 无图 run 为 null） */
+  runScorecard: Scorecard | null;
+  /** run 级维度定义快照 */
+  runDimensions: DimensionDefinition[];
   /** 分数层·动态半边：每成员完整评分卡（UI 同款派生形态） */
   members: ScoreExportMember[];
   /** 便利聚合（派生只读，无权重统计——不是融合评分） */
@@ -91,6 +97,12 @@ export interface ScoreExportMemberInput {
   label?: string | null;
 }
 
+export interface ScoreExportRunInput {
+  /** null = run 级评分不适用（solo / 无图 run） */
+  scorecard: Scorecard | null;
+  dimensions: DimensionDefinition[];
+}
+
 /** run 全员评分导出组装（域服务）：成员并行取派生卡（registry 单次加载全
  * 员复用），缺卡成员带 error 不炸整包；聚合层从成员卡现算（单一源，不引
  * 入第二套分数口径）。 */
@@ -98,6 +110,7 @@ export async function buildScoreExport(
   run: Omit<ScoreExportRunMeta, 'memberCount'>,
   members: ScoreExportMemberInput[],
   prisma: PrismaClient,
+  runScore: ScoreExportRunInput,
 ): Promise<ScoreExportFile> {
   const registry = await loadRegistry();
   const entries: ScoreExportMember[] = await mapBounded(members, SCORE_EXPORT_CONCURRENCY, async m => {
@@ -148,6 +161,8 @@ export async function buildScoreExport(
     },
     run: { ...run, memberCount: members.length },
     dimensions: registry.defs,
+    runScorecard: runScore.scorecard,
+    runDimensions: runScore.dimensions,
     members: entries,
     summary: { memberTotals, dimensionMeans },
   };

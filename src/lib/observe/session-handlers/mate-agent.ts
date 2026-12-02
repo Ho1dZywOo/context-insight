@@ -88,8 +88,8 @@ export async function POST(request: NextRequest) {
           return;
         }
 
-        // 合并：规则层（代码）+ LLM 项（mate）；sessionId 用评分会话的（同 sid 双记录下与 LLM 卡同位）
-        const card = mergeMateCard(ruleCard, parsed!, registry.defs, { sessionId: ruleCard.sessionId },
+        // 合并：规则层（代码）+ LLM 项（mate）；评分对象沿规则卡的（同 sid 双记录下与 LLM 卡同位）
+        const card = mergeMateCard(ruleCard, parsed!, registry.defs, {},
           { reviewer: 'mate', tool, completedAt: new Date().toISOString(), durationMs });
 
         // 与 LLM 卡同一位置落盘

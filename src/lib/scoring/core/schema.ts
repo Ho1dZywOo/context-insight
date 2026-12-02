@@ -21,7 +21,7 @@ export interface Band {
 
 export interface ScoreItemSchema {
   id: string;             // 'D1.verifiedRun' / 'D3.correctness' / D7 用 'D7.<name>'
-  dimension: string;      // 'D1' ~ 'D6'，D7 为 'D7'
+  dimension: string;      // 所属维度 id（'D1' ~ 'D6' / 'D7' / 'R1' ~ 'R8'）
   name: string;           // 展示名
   scorerKind: ScorerKind;
   /** 诊断项：出现在评分卡上但不参与维度聚合（如 D4 浪费归因只解释不扣分） */
@@ -48,7 +48,7 @@ export interface ThreeStateRule {
 }
 
 export interface DimensionDefinition {
-  id: string;             // 'D1' ~ 'D6'，D7 为 'D7'
+  id: string;             // 会话卡 'D1' ~ 'D6'（D7 用户自定义）；run 卡 'R1' ~ 'R8'
   name: string;           // '完成度'
   english: string;        // 'Completion'
   role: DimensionRole;
@@ -56,6 +56,8 @@ export interface DimensionDefinition {
   includeInTotal?: boolean;
   /** 加权维在总分里的权重（四维权重待校准，记进评分卡 weightsUsed） */
   weightInTotal?: number;
+  /** 所属分组（呈现层顶层按组汇总；组名查 SCORE_GROUPS）。会话六维不分组（隐藏为 null） */
+  group?: string;
   /** 维度级聚合策略（子项聚合之上；three-state 用于否决维出判定） */
   aggregation: AggregationPolicy;
   items: ScoreItemSchema[];

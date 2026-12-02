@@ -8,9 +8,10 @@
 
 'use client';
 
-// 评分卡 v2（六维评价体系）：维度卡是通用组件——不认识具体维度，
-// 遍历 dimensions 列表按角色出组件，D7 用户自定义维度自动有完整呈现。
-// 三态结论 + 逐项明细（公式/证据 §N 可跳回会话），不出伪精确数字。
+// 评分卡 v2（六维评价体系）：会话卡的页级编排——取卡 / 重算 / 评审 / 基线 /
+// 配置入口 + 总分横幅 + 雷达图；维度卡与子项行是通用件（dimension-card.tsx，
+// run 八维卡共用），遍历 dimensions 按角色出组件，D7 用户自定义维度自动有完整
+// 呈现。三态结论 + 逐项明细（公式/证据 §N 可跳回会话），不出伪精确数字。
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -27,89 +28,13 @@ import type { DimensionResult, Evidence, Scorecard, SubItemResult } from '@/lib/
 import { isNaReviewGap } from '@/lib/scoring/core/aggregator';
 import { VERDICT_TEXT as SHARED_VERDICT_TEXT } from '@/lib/scoring/core/verdict-text';
 import { ScoringCriteria } from '@/components/scoring/ScoringCriteria';
+import { DimensionCard, HudStyles, ScoreBar, bandHex } from '@/components/scoring/dimension-card';
 import { UserDimensionManager } from '@/components/scoring/UserDimensionManager';
 import { ProfileManager } from '@/components/scoring/ProfileManager';
 import { BenchReportDialog } from '@/components/scoring/BenchReportDialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DimensionRadar } from '@/components/scoring/DimensionRadar';
 
-/** 分数/判定 → 档位色（十六进制；光晕、角标、进度条同一来源，与雷达图同色） */
-function bandHex(score: number | null | undefined, verdict?: string | null): string {
-  if (verdict === '未完成' || verdict === 'violation') return '#ef4444';
-  if (verdict === 'suspected') return '#f97316';
-  if (verdict === '完成' || verdict === 'clean') return '#10b981';
-  if (score == null) return '#94a3b8';
-  if (score >= 0.8) return '#10b981';
-  if (score >= 0.6) return '#3b82f6';
-  if (score >= 0.4) return '#f97316';
-  return '#ef4444';
-}
-
-/** 评分卡视觉语言：数据芯片 / 分数色光晕 / 维度卡悬浮。
-    亮色克制、暗色发光（.dark 由 globals.css @custom-variant 定义） */
-function HudStyles() {
-  return (
-    <style>{`
-      .hud-chip {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 10px; letter-spacing: .02em; white-space: nowrap;
-        border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-        background: color-mix(in srgb, currentColor 6%, transparent);
-        border-radius: 4px; padding: 2px 8px;
-      }
-      .dim-card { transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
-      .dim-card:hover {
-        border-color: color-mix(in srgb, var(--acc) 45%, transparent);
-        box-shadow: 0 0 0 1px color-mix(in srgb, var(--acc) 18%, transparent), 0 4px 18px -6px color-mix(in srgb, var(--acc) 35%, transparent);
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        .dim-card:hover { transform: translateY(-1px); }
-      }
-      .dark .num-glow { text-shadow: 0 0 16px currentColor, 0 0 44px color-mix(in srgb, currentColor 30%, transparent); }
-      .score-glow { filter: drop-shadow(0 0 4px color-mix(in srgb, currentColor 55%, transparent)); }
-    `}</style>
-  );
-}
-
-function ScoreBar({ score }: { score: number | null | undefined }) {
-  const pct = score == null ? 0 : Math.max(0, Math.min(1, score)) * 100;
-  const color = bandHex(score);
-  const w = pct * 1.2;
-  return (
-    <svg width="120" height="8" className="shrink-0" aria-hidden>
-      <rect x="0" y="0" width="120" height="8" rx="4" fill="currentColor" className="text-muted/30" />
-      <g className="score-glow" style={{ color }}>
-        <rect x="0" y="0" width={w} height="8" rx="4" fill={color} />
-        {w > 6 && <rect x={w - 3} y="0" width="3" height="8" rx="1.5" fill="#ffffff" opacity="0.55" />}
-      </g>
-    </svg>
-  );
-}
-
-const VERDICT_VARIANT: Record<string, 'green' | 'red' | 'yellow' | 'gray' | undefined> = {
-  完成: 'green', 未完成: 'red', 无法判定: 'gray',
-  violation: 'red', suspected: 'yellow', clean: 'green',
-  pass: 'green', fail: 'red',
-  normal: 'green', error: 'red', truncated: 'yellow', unknown: 'gray',
-  completed: 'green', incomplete: 'red',
-  high: 'green', mid: 'yellow', low: 'red',
-  none: 'gray',
-};
-// verdict 文案：共享权威源（与 judge 证据标签同源）。D2 违规按次扣分不归零维、
-// 更不否决总分——不再标「（否决）」；否决语义只属于 D1 维级横幅
-const VERDICT_TEXT: Record<string, string> = { ...SHARED_VERDICT_TEXT };
-
-function VerdictBadge({ verdict }: { verdict?: string }) {
-  if (!verdict) return null;
-  return <Badge variant={VERDICT_VARIANT[verdict] ?? 'secondary'}>{VERDICT_TEXT[verdict] ?? verdict}</Badge>;
-}
-
-function formatValue(item: SubItemResult): string {
-  if (item.value == null) return '—';
-  if (item.unit === 'ratio' && typeof item.value === 'number') return `${Math.round(item.value * 100)}%`;
-  if (item.unit === 'ms' && typeof item.value === 'number') return `${(item.value / 1000).toFixed(1)}s`;
-  return String(item.value);
-}
 
 /** 评审工具类型：llm（带判卷模型）/ mate（带 claude·opencode）；无盖章 = 确定性层已评完、LLM 层未执行（语义项全部无法评判） */
 function reviewerLabel(review: Scorecard['review']): string {
@@ -177,239 +102,6 @@ export function totalFormulaOf(card: Scorecard): string {
   return `${calc} → ${Math.round(weighted * 100)} × 覆盖度 ${Math.round(cov * 100)}% = ${Math.round(card.framework.totalScore * 100)}`;
 }
 
-/** 子项行三个数字的口径说明（数值 / 得分/满分 / 维内占比，悬停可见） */
-const SCORE_NUMBERS_NOTE = [
-  '行内数字的口径：',
-  '① 数值 —— 该子项自己的原始统计刻度（次数 / 比值 / 耗时 / 0-10 档位分等），只描述事实',
-  '② N/100 —— 得分/满分：按维度聚合口径折算成 0-100（数值分直取、判定型按三态折算：无发现/达标 100、疑似 80、违规 0，扣分制按费率算），维度分由它加权而来',
-  '③ 维内 N% —— 该子项在维度总分里的权重（只有加权维的计分子项有；按次扣分/组合判定维没有逐项权重）',
-].join('\n');
-
-function SubItemRow({ taskId, item, onJumpToTurn, onAdjudicate, adjBusy }: {
-  taskId: string;
-  item: SubItemResult;
-  onJumpToTurn?: (turnIndex: number) => void;
-  onAdjudicate?: (itemId: string, e: Evidence, confirmed: 'problem' | 'fine') => void;
-  adjBusy?: boolean;
-}) {
-  // 数值与得分同值（含 0-10 分制/比率只是刻度差异）→ 只出得分芯片，不出两个一样的数
-  const redundantValue = typeof item.value === 'number' && item.effScore != null
-    && (item.value === item.effScore
-      || (item.unit === 'score/10' && Math.round(item.effScore * 10) === item.value)
-      || (item.unit === 'ratio' && Math.round(item.effScore * 100) === Math.round(item.value * 100)));
-  // 对比分与得分同值（D4 基线比值项：得分即对比位置分）→ 并入得分芯片，不再单出「对比分 N」
-  const baselineDup = item.baselineScore != null && item.effScore != null
-    && Math.round(item.baselineScore * 100) === Math.round(item.effScore * 100);
-  return (
-    <details className="group rounded px-1.5 hover:bg-accent/25 transition-colors">
-      <summary className="cursor-pointer select-none py-1 text-xs flex items-center gap-1.5 flex-wrap">
-          <span className="font-mono text-muted-foreground shrink-0">{item.itemId}</span>
-          <span className="font-medium">{item.label}</span>
-          {item.status === 'ok' && !redundantValue && (
-            <span className="font-mono tabular-nums" title={SCORE_NUMBERS_NOTE}>数值 {formatValue(item)}</span>
-          )}
-          {item.baselineScore != null && !baselineDup && (
-            <span className="text-[10px] text-muted-foreground font-mono">对比分 {Math.round(item.baselineScore * 100)}</span>
-          )}
-          {item.verdict && <span className="text-[10px] text-muted-foreground font-mono">{VERDICT_TEXT[item.verdict] ?? item.verdict}</span>}
-          {item.effScore != null && (
-            <span
-              className="font-mono tabular-nums font-medium shrink-0"
-              style={{ color: bandHex(item.effScore) }}
-              title={SCORE_NUMBERS_NOTE}
-            >
-              {Math.round(item.effScore * 100)}/100
-            </span>
-          )}
-          {item.weightInDim != null && (
-            <span className="text-[10px] text-muted-foreground font-mono shrink-0" title={SCORE_NUMBERS_NOTE}>
-              维内 {Math.round(item.weightInDim * 100)}%
-            </span>
-          )}
-          {item.adjState === 'pending' && <Badge variant="yellow" className="px-1.5 py-0 text-[10px]" title="疑似先不扣分：逐点确认有问题才扣">疑似待确认</Badge>}
-          {item.adjState === 'problem' && <Badge variant="red" className="px-1.5 py-0 text-[10px]">已确认有问题</Badge>}
-          {item.adjState === 'fine' && <Badge variant="green" className="px-1.5 py-0 text-[10px]">人工复核通过</Badge>}
-          {item.status === 'not-applicable' && (
-            isNaReviewGap(item)
-              ? <Badge variant="orange" title="未评判：评审没跑（未开启 LLM 评审 / Mate 未给出子项）——跑一次 Mate/LLM 评审即出分；拉低覆盖度">未评判</Badge>
-              : <Badge variant="gray" title="无法评判：材料客观缺失（如缺少测试运行/wire 报文），是确定性层评过的结论——不扣分、不拉低覆盖度">无法评判</Badge>
-          )}
-          {item.status === 'error' && <Badge variant="red">错误</Badge>}
-        </summary>
-        <div className="mb-1.5 mt-1 space-y-2 rounded bg-muted/40 border border-border/60 px-2.5 py-2">
-          {item.formula && (
-            <div className="rounded bg-muted/50 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed break-all">{item.formula}</div>
-          )}
-          {item.attribution && item.attribution.length > 0 && (
-            <div className="space-y-1">
-              {item.attribution.map((a, i) => (
-                <div key={i} className="flex items-center gap-2 text-[11px]">
-                  <span className="truncate flex-1">{a.label}</span>
-                  <span className="font-mono tabular-nums text-muted-foreground shrink-0">
-                    {a.tokens != null ? `≈${a.tokens.toLocaleString()} tk` : ''}{a.pct != null ? ` · ${Math.round(a.pct * 100)}%` : ''}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-          {item.evidence.length > 0 && !item.adjState && (() => {
-            const chipOf = (e: Evidence, i: number) => {
-              const chipClass = 'inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-accent/40 transition-colors';
-              const markClass = e.impact === 'bad'
-                ? 'text-red-600 dark:text-red-400 font-mono'
-                : e.impact === 'good'
-                  ? 'text-green-600 dark:text-green-400 font-mono'
-                  : 'text-blue-600 dark:text-blue-400 font-mono';
-              const inner = (
-                <>
-                  <span className={markClass}>{e.turnIndex != null ? `§${e.turnIndex}` : '§'}</span>
-                  <span className="text-muted-foreground truncate max-w-[420px]">{e.label}</span>
-                </>
-              );
-              // 页内跳转（session 页内嵌时零刷新）；独立页退化为带 errorTurn 的深链
-              if (onJumpToTurn && e.turnIndex != null) {
-                return (
-                  <span key={i} role="button" tabIndex={0} onClick={() => onJumpToTurn(e.turnIndex!)} title={`${e.label}（跳转会话 §${e.turnIndex}）`} className={`${chipClass} cursor-pointer`}>
-                    {inner}
-                  </span>
-                );
-              }
-              return (
-                <Link
-                  key={i}
-                  href={`/run/solo:${encodeURIComponent(taskId)}?tab=turns`}
-                  title={e.label ? `${e.label}（点击跳转工作台 Turns）` : '跳转工作台'}
-                  className={chipClass}
-                >
-                  {inner}
-                </Link>
-              );
-            };
-            // 优缺点混排易误读（一眼全像问题）：带倾向标注时分组——问题在前、做得好在后；无标注保持平铺
-            const bad = item.evidence.filter(e => e.impact === 'bad');
-            const good = item.evidence.filter(e => e.impact === 'good');
-            const neutral = item.evidence.filter(e => !e.impact);
-            if (bad.length === 0 && good.length === 0) {
-              return <div className="flex flex-wrap gap-1.5">{item.evidence.map(chipOf)}</div>;
-            }
-            return (
-              <div className="space-y-1">
-                {bad.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-[10px] text-red-600 dark:text-red-400">问题（扣分依据）：</p>
-                    <div className="flex flex-wrap gap-1.5">{bad.map(chipOf)}</div>
-                  </div>
-                )}
-                {neutral.length > 0 && <div className="flex flex-wrap gap-1.5">{neutral.map(chipOf)}</div>}
-                {good.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-[10px] text-green-600 dark:text-green-400">做得好（加分依据）：</p>
-                    <div className="flex flex-wrap gap-1.5">{good.map(chipOf)}</div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-          {item.note && <p className="text-[11px] text-muted-foreground">{item.note}</p>}
-          {item.adjState && (
-            <div className="space-y-1">
-              <p className="text-[10px] text-muted-foreground">疑似点人工复核（有问题才扣分，确认后从疑似中去掉）：</p>
-              {item.evidence.map((e, i) => (
-                <div key={i} className="flex items-center gap-1.5 text-[11px]">
-                  {onJumpToTurn && e.turnIndex != null ? (
-                    <span role="button" tabIndex={0} onClick={() => onJumpToTurn(e.turnIndex!)} title={`跳转会话 §${e.turnIndex}`} className="font-mono text-blue-600 dark:text-blue-400 shrink-0 cursor-pointer">{e.turnIndex != null ? `§${e.turnIndex}` : '§'}</span>
-                  ) : (
-                    <span className="font-mono text-blue-600 dark:text-blue-400 shrink-0">{e.turnIndex != null ? `§${e.turnIndex}` : '§'}</span>
-                  )}
-                  <span className="flex-1 truncate text-muted-foreground" title={e.label}>{e.label}</span>
-                  {e.adj ? (
-                    <Badge variant={e.adj === 'problem' ? 'red' : 'green'} className="px-1.5 py-0 text-[10px] shrink-0">{e.adj === 'problem' ? '有问题' : '没问题'}</Badge>
-                  ) : (
-                    <>
-                      <Button variant="outline" size="sm" className="h-5 px-1.5 text-[10px] shrink-0" disabled={adjBusy} onClick={() => onAdjudicate?.(item.itemId, e, 'problem')}>有问题</Button>
-                      <Button variant="outline" size="sm" className="h-5 px-1.5 text-[10px] shrink-0" disabled={adjBusy} onClick={() => onAdjudicate?.(item.itemId, e, 'fine')}>没问题</Button>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-          {item.error && <p className="text-[11px] text-red-500">{item.error.message}</p>}
-        </div>
-      </details>
-  );
-}
-
-function DimensionCard({ taskId, dim, onJumpToTurn, onAdjudicate, adjBusy }: {
-  taskId: string;
-  dim: DimensionResult;
-  onJumpToTurn?: (turnIndex: number) => void;
-  onAdjudicate?: (itemId: string, e: Evidence, confirmed: 'problem' | 'fine') => void;
-  adjBusy?: boolean;
-}) {
-  const na = dim.status === 'not-applicable';
-  const acc = bandHex(dim.score, dim.verdict);
-  return (
-    <Card
-      size="sm"
-      className={`@container dim-card relative overflow-hidden ${na ? 'opacity-80' : ''}`}
-      style={{ '--acc': acc } as React.CSSProperties}
-    >
-      <span aria-hidden className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-full" style={{ background: acc, boxShadow: `0 0 8px ${acc}66` }} />
-      <CardHeader className="py-2.5">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="font-mono text-xs text-muted-foreground">{dim.dimensionId}</span>
-          <CardTitle className="text-sm">{dim.name}</CardTitle>
-          {dim.custom && <Badge variant="purple" className="px-1.5 py-0 text-[10px]">自定义</Badge>}
-          {dim.role === 'veto' && <Badge variant="orange" className="px-1.5 py-0 text-[10px]">否决维</Badge>}
-          {dim.verdict && <VerdictBadge verdict={dim.verdict} />}
-          {typeof dim.score === 'number' && (
-            <span className="num-glow font-mono text-sm tabular-nums" style={{ color: acc }}>
-              {Math.round(dim.score * 100)}
-            </span>
-          )}
-          {!dim.verdict && typeof dim.score !== 'number' && <span className="font-mono text-sm">{na ? '无法评判' : '—'}</span>}
-          {dim.score != null && <ScoreBar score={dim.score} />}
-          {dim.disclose && <span className="text-[11px] text-orange-600 dark:text-orange-400">{dim.disclose}</span>}
-        </div>
-      </CardHeader>
-      <CardContent className="px-2.5 pb-2.5 space-y-1">
-        {/* 密度：有效项两列（容器查询——按卡片自身宽决定，三列布局的窄卡不再硬挤两列）；不适用项折叠成一行（"这维为什么缺信息"一行说清，不逐项占行） */}
-        <div className="grid gap-x-4 gap-y-0 @[520px]:grid-cols-2">
-          {dim.items.filter(i => i.status !== 'not-applicable').map(item => <SubItemRow key={item.itemId} taskId={taskId} item={item} onJumpToTurn={onJumpToTurn} onAdjudicate={onAdjudicate} adjBusy={adjBusy} />)}
-        </div>
-        {(() => {
-          const skipped = dim.items.filter(i => i.status === 'not-applicable');
-          if (skipped.length === 0) return null;
-          const gaps = skipped.filter(i => isNaReviewGap(i));
-          const absent = skipped.filter(i => !isNaReviewGap(i));
-          return (
-            <details className="rounded px-1.5 hover:bg-accent/25 transition-colors">
-              <summary className="cursor-pointer select-none py-1 text-[11px] text-muted-foreground flex items-center gap-1.5 flex-wrap">
-                {gaps.length > 0 && (
-                  <span className="font-medium text-orange-600 dark:text-orange-400" title="未评判：评审没跑——跑一次 Mate/LLM 评审即出分；拉低覆盖度">未评判 ×{gaps.length}</span>
-                )}
-                {absent.length > 0 && (
-                  <span className="font-medium" title="无法评判：材料客观缺失（如缺少测试运行/wire 报文），是评过的结论——不扣分、不拉低覆盖度">无法评判 ×{absent.length}</span>
-                )}
-                <span className="opacity-70">{skipped.map(i => i.label).join(' · ')}</span>
-              </summary>
-              <div className="mb-1.5 mt-1 space-y-1 rounded bg-muted/40 border border-border/60 px-2.5 py-2">
-                {skipped.map(item => (
-                  <div key={item.itemId} className="text-[11px] flex items-baseline gap-1.5 flex-wrap">
-                    <span className={`font-mono shrink-0 ${isNaReviewGap(item) ? 'text-orange-500' : 'text-muted-foreground'}`}>{item.itemId}</span>
-                    <span className="font-medium">{item.label}</span>
-                    {item.note && <span className="text-muted-foreground">{item.note}</span>}
-                  </div>
-                ))}
-              </div>
-            </details>
-          );
-        })()}
-      </CardContent>
-    </Card>
-  );
-}
 
 export function TrajectoryScoring({ taskId, framework, embedded = false, onJumpToTurn, urlFor }: { taskId: string; framework?: string; embedded?: boolean; onJumpToTurn?: (turnIndex: number) => void; urlFor?: ViewUrlFor }) {
   // 宿主能力门控：离线导出档案只读（评审/重算/上报/基线/配置全隐藏）
@@ -892,7 +584,7 @@ export function TrajectoryScoring({ taskId, framework, embedded = false, onJumpT
                 </div>
                 {[colA, colB].map((col, ci) => (
                   <div key={ci} className="grid gap-3 min-w-0">
-                    {col.map(dim => <DimensionCard key={dim.dimensionId} taskId={taskId} dim={dim} onJumpToTurn={onJumpToTurn} onAdjudicate={(iid, e, c) => void adjudicate(iid, e, c)} adjBusy={adjBusy} />)}
+                    {col.map(dim => <DimensionCard key={dim.dimensionId} taskId={taskId} dim={dim} onEvidence={onJumpToTurn ? e => { if (e.turnIndex != null) onJumpToTurn(e.turnIndex); } : undefined} onAdjudicate={(iid, e, c) => void adjudicate(iid, e, c)} adjBusy={adjBusy} />)}
                   </div>
                 ))}
               </div>

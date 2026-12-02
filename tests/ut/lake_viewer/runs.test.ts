@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
-import type { Scorecard } from '../../../src/lib/scoring';
+import { SCORECARD_SCHEMA, type Scorecard } from '../../../src/lib/scoring';
 import { makeBareLake } from './helpers/makeLake';
 import { seedLakeConfig, switchLakeConfig } from '../../helpers/lake-env';
 
@@ -162,8 +162,8 @@ beforeAll(async () => {
         ];
     const total = s.taskId === 'ele-aaaa1111' ? 82.5 : s.taskId === 'ele-base9999' ? 70 : 61.2;
     const card: Scorecard = {
-      schemaVersion: 'workflow-scorecard@2',
-      sessionId: row.id,
+      schemaVersion: SCORECARD_SCHEMA,
+      subject: { kind: 'session', id: row.id },
       taskType: 'operator',
       computedAt: '2026-09-10T08:00:00Z',
       status: 'completed',

@@ -39,7 +39,7 @@ export const POST = withRouteLog('observe/session/scorecard/adjudicate', async (
     return NextResponse.json({ error: 'Session not found' }, { status: 404 });
   }
 
-  const card = await scorecardStore().get(session.id);
+  const card = await scorecardStore().get({ kind: 'session', id: session.id });
   if (!card) {
     return NextResponse.json({ error: '还没有评分卡——先计算/评审出卡再确认' }, { status: 404 });
   }

@@ -151,7 +151,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
     await importFixture(SID, writeFixture(SID, MAIN_LINES));
     const card = await runDet(SID);
     expect(card).not.toBeNull();
-    expect(card!.schemaVersion).toBe('workflow-scorecard@2');
+    expect(card!.schemaVersion).toBe('workflow-scorecard@3');
     expect(card!.status).toBe('completed');
     // 概要：会话身份信息齐备，不参与评分（对比参考）
     expect(card!.context).toBeDefined();
@@ -312,8 +312,9 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
   it('评分卡落盘（data/scorecards 缓存定位）；重算归档', async () => {
     await runDet(SID);
     const session = await prisma.session.findFirst({ where: { taskId: SID } });
-    const cached = await store.get(session!.id);
-    expect(cached?.schemaVersion).toBe('workflow-scorecard@2');
+    const cached = await store.get({ kind: 'session', id: session!.id });
+    expect(cached?.schemaVersion).toBe('workflow-scorecard@3');
+    expect(cached?.subject).toEqual({ kind: 'session', id: session!.id });
     await runDet(SID);
     const archived = await fs.promises.readdir(path.join(STORE_DIR, 'archive', session!.id));
     expect(archived.length).toBeGreaterThan(0);
@@ -326,7 +327,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
     expect(card!.abortReason).toBe('truncated');
     expect(card!.dimensions).toEqual([]);
     const session = await prisma.session.findFirst({ where: { taskId: SID_TRUNCATED } });
-    expect(await store.get(session!.id)).toBeNull();
+    expect(await store.get({ kind: 'session', id: session!.id })).toBeNull();
   });
 
   it('opencode-proxy 截断（x_lake.data.stopReason=length）→ 整卡中止', async () => {

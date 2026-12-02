@@ -44,7 +44,7 @@ export async function getDerivedScorecard(
   });
   if (!session) return null;
   const registry = opts.registry ?? (await loadRegistry());
-  const cached = await scorecardStore().get(session.id);
+  const cached = await scorecardStore().get({ kind: 'session', id: session.id });
   const card = cached ?? (await runScorecard(taskId, prisma, opts.framework ? { framework: opts.framework } : {}));
   if (!card) return null;
   return { sessionId: session.id, card: await deriveForUi(card, registry) };

@@ -69,7 +69,7 @@ const adjudicatePost = async (body: Record<string, unknown>) => {
 describe('applyAdjudications 跨模板守卫（纯函数）', () => {
   const mkCard = () => ({
     schemaVersion: 2 as const,
-    sessionId: 'profile-guard-unit',
+    subject: { kind: 'session' as const, id: 'profile-guard-unit' },
     taskType: 'general' as const,
     computedAt: '2026-09-29T00:00:00.000Z',
     status: 'completed' as const,

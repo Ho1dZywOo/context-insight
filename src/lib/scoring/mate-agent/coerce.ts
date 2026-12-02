@@ -102,7 +102,7 @@ export function mergeMateCard(
   ruleCard: Scorecard,
   mateParsed: MateAgentParsed,
   defs: DimensionDefinition[],
-  sessionMeta: { sessionId?: string; taskType?: Scorecard['taskType']; context?: Scorecard['context'] },
+  sessionMeta: { taskType?: Scorecard['taskType']; context?: Scorecard['context'] },
   review?: Scorecard['review'],
 ): Scorecard {
   // 截断 → 整卡出局：原样返回不合并（aborted 不落盘由 store 保证，前端按「评价中止」呈现）
@@ -150,7 +150,7 @@ export function mergeMateCard(
   const framework = aggregateCard(dimensions, defs);
   return {
     schemaVersion: SCORECARD_SCHEMA,
-    sessionId: sessionMeta.sessionId ?? ruleCard.sessionId,
+    subject: ruleCard.subject,
     taskType: sessionMeta.taskType ?? ruleCard.taskType,
     computedAt: new Date().toISOString(),
     status: 'completed',

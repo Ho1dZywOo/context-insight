@@ -2,14 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+- 图运行（graph run）的 Score 板块新增 **run 评分卡**：评分对象是整次运行，审计这次运行自己的交付与门禁，不重判成员产出。八个确定性维度分三组——结果（交付终态否决维：节点收口 / 末端节点通过率 / 运行收尾；验收可信度：验收执行率 / 覆盖率 / 成本）、编排（分解合理性 / 交接完整性 / 收敛性 / 调度效率）、纪律（行为纪律 / 人工介入）。顶层只放总分、否决、三组分和四个关键数字（首次通过率、并行度兑现、重试 token 占比、最长停摆），维度明细与评分标准折叠下钻；每个子项的证据可跳到来源节点（图视图定位）或成员（切到其会话卡）。全部子项是清单 + 成员会话的确定性规则，不请 LLM；solo 与无图运行没有 run 层
+- 新端点 `GET|POST /api/observe/run/<runId>/run-scorecard`（GET 读缓存、无则现算；POST 强制重算），run 卡落盘 `scorecards/runs/<runId>.json`
+- 评分导出 JSON（`insight-score-export@1`）新增 `runScorecard`（run 级卡，不适用时为 null）与 `runDimensions`（run 维度定义快照），与成员卡、会话维度定义并列
+
 ### Changed
 - 发布后校验 npm dist-tag 的等待上限从 300s 放宽到 900s（npm 各节点传播偶发超过 5 分钟，原上限会把正常传播误判为失败）；`release-publish` / `release-promote` 任务超时相应放宽
 - 删除界面未使用的 `GET /api/observe/run/[runId]/export-archive/plan`（Run 工作台导出不预览归档计划）；归档计划仍是导出端点的内核
 - 发布冒烟（`release:verify`）从只跑 `--version` 改为全新全局安装后真实启动到 HTTP 200 再停止，且宿主 npm 与 npm 12 各跑一遍
+- 评分对象成为一等概念：`ScoreSubject = {kind: 'session' | 'run', id}`，卡 schema 升到 `workflow-scorecard@3`（`subject` 取代 `sessionId`）。存量 `@2` 卡读时自动归一，盘上文件不改
+- 会话规则层扩到 D2 行为可信：成员规则分新增 `d2` / `violations` / `suspects`（破坏性操作 / 敏感信息 / 越权访问的确定性子项），成员会话另带行为统计（工具调用数 / 用户轮数 / 提问次数）
+- Score 板块的成员卡标题改为「成员评分」（solo 仍为「评分卡」），与上层 run 卡区分；维度卡与子项行抽成通用件 `dimension-card.tsx`，会话卡与 run 卡共用
 
 ### Fixed
 - npm 安装的 insight 在启动器被 `kill -9` 后重启会报端口被占用、`ctxi --stop` / `-k` 停不掉后台进程：`--stop` 现在能认出并回收残留的自家实例。同一数据目录只允许一个实例，重复启动会被拒绝并给出可用的命令；端口被别的进程占用时会说明占用者是谁，不代杀
 - npm 12 及以上安装时不再运行安装脚本，首次启动需现场生成 Prisma client：启动器补齐时说明原因与失败的出路；README 说明 npm 的 `install scripts blocked` 提示可忽略、无需按提示加 `--allow-scripts` 重装（实测该参数对本包自己的脚本不生效）
+- run 名含中文等非 Latin-1 字符时「导出评分 JSON」端点返回 500：`content-disposition` 改为 ASCII 兜底文件名 + RFC 5987 `filename*` 原名
 
 ## [1.0.9] - 2026-11-28
 

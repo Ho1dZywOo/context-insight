@@ -28,7 +28,7 @@ const TASKID = 'busy-guard-t1';
 function mkCard(): Scorecard {
   return {
     schemaVersion: SCORECARD_SCHEMA,
-    sessionId: 's-busy',
+    subject: { kind: 'session', id: 's-busy' },
     taskType: 'general',
     computedAt: '2026-10-05T10:00:00.000Z',
     status: 'completed',

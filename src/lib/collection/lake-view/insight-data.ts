@@ -136,7 +136,7 @@ export async function getScorecard(taskId: string, framework?: string | null, re
   }
   if (!session) session = await prisma.session.findFirst({ where: { taskId }, select: { id: true, framework: true } });
   if (!session) return null;
-  let card: Scorecard | null = await scorecardStore().get(session.id);
+  let card: Scorecard | null = await scorecardStore().get({ kind: 'session', id: session.id });
   // 回落重算钉到已消歧的行（framework 透传），避免裸 taskId 在双记录里写错行
   if (!card) card = await runScorecard(taskId, prisma, session.framework ? { framework: session.framework } : {});
   if (!card || card.status === 'aborted') return null;

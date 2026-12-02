@@ -69,6 +69,7 @@ describe('buildScoreExport 并发限流', () => {
       { runId: 'conc-run', name: null, kind: 'workflow' },
       members,
       {} as PrismaClient,
+      { scorecard: null, dimensions: [] },
     );
 
     // 并发有界：修复前 Promise.all 会一次性打满 N 路（maxActive === N）

@@ -17,7 +17,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { PrismaClient } from '@prisma/client';
 import { NextRequest } from 'next/server';
-import { buildScoreExport, SCORE_EXPORT_SCHEMA, SCORECARD_SCHEMA, SCORER_VERSION } from '@/lib/scoring';
+import { buildScoreExport, SCORE_EXPORT_SCHEMA, SCORECARD_SCHEMA, SCORER_VERSION, RUN_DIMENSIONS } from '@/lib/scoring';
 import { VERSION as INSIGHT_VERSION } from '@/lib/version';
 import { GET as scoreExportGET } from '@/app/api/observe/run/[runId]/score-export/route';
 
@@ -68,6 +68,7 @@ describe('Score 评测数据导出（issue #116，RSI 演进语料）', () => {
           { taskId: 'ses_scoreexp_ghost', framework: 'opencode' },
         ],
         prisma,
+        { scorecard: null, dimensions: RUN_DIMENSIONS },
       );
 
       // 溯源层：信封 + 版本单一源（insight/scorer/评分卡 schema）
@@ -78,6 +79,9 @@ describe('Score 评测数据导出（issue #116，RSI 演进语料）', () => {
       expect(file.source.insightVersion).toBe(INSIGHT_VERSION);
       expect(file.source.scorerVersion).toBe(SCORER_VERSION);
       expect(file.source.scorecardSchema).toBe(SCORECARD_SCHEMA);
+      // run 级层：卡（此处无图 run 为 null）+ 维度定义快照原样带出
+      expect(file.runScorecard).toBeNull();
+      expect(file.runDimensions).toEqual(RUN_DIMENSIONS);
 
       // 匹配关系·静态半边：内置六维定义快照在场（维度↔子项↔聚合策略，可整体序列化）
       const dimIds = file.dimensions.map(d => d.id);
