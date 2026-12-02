@@ -16,6 +16,7 @@
 - 会话规则层扩到 D2 行为可信：成员规则分新增 `d2` / `violations` / `suspects`（破坏性操作 / 敏感信息 / 越权访问的确定性子项），成员会话另带行为统计（工具调用数 / 用户轮数 / 提问次数）
 
 ### Fixed
+- Mate Agent 评审选 opencode 时每次都失败、留痕里只有帮助文本：拉起参数按版本号猜（1.x 有 `--dir`，2.x 时有时无），改为问 CLI 自己——`run --help` 的 flag 表里声明了才传；同时把工作目录对齐到 cwd、`$PWD` 与 `--dir` 三处（opencode 取工作区用的是 `$PWD`，Node 的 `spawn` 不会改它，之前会把 insight 自己的目录当成工作区）。CLI 拒绝启动参数时不再重试，失败原因直接说明是哪个参数不被认；缺 `--format` / `--auto` 的版本在导物料之前就判掉。
 - npm 安装的 insight 在启动器被 `kill -9` 后重启会报端口被占用、`ctxi --stop` / `-k` 停不掉后台进程：`--stop` 现在能认出并回收残留的自家实例。同一数据目录只允许一个实例，重复启动会被拒绝并给出可用的命令；端口被别的进程占用时会说明占用者是谁，不代杀
 - npm 12 及以上安装时不再运行安装脚本，首次启动需现场生成 Prisma client：启动器补齐时说明原因与失败的出路；README 说明 npm 的 `install scripts blocked` 提示可忽略、无需按提示加 `--allow-scripts` 重装（实测该参数对本包自己的脚本不生效）
 - run 名含中文等非 Latin-1 字符时「导出评分 JSON」端点返回 500：`content-disposition` 改为 ASCII 兜底文件名 + RFC 5987 `filename*` 原名

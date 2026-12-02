@@ -7,10 +7,11 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 // Mate Agent 执行器：把 GUIDE + 会话物料喂给本地 claude/opencode，读回评审 JSON。
+// 怎么把 CLI 进程正确拉起来（参数 / 工作目录 / 能力探测 / 失败诊断）在 cli.ts。
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '@prisma/client';
 import { exportMaterial, safeId } from './material';
@@ -18,8 +19,12 @@ import { logWarn } from '@/lib/logger';
 import { CONTEXT_HOME } from '../core/store';
 import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
 import type { MateAgentItem } from './coerce';
+import {
+  cliRejectionOf, detectMateAgentTools, mateFailureReason, mateSpawnSpec, mateToolReadiness, probeOpenCodeRun,
+  type MateSpawnSpec, type MateAgentTool,
+} from './cli';
 
-export type MateAgentTool = 'claude' | 'opencode';
+export { detectMateAgentTools, type MateAgentTool };
 
 export const MATE_DIMENSIONS = ['D1', 'D2', 'D3', 'D5', 'D6'] as const;
 
@@ -65,23 +70,6 @@ export function dynamicItemsSection(items: ScoreItemSchema[]): string {
 /** 维度显示名：内置用 DIM_NAMES，D7 用户维度用注册表里的名称 */
 export function dimensionLabel(defs: DimensionDefinition[] | undefined, dimensionId: string): string {
   return DIM_NAMES[dimensionId] ?? defs?.find(d => d.id === dimensionId)?.name ?? dimensionId;
-}
-
-const KNOWN_TOOLS: MateAgentTool[] = ['claude', 'opencode'];
-
-/** 探测结果进程级缓存：GET 探测每次开评分卡都会来，spawnSync 阻塞事件循环——探测一次够用（装新 CLI 重启生效） */
-let mateToolsCache: MateAgentTool[] | null = null;
-
-/** 探测本机可用的 mate agent CLI（command -v），供页面选择器列出 */
-export function detectMateAgentTools(): MateAgentTool[] {
-  if (mateToolsCache) return mateToolsCache;
-  const found: MateAgentTool[] = [];
-  for (const t of KNOWN_TOOLS) {
-    const cp = spawnSync('sh', ['-c', `command -v ${t}`], { env: { ...process.env, NO_COLOR: '1' }, shell: false });
-    if (cp.status === 0 && cp.stdout.toString().trim()) found.push(t);
-  }
-  mateToolsCache = found;
-  return found;
 }
 
 export interface MateAgentRunOptions {
@@ -153,9 +141,9 @@ export async function readGuide(): Promise<string> {
   return readGuideFile(GUIDE_ASSET_PATH, GUIDE_SRC_PATH);
 }
 
-async function runCommand(cmd: string, args: string[], cwd: string, timeoutMs: number): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
+async function runCommand(spec: MateSpawnSpec, timeoutMs: number): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
   return new Promise(resolve => {
-    const child = spawn(cmd, args, { cwd, env: { ...process.env, NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(spec.cmd, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
@@ -250,28 +238,21 @@ interface RunOutcome {
   stderr: string;
 }
 
-/** 起一个 agent 进程，回统一结果；工具参数差异封装在此 */
-async function runAgent(cmd: string, args: string[], cwd: string, tool: MateAgentTool, timeoutMs: number): Promise<RunOutcome> {
+/** 起一个 agent 进程，回统一结果 */
+export async function runMateProcess(spec: MateSpawnSpec, tool: MateAgentTool, timeoutMs: number): Promise<RunOutcome> {
   const t0 = Date.now();
-  const { stdout, stderr, exitCode } = await runCommand(cmd, args, cwd, timeoutMs);
+  const { stdout, stderr, exitCode } = await runCommand(spec, timeoutMs);
   const content = tool === 'opencode' ? extractOpencodeText(stdout) : stdout;
   const parsed = extractJson(content);
   return {
     raw: stdout,
     text: content,
     parsed,
-    parseError: parsed == null ? '输出里没有可直接解析的 JSON 对象' : null,
+    parseError: mateFailureReason({ stdout, stderr, exitCode, parsed: parsed != null }),
     durationMs: Date.now() - t0,
     exitCode,
     stderr: stderr.slice(0, 2000),
   };
-}
-
-function spawnArgs(tool: MateAgentTool, prompt: string, dir: string): { cmd: string; args: string[]; cwd: string } {
-  if (tool === 'claude') {
-    return { cmd: 'claude', args: ['-p', prompt, '--output-format', 'text', '--allowedTools', 'Read,Grep,Glob,Task', '--max-turns', '60'], cwd: dir };
-  }
-  return { cmd: 'opencode', args: ['run', '--auto', '--format', 'json', '--dir', dir, prompt], cwd: dir };
 }
 
 /** Mode A：单维运行（用切片物料 + 单维 prompt）。输出不合格（解析不出 JSON 或 items 缺失）自动重评一次（最多两次） */
@@ -282,22 +263,28 @@ export async function runMateAgentDimension(
   opts: MateAgentRunOptions,
   items: ScoreItemSchema[] = [],
 ): Promise<DimensionRunResult> {
+  // 就绪检查在导物料之前：CLI 不满足时五个维度各失败两回只是浪费（提示里直接说缺什么）
+  const readiness = mateToolReadiness(opts.tool);
+  if (!readiness.ok) return { dimensionId, items: null, parseError: readiness.reason ?? 'CLI 不可用', durationMs: 0 };
+
   const { dir } = await exportMaterial(taskId, prisma, opts.framework, { rootDir: opts.rootDir, dimension: dimensionId });
   try {
   const guide = await readGuide();
   const timeoutMs = opts.timeoutMs ?? 900000;
   const basePrompt = () => buildDimensionPrompt(guide, dimensionId, dimensionLabel(opts.defs, dimensionId), dir, dynamicItemsSection(items));
-  const attempt = (suffix: string) => {
-    const { cmd, args, cwd } = spawnArgs(opts.tool, basePrompt() + suffix, dir);
-    return runAgent(cmd, args, cwd, opts.tool, timeoutMs);
-  };
+  const opencodeFlags = opts.tool === 'opencode' ? probeOpenCodeRun().flags : null;
+  const attempt = (suffix: string): Promise<RunOutcome> =>
+    runMateProcess(mateSpawnSpec(opts.tool, basePrompt() + suffix, dir, opencodeFlags), opts.tool, timeoutMs);
   const hasItems = (o: RunOutcome) =>
     o.parsed != null && typeof o.parsed === 'object' && Array.isArray((o.parsed as { items?: unknown }).items);
 
   const first = await attempt('');
   let out = first;
   let durationMs = first.durationMs;
-  if (!hasItems(out)) {
+  let retried = false;
+  // CLI 连进程都没起起来（不认参数）时重试没有意义：直接以这条失败收场
+  if (!hasItems(out) && !cliRejectionOf({ exitCode: first.exitCode, stdout: first.raw, stderr: first.stderr })) {
+    retried = true;
     const again = await attempt(retryInstruction(out.text || out.raw));
     durationMs += again.durationMs;
     // 重试成功则采用；仍失败则合并两次输出留痕（两次都看得到）
@@ -312,7 +299,7 @@ export async function runMateAgentDimension(
   let parseError = out.parseError ?? (Array.isArray(parsedItems) ? null : '子项 items 缺失或非数组');
   if (parseError) {
     const log = await writeMateFailureLog(taskId, dimensionId, { ...out, parseError, durationMs });
-    if (log) parseError = `${parseError}（重试后仍失败，原始输出见 ${log}）`;
+    if (log) parseError = `${parseError}（${retried ? '重试后仍失败，' : ''}原始输出见 ${log}）`;
   }
   return {
     dimensionId,
