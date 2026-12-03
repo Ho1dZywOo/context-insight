@@ -94,6 +94,8 @@ const postBodies: string[] = [];
 let mateTools: string[] = ['opencode', 'claude'];
 /** 运行评审 POST 的响应：默认一段 NDJSON（进度 → done 带卡），用例可换成 error 收尾 */
 let reviewEvents: unknown[] | null = null;
+/** 放行被挂起的评审流 */
+let releaseReview: () => void = () => {};
 vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input.toString();
   fetchCalls.push(`${init?.method ?? 'GET'} ${url}`);
@@ -102,12 +104,24 @@ vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit
     return { ok: true, status: 200, json: async () => ({ tools: mateTools }) };
   }
   if (init?.method === 'POST') {
+    // 评审流先挂起，等用例调用 releaseReview() 再吐事件——用来检查「评审运行中」的横幅
     const text = reviewEvents!.map(e => JSON.stringify(e)).join('\n') + '\n';
     const chunks = [new TextEncoder().encode(text)];
+    let released = false;
+    const waiters: Array<() => void> = [];
+    releaseReview = () => { released = true; for (const w of waiters.splice(0)) w(); };
     return {
       ok: true, status: 200,
       json: async () => ({}),
-      body: { getReader: () => ({ read: async () => (chunks.length ? { done: false, value: chunks.shift() } : { done: true }), cancel: async () => {} }) },
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (!released) await new Promise<void>(r => { waiters.push(r); });
+            return chunks.length ? { done: false, value: chunks.shift() } : { done: true };
+          },
+          cancel: async () => {},
+        }),
+      },
     };
   }
   return { ok: true, status: 200, json: async () => payload };
@@ -200,19 +214,29 @@ describe('RunScorecard', () => {
     expect(dimScoreOf(card, 'D9')).toBeNull();
   });
 
-  it('运行评审（Mate Agent，默认选中）：不带模型配置，POST 到 mate-agent 带所选工具，流里的卡替换当前卡并标 Mate Agent', async () => {
+  it('运行评审（Mate Agent，默认选中）：点下去立刻出「评审运行中」横幅（按维度计进度），不带模型配置，POST 到 mate-agent 带所选工具，流里的卡替换当前卡并标 Mate Agent', async () => {
     const { container } = await render();
     const group = container.querySelector('[role="radiogroup"][aria-label="评审器（二选一，后跑覆盖先跑）"]')!;
     expect(group).toBeTruthy();
-    expect([...group.querySelectorAll('[role="radio"]')].map(b => [b.textContent, b.getAttribute('aria-checked')])).toEqual([['Mate Agent', 'true'], ['LLM', 'false']]);
+    expect([...group.querySelectorAll('[role="radio"]')].map(b => [b.textContent, b.getAttribute('aria-checked')])).toEqual([['Mate Agent推荐', 'true'], ['LLM', 'false']]);
     expect(container.querySelectorAll('select option').length).toBe(2);
     const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
     expect(run.disabled).toBe(false);
+    expect(container.querySelector('[data-run-score-reviewing]')).toBeNull();
     await act(async () => { run.click(); });
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    // 服务端一条进度都还没回时就有横幅：与「准备中」不同，维度数打底的进度文案已经在动
     expect(fetchCalls.filter(c => c.startsWith('POST'))).toEqual([`POST /api/observe/run/${RUN_ID}/run-scorecard/mate-agent`]);
     expect(JSON.parse(postBodies[0])).toEqual({ tool: 'opencode' });
+    const banner = container.querySelector('[data-run-score-reviewing="mate"]')!;
+    expect(banner.textContent).toContain('Mate Agent 评审运行中');
+    expect(banner.textContent).toContain('预计还需');
+    expect(banner.textContent).toContain('opencode');
+    expect(run.disabled).toBe(true);
+    await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
     expect(container.querySelector('[data-run-scorecard]')!.textContent).toContain('Mate Agent · opencode');
+    expect(container.querySelector('[data-run-score-reviewing]')).toBeNull();
+    expect(run.disabled).toBe(false);
   });
 
   it('运行评审（LLM）：本机没有 agent 工具时 Mate 不可运行，切到 LLM 且没有模型配置 → 提示去设置页，不发请求', async () => {
@@ -227,18 +251,16 @@ describe('RunScorecard', () => {
     await act(async () => { run().click(); });
     expect(fetchCalls.filter(c => c.startsWith('POST'))).toEqual([]);
     expect(vi.mocked(notifyError).mock.calls.map(c => c[0])).toEqual(['未配置 LLM']);
-    expect(vi.mocked(notifyNotice)).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-run-score-reviewing]')).toBeNull();
   });
 
-  it('Mate Agent 部分维度没评出来：卡照常替换，并提示是哪几维', async () => {
+  it('Mate Agent 部分维度没评出来：卡照常替换，卡上方用一条提示说明是哪几维', async () => {
     reviewEvents = [{ type: 'done', card: mkCard(), failureNote: 'D3 完成质量：CLI 退出码 1' }];
     const { container } = await render();
     const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
     await act(async () => { run.click(); });
-    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
     expect(container.querySelector('[data-run-scorecard]')).toBeTruthy();
-    expect(vi.mocked(notifyNotice).mock.calls.map(c => [c[0].title, c[0].description])).toEqual([
-      ['Mate Agent 部分维度没有评出来', '对应维度的 LLM 子项按「无法评判」计：D3 完成质量：CLI 退出码 1'],
-    ]);
+    expect(container.querySelector('[data-run-score-notice]')!.textContent).toContain('Mate Agent 部分维度失败，对应子项按规则层 / 无法评判回退：D3 完成质量：CLI 退出码 1');
   });
 });

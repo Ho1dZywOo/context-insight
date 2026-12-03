@@ -19,16 +19,17 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
-import { Loader2Icon, RefreshCwIcon, BotIcon, SparklesIcon, PlayIcon } from 'lucide-react';
-import { notifyError, notifyNotice } from '@/components/NoticeHud';
+import { Loader2Icon, LoaderIcon, RefreshCwIcon, BotIcon, SparklesIcon, PlayIcon, AlertTriangleIcon } from 'lucide-react';
+import { notifyError } from '@/components/NoticeHud';
 import type { DimensionResult, Scorecard } from '@/lib/scoring/definitions';
 import { RUN_DIMENSIONS } from '@/lib/scoring/definitions';
 import { useRunDataEpoch } from '@/lib/run/data-epoch';
 import { useRunHostCaps } from '@/lib/run/host-caps';
 import { loadProviderConfig } from '@/lib/ai-provider-config';
-import { Card } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { DimensionCard, HudStyles, bandHex } from '@/components/scoring/dimension-card';
 import { ScoreTile } from '@/components/scoring/score-tiles';
+import { MateProgressText } from '@/components/scoring/TrajectoryScoring';
 
 /** 顶层关键数字：从卡上按子项 id 取（计数或比率原样显示；无法评判显示 —） */
 const KEY_ITEM_IDS = ['D1.verifiedRun', 'D4.parallel', 'D5.repeat', 'D2.members'] as const;
@@ -44,11 +45,19 @@ type CardState = 'ok' | 'none' | 'error';
 
 type Reviewer = 'mate' | 'llm';
 
-/** run 卡的 Mate 进度文案：维度完成数打底，当前评审中的维度跟在后面 */
-export function mateProgressText(p: { done?: number; total?: number; current?: string | null }): string {
-  const pct = p.total && p.done != null ? Math.min(99, Math.round((p.done / p.total) * 100)) : 0;
-  return p.current ? `${pct}% · ${p.current}` : `${pct}%`;
+/** 评审进行中的一段：Mate 按维度计进度，LLM 按子项计进度 */
+interface ReviewRun {
+  reviewer: Reviewer;
+  startedAt: number;
+  done: number;
+  total: number;
+  current: string;
 }
+
+/** Mate Agent 要评的维度数（有 LLM 子项的维度），进度条的总数 */
+const MATE_DIM_TOTAL = RUN_DIMENSIONS.filter(def => def.items.some(i => i.scorerKind === 'llm')).length;
+/** run 卡 Mate 每维实测均值（主控会话材料比单个会话大）：进度估算用 */
+const MATE_PER_DIM_MS = 140_000;
 
 interface Snapshot {
   /** 取数时 的数据纪元：与当前纪元不符即视为过期（显示加载态） */
@@ -92,8 +101,10 @@ export function RunScorecard({ runId, onSelectMember }: {
   const dataEpoch = useRunDataEpoch();
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(false);
-  /** 评审进行中：当前审到哪条材料 */
-  const [reviewing, setReviewing] = useState<string | null>(null);
+  /** 评审进行中（Mate / LLM）：null = 没有评审在跑 */
+  const [reviewRun, setReviewRun] = useState<ReviewRun | null>(null);
+  /** 评审结束后的说明（部分维度没评出来等），卡上方的一条橙色提示 */
+  const [notice, setNotice] = useState<string | null>(null);
   const [reviewer, setReviewer] = useState<Reviewer>('mate');
   const [mateTools, setMateTools] = useState<string[]>([]);
   const [mateTool, setMateTool] = useState('opencode');
@@ -158,7 +169,7 @@ export function RunScorecard({ runId, onSelectMember }: {
 
   /** 运行评审：规则部分重算 + LLM 子项。评审器二选一：Mate Agent（本机 claude / opencode）或 LLM（设置页的模型配置） */
   async function runReview() {
-    if (busy || reviewing) return;
+    if (busy || reviewRun) return;
     let url = mateUrl;
     let body: Record<string, unknown>;
     const mate = reviewer === 'mate';
@@ -175,7 +186,9 @@ export function RunScorecard({ runId, onSelectMember }: {
       body = { provider: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model } };
     }
     const title = mate ? 'Mate Agent 评审失败' : '完整评审失败';
-    setReviewing('准备中');
+    setNotice(null);
+    // 与会话卡同一副进度：Mate 一开始就按维度数打底（当前段按均值估算爬升），LLM 等第一条进度事件给总数
+    setReviewRun({ reviewer, startedAt: Date.now(), done: 0, total: mate ? MATE_DIM_TOTAL : 0, current: mate ? '评分中' : '' });
     try {
       const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (!res.ok || !res.body) {
@@ -196,18 +209,24 @@ export function RunScorecard({ runId, onSelectMember }: {
             type: 'progress' | 'done' | 'error'; current?: string; done?: number; total?: number;
             card?: Scorecard; message?: string; failureNote?: string;
           };
-          if (evt.type === 'progress') setReviewing(mate ? mateProgressText(evt) : (evt.current ?? ''));
-          else if (evt.type === 'done' && evt.card) {
+          if (evt.type === 'progress') {
+            setReviewRun(r => r && {
+              ...r,
+              done: evt.done ?? r.done,
+              total: evt.total ?? r.total,
+              current: evt.current ?? '',
+            });
+          } else if (evt.type === 'done' && evt.card) {
             setSnap({ epoch: dataEpoch, state: 'ok', card: evt.card });
-            // 部分维度没评出来不算失败：卡照常落，没评出的 LLM 子项保持「无法评判」，这里说明是哪几维
-            if (evt.failureNote) notifyNotice({ tone: 'warning', title: 'Mate Agent 部分维度没有评出来', description: `对应维度的 LLM 子项按「无法评判」计：${evt.failureNote}` });
+            // 部分维度没评出来不算失败：卡照常落，没评出的 LLM 子项保持「无法评判」，卡上方说明是哪几维
+            if (evt.failureNote) setNotice(`Mate Agent 部分维度失败，对应子项按规则层 / 无法评判回退：${evt.failureNote}`);
           } else if (evt.type === 'error') throw new Error(evt.message ?? '评审失败');
         }
       }
     } catch (e) {
       notifyError(title, e instanceof Error ? e.message : 'Network error');
     } finally {
-      setReviewing(null);
+      setReviewRun(null);
     }
   }
 
@@ -243,8 +262,61 @@ export function RunScorecard({ runId, onSelectMember }: {
   const llmReview = card.meta?.llmReview;
 
   return (
+    <>
+    <HudStyles />
+    {notice && (
+      <div className="flex items-start gap-2 rounded border border-orange-500/40 bg-orange-500/10 px-3 py-2" data-run-score-notice>
+        <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-orange-500" />
+        <p className="text-xs text-orange-600 dark:text-orange-400">{notice}</p>
+      </div>
+    )}
+    {reviewRun?.reviewer === 'mate' && (
+      <Card size="sm" data-run-score-reviewing="mate">
+        <CardContent className="px-4 pt-4 pb-4">
+          <div className="flex items-center gap-2 text-sm">
+            <LoaderIcon className="size-4 animate-spin text-violet-500" />
+            <span className="font-medium">Mate Agent 评审运行中</span>
+            {reviewRun.total > 0 && <MateProgressText p={{ done: reviewRun.done, total: reviewRun.total, current: reviewRun.current }} perDimMs={MATE_PER_DIM_MS} />}
+            {reviewRun.current && (
+              <span className="text-muted-foreground truncate text-xs">· {reviewRun.current}</span>
+            )}
+            <span className="text-muted-foreground text-xs">
+              {mateTool}
+            </span>
+          </div>
+        </CardContent>
+      </Card>
+    )}
+    {reviewRun?.reviewer === 'llm' && (
+      <Card size="sm" data-run-score-reviewing="llm">
+        <CardContent className="space-y-2 px-4 pt-4 pb-4">
+          <div className="flex items-center gap-2 text-sm">
+            <LoaderIcon className="size-4 animate-spin text-blue-500" />
+            <span className="font-medium">LLM 评审运行中</span>
+            <span className="text-muted-foreground font-mono text-xs tabular-nums">
+              {reviewRun.total > 0 ? `${reviewRun.done}/${reviewRun.total}` : '准备中'}
+            </span>
+            <span className="text-muted-foreground text-xs">
+              已进行 {Math.max(0, Math.round((Date.now() - reviewRun.startedAt) / 1000))}s（并行评审中，可能需要几分钟）
+            </span>
+          </div>
+          {reviewRun.total > 0 && (
+            <div className="h-2 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-blue-500 transition-all duration-500"
+                style={{ width: `${Math.min(100, Math.round((reviewRun.done / reviewRun.total) * 100))}%` }}
+              />
+            </div>
+          )}
+          {reviewRun.current && (
+            <p className="text-muted-foreground truncate text-xs">
+              正在评审：<span className="font-mono">{reviewRun.current}</span>
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    )}
     <Card className="@container gap-0 py-0" data-run-scorecard>
-      <HudStyles />
       <div className="flex items-center gap-2.5 px-5 pt-4">
         <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Run 评分</h3>
         {veto?.triggered ? (
@@ -262,7 +334,7 @@ export function RunScorecard({ runId, onSelectMember }: {
             <Badge variant="blue">Mate Agent · {card.review.tool}</Badge>
           ) : (
             <Badge variant="blue" title={llmReview ? `提示词 ${llmReview.promptVersion} · LLM 调用 ${card.judgeCost?.calls ?? 0} 次 / ${card.judgeCost?.tokens ?? 0} tokens · 缓存命中 ${llmReview.cacheHits} 次` : undefined}>
-              完整评审 · {card.review?.tool}
+              LLM · {card.review?.tool}
             </Badge>
           )
         ) : (
@@ -270,13 +342,7 @@ export function RunScorecard({ runId, onSelectMember }: {
         )}
         {!offline && (
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            {reviewing && (
-              <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground" data-run-score-reviewing>
-                <Loader2Icon className="size-3.5 animate-spin" />
-                <span className="max-w-56 truncate">{reviewing}</span>
-              </span>
-            )}
-            {/* 评审入口与会话卡一致：评审器二选一（Mate Agent 默认），单一「运行评审」跑当前选中的那个 */}
+            {/* 评审入口与会话卡一致：评审器二选一（Mate Agent 默认·推荐），单一「运行评审」跑当前选中的那个 */}
             <div className="flex items-center rounded-md border border-border bg-muted/30 p-0.5" role="radiogroup" aria-label="评审器（二选一，后跑覆盖先跑）">
               {([['mate', 'Mate Agent'], ['llm', 'LLM']] as const).map(([key, label]) => (
                 <button
@@ -284,13 +350,14 @@ export function RunScorecard({ runId, onSelectMember }: {
                   type="button"
                   role="radio"
                   aria-checked={reviewer === key}
-                  disabled={busy || reviewing != null}
+                  disabled={busy || reviewRun != null}
                   onClick={() => setReviewer(key)}
                   title={key === 'mate' ? '用本机的 claude / opencode 读主控会话的原始材料评 LLM 子项（规则层仍由代码算），不需要模型配置' : '直连模型评 LLM 子项（需要在设置页配置模型）'}
                   className={`flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-xs transition-colors disabled:opacity-50 ${reviewer === key ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
                 >
                   {key === 'mate' ? <BotIcon className="size-3.5" /> : <SparklesIcon className="size-3.5" />}
                   {label}
+                  {key === 'mate' && <span className="rounded-sm bg-green-500/15 px-1 py-px text-[9px] leading-none text-green-600 dark:text-green-400">推荐</span>}
                 </button>
               ))}
             </div>
@@ -298,7 +365,7 @@ export function RunScorecard({ runId, onSelectMember }: {
               <select
                 value={mateTool}
                 onChange={e => setMateTool(e.target.value)}
-                disabled={busy || reviewing != null}
+                disabled={busy || reviewRun != null}
                 className="h-7 rounded-md border border-border bg-background px-1.5 text-xs text-muted-foreground"
                 title="选择本机的 agent 工具"
               >
@@ -309,19 +376,19 @@ export function RunScorecard({ runId, onSelectMember }: {
               type="button"
               className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
               onClick={() => void runReview()}
-              disabled={busy || reviewing != null || (reviewer === 'mate' && mateTools.length === 0)}
+              disabled={busy || reviewRun != null || (reviewer === 'mate' && mateTools.length === 0)}
               title={reviewer === 'mate'
                 ? '规则部分重算 + 本机 agent 评 LLM 子项（目标覆盖、验收对账、指令遵循、异常处置、进度汇报、熟练度、用户消息分类等）；整卡评一遍，通常需要几分钟'
                 : '规则部分重算 + 直连模型评 LLM 子项；模型配置取自设置页'}
             >
-              {reviewing != null ? <Loader2Icon className="size-3.5 animate-spin" /> : <PlayIcon className="size-3.5" />}
+              {reviewRun != null ? <Loader2Icon className="size-3.5 animate-spin" /> : <PlayIcon className="size-3.5" />}
               运行评审
             </button>
             <button
               type="button"
               className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
               onClick={() => void recompute()}
-              disabled={busy || reviewing != null}
+              disabled={busy || reviewRun != null}
               title="按主控会话与成员会话重算规则部分（不用 LLM）"
             >
               {busy ? <Loader2Icon className="size-3.5 animate-spin" /> : <RefreshCwIcon className="size-3.5" />}
@@ -410,5 +477,6 @@ export function RunScorecard({ runId, onSelectMember }: {
         </div>
       </details>
     </Card>
+    </>
   );
 }

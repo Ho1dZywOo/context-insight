@@ -56,8 +56,9 @@ function fmtDuration(ms: number): string {
   return `${Math.floor(s / 3600)}h${Math.floor((s % 3600) / 60)}m`;
 }
 
-/** Mate 进度百分比：维度完成数打底，当前段按实测均值（~70s/维，全评 5-6 分钟）插值爬升（封顶不出 100，等真实 done 事件） */
-export function MateProgressText({ p }: { p: { done: number; total: number; current?: string | null } }) {
+/** Mate 进度百分比：维度完成数打底，当前段按实测均值插值爬升（封顶不出 100，等真实 done 事件）。
+ *  perDimMs = 每维实测均值：会话卡 ~70s/维（全评 5-6 分钟），run 卡的材料更大（~140s/维） */
+export function MateProgressText({ p, perDimMs = 70_000 }: { p: { done: number; total: number; current?: string | null }; perDimMs?: number }) {
   const [now, setNow] = useState(Date.now());
   const timelineRef = useRef<{ segStartMs: number; lastDone: number; lastCurrent: string } | null>(null);
   if (timelineRef.current == null) {
@@ -74,13 +75,13 @@ export function MateProgressText({ p }: { p: { done: number; total: number; curr
       timeline.lastCurrent = p.current ?? '';
       timeline.segStartMs = Date.now();
     }
-  }, [p.done, p.current, timeline]);
-  const PER_DIM_MS = 70_000;   // 实测整评 5-6 分钟 / 5 维
+  }, [p.done, p.current, timeline, perDimMs]);
+  const PER_DIM_MS = perDimMs;
   const frac = Math.min((now - timeline.segStartMs) / PER_DIM_MS, 1);
   const pct = Math.min(99, Math.round(((p.done + frac) / p.total) * 100));
   const remainMin = Math.max(1, Math.ceil(((p.total - p.done - frac) * PER_DIM_MS) / 60_000));
   return (
-    <span className="text-muted-foreground font-mono tabular-nums text-xs" title={`维度完成 ${p.done}/${p.total}；当前段按实测均值 ~70s/维 估算插值——完成事件落地即对齐，估算只补"正在跑的那一维"的爬升`}>
+    <span className="text-muted-foreground font-mono tabular-nums text-xs" title={`维度完成 ${p.done}/${p.total}；当前段按实测均值 ~${Math.round(PER_DIM_MS / 1000)}s/维 估算插值——完成事件落地即对齐，估算只补"正在跑的那一维"的爬升`}>
       {pct}% · 预计还需 ~{remainMin}m
     </span>
   );
