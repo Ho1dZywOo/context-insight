@@ -171,15 +171,7 @@ export function RunScorecard({ runId, onSelectMember, actions }: {
           const target = e.member ?? (e.turnIndex != null ? orchestratorTaskId : undefined);
           if (target) onSelectMember(target);
         }}
-        criteria={(
-          <>
-            <p className="text-[11px] text-muted-foreground">
-              评分对象是这次运行的主控会话（拉起编排器、派发任务、查询进度、向人汇报的那个会话），用的是和会话卡同一套六维。
-              确定性子项零 LLM、可复算；语义子项由「LLM / Mate Agent 评审」激活；LLM 的结论只进分数和披露，不触发否决。评分卡随时可重算。
-            </p>
-            <ScoringCriteria definitions={RUN_DIMENSIONS} formula={runFormula()} />
-          </>
-        )}
+        criteria={<ScoringCriteria definitions={RUN_DIMENSIONS} formula={runFormula()} />}
       />
     </div>
   );
