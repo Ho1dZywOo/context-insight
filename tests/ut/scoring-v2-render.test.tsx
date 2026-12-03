@@ -152,11 +152,11 @@ describe('TrajectoryScoring v2 渲染', () => {
     // 证据带倾向标注时优缺点分组（问题在前、做得好在后），不再混排误读
     expect(html).toContain('问题（扣分依据）');
     expect(html).toContain('做得好（加分依据）');
-    // 六维能力雷达图（纯 SVG）：多边形 + 维度标签
-    expect(html).toContain('六维能力雷达图');
-    expect(html).toContain('六维能力图');
-    expect(html).toContain('polygon');
-    expect(html).toContain('D4 完成效率');
+    // 六维能力图（六边形徽章，纯 SVG）：六个扇形各有底和填充 + 维度标签；不再是雷达图
+    expect(html).toContain('aria-label="六维能力图"');
+    expect(html).not.toContain('雷达');
+    expect(container!.querySelectorAll('[data-score-hexagon] path')).toHaveLength(12);
+    expect(container!.querySelector('[data-score-hexagon]')!.textContent).toContain('完成效率');
     // 评审溯源：工具类型（mate·claude）+ 完成时间（本地 YYYY-MM-DD HH:mm，时区无关断言格式）
     expect(html).toContain('Mate Agent · claude');
     expect(html).toContain('评完');

@@ -275,8 +275,9 @@ describe('run-first 刀I3：能力闸挂载（Wire/Replay/Score + solo Audit）'
       )
     }
     expect(cards[0]!.textContent).toContain('86')
-    // 总览层不拉任一成员的会话卡正文
-    expect(score.querySelector('svg[aria-label="六维能力雷达图"]')).toBeNull()
+    // 总览层不拉任一成员的会话卡正文（只有 run 主卡自己的六维能力图，没有会话视图）
+    expect(score.querySelectorAll('svg[aria-label="六维能力图"]')).toHaveLength(1)
+    expect(score.querySelector('[data-score-session]')).toBeNull()
 
     // 点成员卡 → 会话视图层：身份锚 = 该成员，头部有返回与翻页
     const target = cards[1]! as HTMLElement

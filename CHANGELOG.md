@@ -11,6 +11,7 @@
 - 评分导出 JSON（`insight-score-export@1`）新增 `runScorecard`（run 级卡，不适用时为 null）与 `runDimensions`（run 维度定义快照），与成员卡、会话维度定义并列
 
 ### Changed
+- 六维能力图从雷达图换成六边形：六个扇形各是一个维度，从中心往外填到维度得分，总分写在中心；会话卡与 run 卡一起换
 - run 评分卡的版式改成和会话评分卡一模一样（总分卡、六维能力图、六张维度卡、评分标准公示），不再单独展示一组关键数字；两种卡现在是同一个页面骨架，只有六维细则不同
 - 发布后校验 npm dist-tag 的等待上限从 300s 放宽到 900s（npm 各节点传播偶发超过 5 分钟，原上限会把正常传播误判为失败）；`release-publish` / `release-promote` 任务超时相应放宽
 - 删除界面未使用的 `GET /api/observe/run/[runId]/export-archive/plan`（Run 工作台导出不预览归档计划）；归档计划仍是导出端点的内核

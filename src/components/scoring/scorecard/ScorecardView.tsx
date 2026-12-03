@@ -19,7 +19,7 @@ import { AlertTriangleIcon, LoaderIcon } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { Evidence, Scorecard } from '@/lib/scoring/definitions';
 import { DimensionCard, HudStyles, bandHex } from '@/components/scoring/dimension-card';
-import { DimensionRadar } from '@/components/scoring/DimensionRadar';
+import { ScoreHexagon } from '@/components/scoring/scorecard/ScoreHexagon';
 
 export type ScorecardState = 'loading' | 'ok' | 'not-found' | 'error';
 
@@ -170,20 +170,20 @@ function ScorecardHero({ card, subjectChips, showProfile = false }: { card: Scor
   );
 }
 
-/** 三块 1:1:1：雷达图（随列宽放大）| 维度卡两列（自定义维度均分到两列） */
+/** 三块 1:1:1：六维能力图（随列宽缩放）| 维度卡两列（自定义维度均分到两列） */
 function DimensionGrid({ card, evidenceTaskId, onEvidence, onAdjudicate, adjBusy }: Pick<ScorecardViewProps, 'evidenceTaskId' | 'onEvidence' | 'onAdjudicate' | 'adjBusy'> & { card: Scorecard }) {
   const half = Math.ceil(card.dimensions.length / 2);
   const columns = [card.dimensions.slice(0, half), card.dimensions.slice(half)];
   return (
     <div className="grid gap-3 @[900px]:grid-cols-3">
-      <div className="flex flex-col justify-center min-w-0">
+      <div className="flex flex-col min-w-0">
         <Card size="sm" className="dim-card relative overflow-hidden" style={{ '--acc': card.framework.veto?.triggered ? '#ef4444' : '#3b82f6' } as CSSProperties}>
           <CardHeader className="py-2.5">
             <CardTitle className="text-sm">六维能力图</CardTitle>
           </CardHeader>
           <CardContent className="px-2 pb-2 flex justify-center">
             <div className="w-full max-w-[420px]">
-              <DimensionRadar dimensions={card.dimensions} />
+              <ScoreHexagon dimensions={card.dimensions} total={card.framework.totalScore} vetoed={card.framework.veto?.triggered === true} />
             </div>
           </CardContent>
         </Card>
