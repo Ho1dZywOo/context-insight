@@ -24,11 +24,14 @@ test.describe("Score 面板", () => {
     await run.expectTabActive("score");
 
     const panel = run.panel("score");
-    // 根 = Run 总览层：成员评分卡片墙（成员卡以 taskId 为 title 锚），尚无会话雷达
+    // 根 = Run 总览层：成员评分卡片墙（成员卡以 taskId 为 title 锚）。
+    // 这个夹具只有节点下的会话、没有主控会话，run 评分不适用、不出 run 卡——
+    // 所以总览层没有雷达图（run 卡版式由 tests/ut/run-scorecard-render.test.tsx 锁）
     const overview = panel.locator('[data-run-score-layer="overview"]');
     await expect(overview).toBeVisible();
     await expect(panel.locator(`[data-member-score-card="${E2E_TOOL_MEMBER_A}"]`)).toBeVisible({ timeout: 30_000 });
     await expect(panel.locator(`[data-member-score-card="${E2E_TOOL_MEMBER_B}"]`)).toBeVisible();
+    await expect(panel.locator('[data-run-scorecard]')).toHaveCount(0);
     await expect(panel.locator('svg[aria-label="六维能力雷达图"]')).toHaveCount(0);
 
     // 成员卡各自取到会话卡：总分落卡（0–100 的整数）

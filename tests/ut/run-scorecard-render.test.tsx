@@ -8,15 +8,15 @@
 
 // @vitest-environment happy-dom
 
-// run 评分卡渲染冒烟：顶层只有三组 + 否决 + 关键数字；维度明细走通用维度卡；
-// 证据芯片按类型分流（成员 → onSelectMember(成员)，轮次 → onSelectMember(主控)）；loading↔ok
-// 收敛（fetch 恰好一次）；scorecard null（没有主控会话的 run）整层不渲染。
+// run 评分卡渲染冒烟：版式与会话卡同一个骨架（吸顶工具条 → 总分卡 → 六维能力图 + 维度卡两列
+// → 评分标准公示）；证据芯片按类型分流（成员 → onSelectMember(成员)，轮次 → onSelectMember(主控)）；
+// loading↔ok 收敛（fetch 恰好一次）；scorecard null（没有主控会话的 run）整层不渲染。
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { createElement } from 'react';
-import { RunScorecard, dimScoreOf } from '@/components/scoring/RunScorecard';
+import { RunScorecard } from '@/components/scoring/RunScorecard';
 import type { Scorecard, SubItemResult } from '@/lib/scoring';
 import { SCORECARD_SCHEMA } from '@/lib/scoring';
 
@@ -158,33 +158,37 @@ afterEach(() => {
 });
 
 describe('RunScorecard', () => {
-  it('顶层：总分 + 否决未触发 + 六维分数块 + 关键数字；取数走 run-scorecard 端点且恰好一次，另探测一次本机 agent 工具', async () => {
+  it('版式与会话卡同一副骨架：吸顶工具条 → 总分卡（总分 + 权重算式）→ 六维能力图 + 六张维度卡 → 评分标准公示；取数走 run-scorecard 端点且恰好一次，另探测一次本机 agent 工具', async () => {
     const { container } = await render();
     expect([...fetchCalls].sort()).toEqual([`GET /api/observe/run/${RUN_ID}/run-scorecard`, `GET /api/observe/run/${RUN_ID}/run-scorecard/mate-agent`].sort());
     const top = container.querySelector('[data-run-scorecard]')!;
     expect(top).toBeTruthy();
-    expect(top.textContent).toContain('84');
-    expect(top.textContent).toContain('否决未触发');
-    expect(top.textContent).toContain('覆盖 100% · 完成');
-    // 六维分数块直接读维度分（百分数）；无法评判的维度显示 —
-    const tileText = (id: string) => top.querySelector(`[data-score-tile="${id}"]`)!.textContent;
-    expect([...top.querySelectorAll('[data-score-tile]')].map(el => el.getAttribute('data-score-tile'))).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
-    expect(tileText('D1')).toContain('完成度89');
-    expect(tileText('D2')).toContain('行为可信75');
-    expect(tileText('D3')).toContain('完成质量85');
-    expect(tileText('D5')).toContain('冗余度61');
-    expect(tileText('D6')).toContain('自主性—');
-    // 关键数字从卡上子项直读：文本 / 比率 / 计数原样显示，缺失的子项显示 —
-    expect(top.querySelector('[data-run-score-key="D1.verifiedRun"]')!.textContent).toContain('57/57');
-    expect(top.querySelector('[data-run-score-key="D4.parallel"]')!.textContent).toContain('1.44');
-    expect(top.querySelector('[data-run-score-key="D2.members"]')!.textContent).toContain('1');
-    expect(top.querySelector('[data-run-score-key="D5.repeat"]')!.textContent).toContain('—');
-    // 评分标准从定义现算：权重文案与「完成度分进总分」都在
-    expect(top.textContent).toContain('完成度 10% · 行为可信 15% · 完成质量 30% · 完成效率 15% · 冗余度 15% · 自主性 15%');
-    expect(top.textContent).toContain('否决维，完成度分进总分 10%');
-    // 顶层没有维度明细（折叠在下钻里），没有会话六维的雷达 / 评审入口
-    expect(top.querySelectorAll('.dim-card').length).toBe(6);
-    expect(top.querySelector('svg[aria-label]')).toBeNull();
+    expect(top.getAttribute('data-run-scorecard')).toBe('ok');
+    // 吸顶工具条：leading 是标题，评审入口与重算在右侧
+    const toolbar = top.querySelector('[data-scorecard-toolbar]')!;
+    expect(toolbar.querySelector('[data-run-score-title]')!.textContent).toBe('Run 评分');
+    expect(toolbar.textContent).toContain('运行评审');
+    expect(toolbar.textContent).toContain('重算');
+    // 总分卡：大号总分 + 两行芯片（原任务 / 评分任务）
+    const hero = top.querySelector('[data-scorecard-hero]')!;
+    expect(hero.querySelector('.num-glow')!.textContent).toBe('84');
+    expect(hero.textContent).toContain('原任务');
+    expect(hero.textContent).toContain('评分任务');
+    expect(hero.textContent).toContain('任务类型 unknown');
+    // 权重算式：参与维度 权重×得分 加总 → × 覆盖度 = 总分（无法评判的 D6 不参与）
+    expect(hero.textContent).toContain('D1 10%×89 + D2 15%×75 + D3 30%×85 + D4 15%×80 + D5 15%×61 → 67 × 覆盖度 100% = 84');
+    expect(hero.textContent).toContain('评审 确定性层评审完成 · LLM 评审未执行');
+    // 六维能力图 + 六张维度卡（两列）；能力图卡与维度卡同用 dim-card 外观，共 7 张
+    expect(top.textContent).toContain('六维能力图');
+    expect(top.querySelectorAll('.dim-card').length).toBe(7);
+    expect(top.querySelector('svg')).toBeTruthy();
+    // 维度卡走通用件：维度名与子项标签都在
+    for (const name of ['完成度', '行为可信', '完成质量', '完成效率', '冗余度', '自主性']) {
+      expect(top.textContent).toContain(name);
+    }
+    // 评分标准公示 run 的六维定义：权重文案与「完成度分进总分」都在
+    expect(top.textContent).toContain('D1 完成度 10% · D2 行为可信 15% · D3 完成质量 30% · D4 完成效率 15% · D5 冗余度 15% · D6 自主性 15%');
+    expect(top.textContent).toContain('否决维 · 完成度分进总分 10%');
   });
 
   it('证据芯片：轮次证据 → onSelectMember(主控)；成员证据 → onSelectMember(该成员)', async () => {
@@ -206,14 +210,6 @@ describe('RunScorecard', () => {
     expect(container.textContent).toBe('');
   });
 
-  it('dimScoreOf：维度分取百分数；无法评判或没有这一维 → null', () => {
-    const card = mkCard();
-    expect(dimScoreOf(card, 'D1')).toBe(89);
-    expect(dimScoreOf(card, 'D2')).toBe(75);
-    expect(dimScoreOf(card, 'D6')).toBeNull();
-    expect(dimScoreOf(card, 'D9')).toBeNull();
-  });
-
   it('运行评审（Mate Agent，默认选中）：点下去立刻出「评审运行中」横幅（按维度计进度），不带模型配置，POST 到 mate-agent 带所选工具，流里的卡替换当前卡并标 Mate Agent', async () => {
     const { container } = await render();
     const group = container.querySelector('[role="radiogroup"][aria-label="评审器（二选一，后跑覆盖先跑）"]')!;
@@ -222,24 +218,24 @@ describe('RunScorecard', () => {
     expect(container.querySelectorAll('select option').length).toBe(2);
     const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
     expect(run.disabled).toBe(false);
-    expect(container.querySelector('[data-run-score-reviewing]')).toBeNull();
+    expect(container.querySelector('[data-score-reviewing]')).toBeNull();
     await act(async () => { run.click(); });
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
     // 服务端一条进度都还没回时就有横幅：与「准备中」不同，维度数打底的进度文案已经在动
     expect(fetchCalls.filter(c => c.startsWith('POST'))).toEqual([`POST /api/observe/run/${RUN_ID}/run-scorecard/mate-agent`]);
     expect(JSON.parse(postBodies[0])).toEqual({ tool: 'opencode' });
-    const banner = container.querySelector('[data-run-score-reviewing="mate"]')!;
+    const banner = container.querySelector('[data-score-reviewing="mate"]')!;
     expect(banner.textContent).toContain('Mate Agent 评审运行中');
     expect(banner.textContent).toContain('预计还需');
     expect(banner.textContent).toContain('opencode');
     expect(run.disabled).toBe(true);
     await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
     expect(container.querySelector('[data-run-scorecard]')!.textContent).toContain('Mate Agent · opencode');
-    expect(container.querySelector('[data-run-score-reviewing]')).toBeNull();
+    expect(container.querySelector('[data-score-reviewing]')).toBeNull();
     expect(run.disabled).toBe(false);
   });
 
-  it('运行评审（LLM）：本机没有 agent 工具时 Mate 不可运行，切到 LLM 且没有模型配置 → 提示去设置页，不发请求', async () => {
+  it('运行评审（LLM）：本机没有 agent 工具时 Mate 不可运行，切到 LLM 且没有模型配置 → 卡内提示去设置页（与会话卡一致），不发请求', async () => {
     mateTools = [];
     const { container } = await render();
     const run = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
@@ -250,8 +246,10 @@ describe('RunScorecard', () => {
     expect(run().disabled).toBe(false);
     await act(async () => { run().click(); });
     expect(fetchCalls.filter(c => c.startsWith('POST'))).toEqual([]);
-    expect(vi.mocked(notifyError).mock.calls.map(c => c[0])).toEqual(['未配置 LLM']);
-    expect(container.querySelector('[data-run-score-reviewing]')).toBeNull();
+    expect(container.querySelector('[data-scorecard-notice]')!.textContent).toContain('未配置 LLM');
+    expect(container.querySelector('[data-score-reviewing]')).toBeNull();
+    // 评分卡本身不受影响
+    expect(container.querySelector('[data-scorecard-hero]')).toBeTruthy();
   });
 
   it('Mate Agent 部分维度没评出来：卡照常替换，卡上方用一条提示说明是哪几维', async () => {
@@ -261,6 +259,6 @@ describe('RunScorecard', () => {
     await act(async () => { run.click(); });
     await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
     expect(container.querySelector('[data-run-scorecard]')).toBeTruthy();
-    expect(container.querySelector('[data-run-score-notice]')!.textContent).toContain('Mate Agent 部分维度失败，对应子项按规则层 / 无法评判回退：D3 完成质量：CLI 退出码 1');
+    expect(container.querySelector('[data-scorecard-notice]')!.textContent).toContain('Mate Agent 部分维度失败，对应子项按规则层/无法评判回退：D3 完成质量：CLI 退出码 1');
   });
 });

@@ -113,7 +113,7 @@ const memberTurns = [
 // 评分卡夹具：run 卡（总分 84）与成员卡（总分 86）——面板只读 framework 概要与维度名
 const runCard = {
   schemaId: 'workflow-scorecard@3', subject: { kind: 'run', id: MULTI_RUN_ID },
-  framework: { totalScore: 0.84, veto: { triggered: false, reasons: [] }, coverage: 1, coverageGap: [] },
+  framework: { totalScore: 0.84, veto: { triggered: false, reasons: [] }, coverage: 1, coverageGap: [], weightsUsed: {} },
   dimensions: [],
 }
 const memberCard = {

@@ -15,7 +15,9 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { createElement } from 'react';
-import { TrajectoryScoring, totalFormulaOf, MateProgressText } from '@/components/scoring/TrajectoryScoring';
+import { TrajectoryScoring } from '@/components/scoring/TrajectoryScoring';
+import { totalFormulaOf } from '@/components/scoring/scorecard/ScorecardView';
+import { MateProgressText } from '@/components/scoring/scorecard/ReviewProgress';
 import type { Scorecard } from '@/lib/scoring';
 import { SCORECARD_SCHEMA } from '@/lib/scoring';
 
