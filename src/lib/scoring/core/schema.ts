@@ -17,6 +17,13 @@ export type ScorerKind =
   | 'user-input';
 export type DimensionRole = 'veto' | 'weighted' | 'optional';
 
+/** 子项在 run（多个会话）上怎么算：
+ *  merged             把全部会话的数据合并后算一次（缺省）
+ *  merged-root-ask    数据合并，但「用户最初的要求」取自发起会话（验收清单对账、目标覆盖对账）
+ *  root               只在发起会话自己的数据上算（结束原因、自报完成态）
+ *  per-session-mean   每个会话在自己的数据上各算一次，分数取各会话均值（连续事件不能跨会话并算的子项，如上下文压缩） */
+export type ItemFold = 'merged' | 'merged-root-ask' | 'root' | 'per-session-mean';
+
 /** 0-10 分五档锚定（LLM 评分项）。一源多用：prompt / 校验 / 页面文案都从它生成 */
 export interface Band {
   range: string;          // '9-10'
@@ -33,10 +40,12 @@ export type ItemScale =
 
 export interface ScoreItemSchema {
   id: string;             // 'D1.verifiedRun' / 'D3.correctness' / D7 用 'D7.<name>'
-  dimension: string;      // 所属维度 id（'D1' ~ 'D6' / 'D7'）；run 卡同用 'D1' ~ 'D6'
+  dimension: string;      // 所属维度 id（'D1' ~ 'D6' / 'D7'）
   name: string;           // 展示名
   scorerKind: ScorerKind;
-  /** 比例类子项的刻度（锚在真实语料分布上，见 run/definitions.ts 的标定说明） */
+  /** run 有多个会话时的算法；缺省合并计算 */
+  fold?: ItemFold;
+  /** 比例类子项的刻度（锚在真实语料分布上） */
   scale?: ItemScale;
   /** 诊断项：出现在评分卡上但不参与维度聚合（如 D4 浪费归因只解释不扣分） */
   diagnostic?: boolean;
@@ -74,7 +83,7 @@ export interface ThreeStateRule {
 }
 
 export interface DimensionDefinition {
-  id: string;             // 'D1' ~ 'D6'（会话卡与 run 卡同一副骨架，各是各的定义）；'D7' 用户自定义
+  id: string;             // 'D1' ~ 'D6' / 'D7' 用户自定义
   name: string;           // '完成度'
   english: string;        // 'Completion'
   role: DimensionRole;
@@ -83,9 +92,8 @@ export interface DimensionDefinition {
   /** 维度分在总分里的权重（记进评分卡 weightsUsed）。加权维必填；否决维只在
    *  completionInTotal 时使用 */
   weightInTotal?: number;
-  /** 否决维的维度分也进总分（缺省不进——会话 D1 只做门禁）。run 的完成度是
-   *  「交付门禁 + 交付质量」两件事：门禁过了之后，验收可不可信仍要计入总分，
-   *  否则验收只看不做的运行和认真验收的运行总分相同 */
+  /** 否决维的维度分也进总分（缺省不进）。完成度是「交付门禁 + 交付质量」两件事：
+   *  门禁过了之后，验收可不可信仍要计入总分 */
   completionInTotal?: boolean;
   /** 维度级聚合策略（子项聚合之上；three-state 用于否决维出判定） */
   aggregation: AggregationPolicy;

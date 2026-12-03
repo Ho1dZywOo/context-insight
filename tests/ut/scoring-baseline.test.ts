@@ -53,12 +53,8 @@ async function importFixture(taskId: string, file: string) {
 }
 
 async function postBaseline(taskId: string) {
-  const { POST } = await import('@/lib/observe/session-handlers/scorecard-baseline');
-  return POST(new NextRequest('http://localhost/api/observe/session/scorecard/baseline', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ taskId }),
-  }));
+  const { baseline } = await import('@/lib/observe/run-handlers/scorecard');
+  return baseline(new NextRequest('http://localhost', { method: 'POST' }), `solo:${taskId}`);
 }
 
 afterAll(async () => {
@@ -99,7 +95,7 @@ describe('单会话基线（基线 = 一个样例会话）', () => {
       toolUse('t11', 'Write', { file_path: '/src/alpha.ts', content: 'export const alpha = 2' }),
       toolResult('t11', 'ok'),
     ]));
-    const card = await runScorecard(SID_NEW, prisma, { store });
+    const card = await runScorecard(`solo:${SID_NEW}`, prisma, { store }).then(g => g.card!);
     expect(card!.status).toBe('completed');
     const tokens = card!.dimensions.flatMap(d => d.items).find(i => i.itemId === 'D4.tokens')!;
     expect(tokens.status).toBe('ok');
@@ -118,7 +114,7 @@ describe('单会话基线（基线 = 一个样例会话）', () => {
 
   it('清掉基线 → D4 按默认 80 计（持平档，公式明标默认）', async () => {
     fs.rmSync(path.join(process.env.SCORING_BASELINE_DIR!, 'general.json'));
-    const card = await runScorecard(SID_NEW, prisma, { store });
+    const card = await runScorecard(`solo:${SID_NEW}`, prisma, { store }).then(g => g.card!);
     const tokens = card!.dimensions.flatMap(d => d.items).find(i => i.itemId === 'D4.tokens')!;
     expect(tokens.status).toBe('ok');
     expect(tokens.baselineScore).toBe(0.8);

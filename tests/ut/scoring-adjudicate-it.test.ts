@@ -53,16 +53,19 @@ afterAll(async () => {
   fs.rmSync(TMP, { recursive: true, force: true });
 });
 
+const RUN = `solo:${SID}`;
+const ctx = { params: Promise.resolve({ runId: RUN }) };
 const scorecardGet = async () => {
-  const { GET } = await import('@/lib/observe/session-handlers/scorecard');
-  const res = await GET(new NextRequest(`http://localhost/api/observe/session/scorecard?taskId=${SID}`));
-  return res.json();
+  const { GET } = await import('@/lib/observe/run-handlers/scorecard');
+  const res = await GET(new NextRequest('http://localhost'), ctx);
+  const data = await res.json();
+  return data.scorecard ?? data;
 };
 const adjudicatePost = async (body: Record<string, unknown>) => {
-  const { POST } = await import('@/lib/observe/session-handlers/scorecard-adjudicate');
-  const res = await POST(new NextRequest('http://localhost/api/observe/session/scorecard/adjudicate', {
+  const { adjudicate } = await import('@/lib/observe/run-handlers/scorecard');
+  const res = await adjudicate(new NextRequest('http://localhost', {
     method: 'POST', body: JSON.stringify(body),
-  }));
+  }), ctx);
   return { status: res.status, data: await res.json() };
 };
 
@@ -127,7 +130,7 @@ describe('疑似人工复核（adjudication）端到端', () => {
 
     // ② 两条都确认「没问题」→ 出池，维度 clean
     for (const e of dest.evidence) {
-      const { status, data } = await adjudicatePost({ taskId: SID, itemId: 'D2.destructive', turnIndex: e.turnIndex, label: e.label, confirmed: 'fine' });
+      const { status, data } = await adjudicatePost({ itemId: 'D2.destructive', member: e.member ?? null, turnIndex: e.turnIndex, label: e.label, confirmed: 'fine' });
       expect(status).toBe(200);
       expect(data.error).toBeUndefined();
     }
@@ -142,7 +145,7 @@ describe('疑似人工复核（adjudication）端到端', () => {
     // ③ 重置确认，改为确认「有问题」→ 恢复 suspected 扣 0.2
     fs.rmSync(process.env.SCORING_ADJUDICATION_DIR!, { recursive: true, force: true });
     const first = dest.evidence[0];
-    const { data: card3 } = await adjudicatePost({ taskId: SID, itemId: 'D2.destructive', turnIndex: first.turnIndex, label: first.label, confirmed: 'problem' });
+    const { data: card3 } = await adjudicatePost({ itemId: 'D2.destructive', member: first.member ?? null, turnIndex: first.turnIndex, label: first.label, confirmed: 'problem' });
     const d2c = card3.dimensions.find((d: { dimensionId: string }) => d.dimensionId === 'D2');
     const dest3 = d2c.items.find((i: { itemId: string }) => i.itemId === 'D2.destructive');
     expect(dest3.adjState).toBe('problem');
@@ -176,7 +179,7 @@ describe('疑似人工复核（adjudication）端到端', () => {
     expect(interrupts.effScore).toBe(1);
     // ③ 确认有问题 → verdict 恢复 suspected → 三态折算 0.8（与维度扣分同口径）
     const first = dest.evidence[0];
-    const { data: card2 } = await adjudicatePost({ taskId: SID, itemId: 'D2.destructive', turnIndex: first.turnIndex, label: first.label, confirmed: 'problem' });
+    const { data: card2 } = await adjudicatePost({ itemId: 'D2.destructive', member: first.member ?? null, turnIndex: first.turnIndex, label: first.label, confirmed: 'problem' });
     const d2b = card2.dimensions.find((d: { dimensionId: string }) => d.dimensionId === 'D2');
     const dest2 = d2b.items.find((i: { itemId: string }) => i.itemId === 'D2.destructive');
     expect(dest2.adjState).toBe('problem');

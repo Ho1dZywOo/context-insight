@@ -101,6 +101,9 @@ export async function gatherRunExportData(runId: string): Promise<RunExportPaylo
     archiveIfOk(`${base}/tool-stats`),
     // score 评测导出（issue #116 RSI 语料）：离线 bundle 同 URL 可答（内核①精确档案命中）
     archiveIfOk(`${base}/score-export`),
+    // 评分卡（一个 run 一张）与 Mate Agent 工具探测：离线档案只读，评审端点不归档
+    archiveIfOk(`${base}/scorecard`),
+    archiveIfOk(`${base}/scorecard/mate-agent`),
     archiveIfOk(fileReadsUrl),
   ])
 
@@ -133,8 +136,6 @@ export async function gatherRunExportData(runId: string): Promise<RunExportPaylo
     await Promise.all([
       archiveIfOk(urlFor("turn-digest")),
       archiveIfOk(urlFor("main-agent-workflow")),
-      archiveIfOk(urlFor(`scorecard?taskId=${enc(m.taskId)}${m.framework ? `&framework=${enc(m.framework)}` : ""}`)),
-      archiveIfOk(urlFor("mate-agent")),
       ...(md?.skills ?? []).map(s =>
         archiveIfOk(urlFor(`skill-content?taskId=${enc(m.taskId)}&skillName=${enc(s.skillName)}`))),
       ...[...new Set((md?.agents ?? []).filter(a => a.isSubagent && a.agentName).map(a => a.agentName!))].map(name =>

@@ -33,7 +33,9 @@ export interface RepeatRun {
 /** 工具级：原样连发段——同指纹**连续** ≥3 次（2 连发多半是误发/超时重试，不冤枉；
  *  隔着重跑是好习惯：改完重跑测试、写完重读文件，参数一样但不是白干） */
 export function consecutiveRuns(toolCalls: ScoreToolCall[]): RepeatRun[] {
-  const keys = toolCalls.map(tc => `${tc.toolName} ${tc.argsJson ?? ''}`);
+  // 同参数原样连发只在同一个会话内算：run 的合并输入里，一个会话的末次调用与另一个
+  // 会话的首个调用恰好相同（如都是 git status）不是重复
+  const keys = toolCalls.map(tc => `${tc.sessionId ?? ''}\u0000${tc.toolName} ${tc.argsJson ?? ''}`);
   const runs: RepeatRun[] = [];
   let i = 0;
   while (i < keys.length) {

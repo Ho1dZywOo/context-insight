@@ -10,7 +10,12 @@
 
 export interface ScoreTurn {
   id: string;
+  /** 轮次序号。单会话输入 = 会话内的序号；run 的合并输入 = 整个 run 内的统一序号（按时间排） */
   turnIndex: number;
+  /** 合并输入里该轮在自己会话内的序号 */
+  ownTurnIndex?: number;
+  /** 合并输入里该轮所属的会话（taskId） */
+  sessionId?: string;
   role: string;
   agentName: string | null;
   isSubagent: boolean;
@@ -39,7 +44,11 @@ export interface ScoreToolCall {
   /** 执行区间（epoch ms）——并行度用；durationMs 缺失时也从它推导（采集侧只回填了时间戳） */
   startedAtMs?: number | null;
   completedAtMs?: number | null;
+  /** 所属轮的序号（合并输入里是 run 内的统一序号，与 ScoreTurn.turnIndex 同一套） */
   turnIndex: number;
+  ownTurnIndex?: number;
+  /** 合并输入里该调用所属的会话（taskId） */
+  sessionId?: string;
   isSubagent: boolean;
   agentName: string | null;
   seq: number;
@@ -103,8 +112,9 @@ export interface AssembledInput {
   trajectoryDigest: string;
   /** 项目说明（CLAUDE.md 等）节选（喂 D5 相关性评审；无捕获为空串） */
   memoryDigest: string;
-  /** 用户消息原文表（喂 D6 分类） */
-  userMessages: Array<{ turnIndex: number; text: string; at: string | null }>;
+  /** 用户消息原文表（喂 D6 分类）。run 的合并输入里带来源会话；
+   *  relay = 派发提示（非发起会话的首条用户消息），不是用户发言 */
+  userMessages: Array<{ turnIndex: number; text: string; at: string | null; sessionId?: string; relay?: boolean }>;
   toolCalls: ScoreToolCall[];
   /** 技能事件（invoke/load/use/dispatch，含斜杠命令通道——无工具调用，只落
    *  事件表）；D5.skills 的 used 集合消费。可选：无评分需要时构造方可不填 */

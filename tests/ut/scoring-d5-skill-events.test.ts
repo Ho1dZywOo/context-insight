@@ -48,7 +48,7 @@ describe('D5.skills：斜杠调用算已用 + CLI 内置剔除', () => {
     });
     expect(invoke).toBe(1);
 
-    const card = await runScorecard(SID, prisma, { store });
+    const card = await runScorecard(`solo:${SID}`, prisma, { store }).then(g => g.card!);
     expect(card).not.toBeNull();
     const item = card!.dimensions.find(d => d.dimensionId === 'D5')!.items.find(i => i.itemId === 'D5.skills')!;
     expect(item.status).toBe('ok');

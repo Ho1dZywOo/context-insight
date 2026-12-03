@@ -67,7 +67,7 @@ test.describe("离线 HTML 导出", () => {
     const [scoreDownload] = await Promise.all([
       viewer.waitForEvent("download"),
       viewer
-        .getByTitle("导出评分 JSON（全员评分卡 + 维度定义快照——RSI 自循环演进语料）")
+        .getByTitle("导出评分 JSON（这个 run 的评分卡 + 维度定义快照——RSI 自循环演进语料）")
         .click(),
     ]);
     expect(scoreDownload.suggestedFilename()).toMatch(/\.json$/);

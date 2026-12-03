@@ -24,10 +24,10 @@ export type ScoreSubject =
 export type ScoreSubjectKind = ScoreSubject['kind'];
 
 export interface Evidence {
-  /** 会话证据：轮次序号（1-based）；run 卡里是主控会话的轮次 */
+  /** 证据所在轮的序号：在该证据所属会话内的序号（run 卡上与 member 一起定位） */
   turnIndex: number | null;
   label: string;
-  /** run 证据：指向成员会话（taskId；成员级归因的子项用，点击切到该成员） */
+  /** 证据来自哪个会话（taskId）——run 里任何一个会话都可能是证据来源 */
   member?: string;
   quote?: string;
   /** 疑似点人工复核结果：problem = 确认有问题（扣分），fine = 确认没问题（出疑似池） */
@@ -65,6 +65,15 @@ export interface SubItemResult {
   /** 逐条材料的结果（LLM 子项用：每条候选的结论与材料指纹），跨次评审据此比对结论
    *  翻转——只比材料没变的候选，材料变了的结论不同不算模型不稳 */
   cases?: Array<{ key: string; outcome: string; material: string }>;
+  /** 逐会话结果（run 卡）：同一个评分器在各个会话上单独算的结果——看这一项是哪几个
+   *  会话拉低的。只在各会话结果不一样时出现；数值型子项才有 */
+  sessions?: Array<{
+    taskId: string;
+    value?: number | string | boolean;
+    score?: number | null;
+    verdict?: string;
+    status: 'ok' | 'not-applicable';
+  }>;
 }
 
 export interface DimensionResult {
@@ -82,11 +91,13 @@ export interface DimensionResult {
 
 export interface Scorecard {
   schemaVersion: typeof SCORECARD_SCHEMA;
+  /** 评分对象。会话卡是存量（跃迁前每个会话各一张）；现在只产出 run 卡——只有一个会话的
+   *  run（solo）也是 run 卡 */
   subject: ScoreSubject;
-  /** 任务分类；run 卡取主控会话的分类 */
+  /** 任务分类：取发起会话的分类 */
   taskType: 'operator' | 'general' | 'unknown';
   computedAt: string;
-  /** 截断 → aborted：整卡出局，不写盘、不进基线语料 */
+  /** 发起会话被截断 → aborted：整卡出局，不写盘 */
   status: 'completed' | 'aborted';
   abortReason?: 'truncated';
   framework: {
@@ -111,7 +122,7 @@ export interface Scorecard {
     durationMs?: number;
   } | null;
   /** 概要：对象身份信息（模型/工具/版本等）——不参与任何评分，跨对象对比时的参考上下文；
-   *  run 卡 = 全部成员会话的模型并集与全 run 合计（轮次/token） */
+   *  run 卡 = 全部会话的模型并集与全 run 合计（轮次/token） */
   context?: {
     models: string[];
     tools: string[];
@@ -121,8 +132,10 @@ export interface Scorecard {
   };
   meta?: {
     semanticUsed: boolean; scorerVersion: string; judgeLogFile?: string;
-    /** run 卡：主控会话（评分对象）的 taskId——证据里的轮次属于它 */
-    orchestratorTaskId?: string;
+    /** 发起会话的 taskId（用户最初的要求所在；完成度里「只看发起会话」的子项评的是它） */
+    rootTaskId?: string;
+    /** run 里的会话数 */
+    sessionCount?: number;
     /** run 卡完整评审的盖章：提示词版本、缓存命中数 */
     llmReview?: { promptVersion: string; cacheHits: number };
   };

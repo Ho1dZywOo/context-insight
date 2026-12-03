@@ -66,6 +66,13 @@ async function runItem(inp: AssembledInput, id: string, llm?: LlmClient) {
   return scorer.run({ input: inp, def, llm, samples: 1 });
 }
 
+  const um = (turnIndex: number, text: string) => ({ turnIndex, text, at: null });
+/** 互不相似的真人发言（给「每百条发言」的刻度垫分母） */
+const DIFFERENT = [
+  '请实现登录功能', '补充错误日志', '调整缓存大小', '把配置改成热加载', '修复分页越界', '给导出加进度条', '统一时间格式', '补一份接口说明',
+  '删除废弃开关', '重构重试逻辑', '增加灰度策略', '压缩历史数据', '校验入参范围', '拆分过长函数', '补充边界用例', '升级依赖版本',
+  ];
+
 describe('D1 组合表（三态数据驱动）', () => {
   const verdicts = (over: Record<string, string>) =>
     (Object.keys(over).map(k => ({ itemId: k, label: k, status: 'ok', verdict: over[k], evidence: [] })));
@@ -434,7 +441,7 @@ describe('D3 / D5 / D6 直算层', () => {
     }
   });
 
-  it('D6 直算：打断计数 + 纠正关键词（疑似不扣）+ 相似重发', async () => {
+  it('D6 直算：打断与相似重发按「每百条用户发言的次数」计，纠正关键词只计数（疑似不扣）', async () => {
     const inp = input({
       interrupts: [{ turnIndex: 5 }, { turnIndex: 9 }],
       userMessages: [
@@ -444,18 +451,25 @@ describe('D3 / D5 / D6 直算层', () => {
         { turnIndex: 8, text: '请实现登录功能', at: null },
       ],
     });
-    expect((await runItem(inp, 'D6.interrupts')).value).toBe(2);
+    // 4 条用户发言里打断 2 次、多发 2 条 → 每百条发言各 50 次
+    const interrupts = await runItem(inp, 'D6.interrupts');
+    expect(interrupts.value).toBe(50);
+    expect(interrupts.unit).toBe('per-100-msgs');
     const kw = await runItem(inp, 'D6.correctionKeywords');
     expect(kw.value).toBe(1);
-    expect((await runItem(inp, 'D6.similarMessages')).value).toBe(2);
+    expect((await runItem(inp, 'D6.similarMessages')).value).toBe(50);
+    // 同样的次数摊到 20 条发言上 → 每百条 10 次（10 条发言 1 次 = 扣分与按次计相同）
+    const padded = input({ ...inp, userMessages: [...inp.userMessages, ...Array.from({ length: 16 }, (_, i) => um(20 + i, DIFFERENT[i]))] });
+    expect((await runItem(padded, 'D6.interrupts')).value).toBe(10);
   });
 
-  it('D6 维度聚合：1 − (2×0.15 + 1×0.08) = 0.62（相似重发两条算 1 次多发；LLM 分类不适用不进扣分）', async () => {
+  it('D6 维度聚合：10 条发言打断 2 次、多发 1 条 → 1 − (20×0.015 + 10×0.008) = 0.62（相似重发两条算 1 次多发；LLM 分类不适用不进扣分）', async () => {
     const inp = input({
       interrupts: [{ turnIndex: 5 }, { turnIndex: 9 }],
       userMessages: [
         { turnIndex: 6, text: '请实现登录功能啊', at: null },
         { turnIndex: 8, text: '请实现登录功能啊', at: null },
+        ...DIFFERENT.slice(0, 8).map((text, i) => ({ turnIndex: 20 + i, text, at: null })),
       ],
     });
     const registry = await loadRegistry();
@@ -471,7 +485,6 @@ describe('D3 / D5 / D6 直算层', () => {
 });
 
 describe('D6 用户发言过滤：系统注入与派发回放不算（现场 §f4c5b028 23 组"重发"全是通知）', () => {
-  const um = (turnIndex: number, text: string) => ({ turnIndex, text, at: null });
 
   it('<task> 完成通知 / system-reminder / transcript 回放重复 → 不计重发、不计纠错关键词', async () => {
     const msgs = [
@@ -499,7 +512,7 @@ describe('D6 用户发言过滤：系统注入与派发回放不算（现场 §f
         um(401, '请把刚才那份报告再发我一遍，我要核对数字'),
       ],
     }), 'D6.similarMessages');
-    expect(r.value).toBe(1);   // 只剩真人重复组
+    expect(r.value).toBe(50);   // 只剩真人重复组：2 条真人发言里多发 1 条 → 每百条 50 次
   });
 
   it('跨会话 agent 消息（Another session sent a message）与交付件文档回灌（# 开头）不计（现场 §04ad3515）', async () => {
@@ -514,7 +527,7 @@ describe('D6 用户发言过滤：系统注入与派发回放不算（现场 §f
         um(31, '还是报同样的错，再查一下'),
       ],
     }), 'D6.similarMessages');
-    expect(r.value).toBe(1);
+    expect(r.value).toBe(50);   // 2 条真人发言里多发 1 条 → 每百条 50 次
   });
 
   it('无中间词的 "Another session sent a message" 也是机器中继（回归：正则曾要求 another X session 必须带中间词）', async () => {

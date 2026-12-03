@@ -10,7 +10,7 @@
 
 // run-first 刀I2 IT（design: docs/design/run-first-architecture/design.md §3.4）：
 // 会话独有能力组件的 urlFor 端点覆盖——挂入 run 工作台时 session 语义组件
-// （WireRounds / TrajectoryScoring / SkillDetail 族）经 runMemberUrlFor 把
+// （WireRounds / RunScorecard / SkillDetail 族）经 runMemberUrlFor 把
 // /api/observe/session/* 取数切到 /api/observe/run/<runId>/*?member=<taskId>
 // （刀I1 转发端点）；缺省 urlFor 时 session 端点逐字节不变。
 // 另锁 RunMemberPicker：多成员 chips + allLabel 全部态 + 成员必选态行为。
@@ -20,7 +20,7 @@ import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { WireRounds } from '@/components/observe/WireRounds';
-import { TrajectoryScoring } from '@/components/scoring/TrajectoryScoring';
+import { RunScorecard } from '@/components/scoring/RunScorecard';
 import { SkillDetail } from '@/components/observe/SkillDetail';
 import { RunMemberPicker } from '@/components/run/RunMemberPicker';
 import { runMemberUrlFor, sessionViewUrlFor } from '@/lib/observe/member-url';
@@ -87,16 +87,15 @@ describe('run-first 刀I2：urlFor 成员视图端点覆盖', () => {
     vi.unstubAllGlobals()
   })
 
-  it('TrajectoryScoring：评分卡 GET 走 run 成员视图端点（POST 族同闭包，端点族一致性由 I3 页面 IT 再锁）', async () => {
+  it('RunScorecard：评分卡取数走 run 级端点（不带成员参数），不碰 session 端点', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString()
+      const url = String(input)
       fetchedUrls.push(url)
       return respond(url)
     }))
-    await render(createElement(TrajectoryScoring, {
-      taskId: MEMBER, framework: 'opencode', embedded: true, urlFor: runMemberUrlFor(RUN, MEMBER),
-    }))
-    expect(fetchedUrls.some(u => u === `/api/observe/run/${RUN}/scorecard?taskId=${MEMBER}&framework=opencode&member=${MEMBER}`)).toBe(true)
+    await render(createElement(RunScorecard, { runId: RUN, members: [], onEvidence: () => {} }))
+    expect(fetchedUrls).toContain(`/api/observe/run/${RUN}/scorecard`)
+    expect(fetchedUrls).toContain(`/api/observe/run/${RUN}/scorecard/mate-agent`)
     expect(fetchedUrls.some(u => u.includes('/api/observe/session/'))).toBe(false)
     vi.unstubAllGlobals()
   })

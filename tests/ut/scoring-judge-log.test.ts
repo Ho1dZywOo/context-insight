@@ -17,7 +17,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { PrismaClient } from '@prisma/client';
 import { importSession } from '../../src/lib/ingest/data-service';
-import { runScorecard } from '../../src/lib/scoring/core/runner';
+import { runScorecardWithLlm } from '../../src/lib/scoring/core/runner';
 import { TrackedLlmClient } from '../../src/lib/scoring/core/llm';
 import { FileScorecardStore } from '../../src/lib/scoring/core/store';
 import { JudgeJournal, JUDGE_SYSTEM_USER_SPLIT } from '../../src/lib/scoring/core/judge-log';
@@ -255,7 +255,7 @@ describe('judge 过程日志：runner 端到端', () => {
   it('真实 provider 路径：主流叙事（派发/结果/footer）+ 每子项一个子代理流，导入后全部挂上', async () => {
     await importRunnerFixture();
     stubJudgeFetch();
-    const card = await runScorecard(RUN_SID, prisma, { store, withSemantic: true, provider, llmConcurrency: 2 });
+    const card = await runScorecardWithLlm(`solo:${RUN_SID}`, prisma, provider, { store, llmConcurrency: 2 }).then(g => g.card!);
     expect(card!.status).toBe('completed');
     expect(card!.review).toMatchObject({ reviewer: 'llm', tool: 'judge-model' });
     expect(card!.review!.completedAt).toBe(card!.computedAt);
@@ -323,7 +323,7 @@ describe('judge 过程日志：runner 端到端', () => {
     try {
       await importRunnerFixture();
       stubJudgeFetch();
-      const card = await runScorecard(RUN_SID, prisma, { store, withSemantic: true, provider });
+      const card = await runScorecardWithLlm(`solo:${RUN_SID}`, prisma, provider, { store }).then(g => g.card!);
       expect(card!.status).toBe('completed');
       expect(card!.meta!.judgeLogFile).toBeUndefined();
     } finally {

@@ -110,19 +110,16 @@ const memberTurns = [
   },
 ]
 
-// 评分卡夹具：run 卡（总分 84）与成员卡（总分 86）——面板只读 framework 概要与维度名
+// 评分卡夹具：run 卡（总分 84，一条带证据的子项）——面板只读 framework 概要与维度名
 const runCard = {
-  schemaId: 'workflow-scorecard@3', subject: { kind: 'run', id: MULTI_RUN_ID },
-  framework: { totalScore: 0.84, veto: { triggered: false, reasons: [] }, coverage: 1, coverageGap: [], weightsUsed: {} },
-  dimensions: [],
-}
-const memberCard = {
-  schemaVersion: 'workflow-scorecard@3', subject: { kind: 'session', id: SID },
+  schemaVersion: 'workflow-scorecard@3', subject: { kind: 'run', id: MULTI_RUN_ID },
   taskType: 'unknown', computedAt: '2026-10-13T10:00:00.000Z', status: 'completed',
-  framework: { totalScore: 0.86, veto: null, coverage: 1, coverageGap: [], weightsUsed: { D1: 0.2 }, profile: null },
-  dimensions: [{ dimensionId: 'D1', name: '完成度', english: 'Completion', role: 'veto', status: 'scored', score: 0.9, verdict: '完成', items: [] }],
+  framework: { totalScore: 0.84, veto: null, coverage: 1, coverageGap: [], weightsUsed: {}, profile: null },
+  dimensions: [{
+    dimensionId: 'D1', name: '完成度', english: 'Completion', role: 'veto', status: 'scored', score: 0.9, verdict: '完成',
+    items: [{ itemId: 'D1.selfReport', label: '自报完成态', status: 'ok', verdict: 'completed', value: '57/57', evidence: [{ turnIndex: 3, label: '自报：57/57', member: SID }] }],
+  }],
 }
-
 const fetchedUrls: string[] = []
 const json = (data: unknown) => ({ ok: true, json: async () => data, text: async () => '' })
 
@@ -131,8 +128,7 @@ vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
   fetchedUrls.push(url)
   if (url.includes('/member-turns')) return json({ items: memberTurns, total: memberTurns.length })
   if (url.includes('/main-agent-workflow')) return json({ available: true, name: 'demo-flow', source: 'state' })
-  if (url.includes('/run-scorecard')) return json({ scorecard: runCard, reason: null })
-  if (url.includes('/scorecard?')) return json(memberCard)
+  if (url.includes('/scorecard')) return json({ scorecard: runCard, reason: null })
   if (url.includes('/wire-rounds')) return json({ rounds: [], delta: false })
   if (url.includes(`/api/observe/run/${encodeURIComponent(SOLO_RUN_ID)}`)) return json(soloBody)
   if (url.includes(`/api/observe/run/${encodeURIComponent(MULTI_RUN_ID)}`)) return json(multiBody)
@@ -188,22 +184,23 @@ describe('run-first 刀I3：能力闸挂载（Wire/Replay/Score + solo Audit）'
     expect(fetchedUrls.some(u => u.includes('/api/observe/session/'))).toBe(false)
   })
 
-  it('Score tab：评分卡按成员钻取，scorecard GET 命中成员视图端点（零 session 端点触达）', async () => {
+  it('Score tab：单会话的 run 也是一张 run 卡，取数走 run 级端点（零 session 端点触达）；点证据跳到那一轮', async () => {
     await renderSolo('?tab=score')
     const score = document.querySelector('[data-run-tab="score"]')
     expect(score).toBeTruthy()
     expect(score!.classList.contains('hidden')).toBe(false)
-    expect(fetchedUrls).toContain(
-      `/api/observe/run/${encodeURIComponent(SOLO_RUN_ID)}/scorecard?taskId=${SID}&framework=opencode&member=${SID}`,
-    )
-    // §N 跳转映射：走 turn-digest 轻摘要（只要 turnIndex→turnId）
-    expect(fetchedUrls).toContain(`/api/observe/run/${encodeURIComponent(SOLO_RUN_ID)}/turn-digest?member=${SID}`)
+    expect(fetchedUrls).toContain(`/api/observe/run/${encodeURIComponent(SOLO_RUN_ID)}/scorecard`)
     expect(fetchedUrls.some(u => u.includes('/api/observe/session/'))).toBe(false)
-    // Graph N=1：唯一成员会话就是根——直接是会话视图，不出 Run 总览、不向 run-scorecard 要卡、无返回
-    expect(score!.querySelector('[data-run-score-layer="session"]')).toBeTruthy()
-    expect(fetchedUrls.some(u => u.includes('/run-scorecard'))).toBe(false)
-    expect((score!.textContent ?? '')).not.toContain('Run 评分')
-    expect(score!.querySelector('[data-run-score-members]')).toBeNull()
+    // 只有一层：run 卡直接在面板上，没有总览 / 会话视图之分
+    expect(score!.querySelector('[data-run-score-layer="run"]')).toBeTruthy()
+    expect(score!.querySelector('[data-run-scorecard]')?.textContent).toContain('84')
+    // 证据芯片点击后才去换轮次 id（按来源会话取 turn-digest），面板打开时不预取
+    expect(fetchedUrls.some(u => u.includes('/turn-digest'))).toBe(false)
+    const chip = [...score!.querySelectorAll<HTMLElement>('[role="button"]')].find(c => c.textContent?.includes('自报：57/57'))!
+    expect(chip).toBeTruthy()
+    await act(async () => { chip.click() })
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect(fetchedUrls).toContain(`/api/observe/run/${encodeURIComponent(SOLO_RUN_ID)}/turn-digest?member=${SID}`)
   })
 
   it('Replay tab：富轮次（includeContent+includeToolDetail）真实渲染；wire/replay 默认隐藏、?a 展开', async () => {
@@ -257,51 +254,30 @@ describe('run-first 刀I3：能力闸挂载（Wire/Replay/Score + solo Audit）'
     expect(fetchedUrls.some(u => u.includes('/api/observe/session/'))).toBe(false)
   })
 
-  it('多成员 Score：Run 总览（run 主卡 + 成员卡墙）→ 点卡进会话视图 → 返回；深链直达', async () => {
+  it('多成员 Score：整个 run 一张卡（不逐成员取卡）；证据按来源会话跳转', async () => {
     await renderMulti('?tab=score')
     const score = document.querySelector('[data-run-tab="score"]')!
-    // 根 = Run 总览层：浅灰画布 + run 评分主卡（总分 84）+ 成员卡墙（3 张，title = taskId）
-    const layer = score.querySelector('[data-run-score-layer="overview"]')
+    const layer = score.querySelector('[data-run-score-layer="run"]')
     expect(layer?.className).toContain('bg-muted/30')
-    expect(fetchedUrls).toContain(`/api/observe/run/${encodeURIComponent(MULTI_RUN_ID)}/run-scorecard`)
+    expect(fetchedUrls).toContain(`/api/observe/run/${encodeURIComponent(MULTI_RUN_ID)}/scorecard`)
     await act(async () => { await new Promise(r => setTimeout(r, 0)) })
     expect(score.querySelector('[data-run-scorecard]')?.textContent).toContain('84')
-    const cards = [...score.querySelectorAll('[data-member-score-card]')]
-    expect(cards.map(c => c.getAttribute('data-member-score-card'))).toEqual(MULTI_SIDS)
-    // 每张成员卡自取会话卡，总分落卡
-    for (const sid of MULTI_SIDS) {
-      expect(fetchedUrls).toContain(
-        `/api/observe/run/${encodeURIComponent(MULTI_RUN_ID)}/scorecard?taskId=${sid}&framework=opencode&member=${sid}`,
-      )
-    }
-    expect(cards[0]!.textContent).toContain('86')
-    // 总览层不拉任一成员的会话卡正文（只有 run 主卡自己的六维能力图，没有会话视图）
+    // 没有成员卡墙，也不向任何成员要会话卡
+    expect(score.querySelectorAll('[data-member-score-card]')).toHaveLength(0)
+    expect(fetchedUrls.some(u => u.includes('/scorecard?'))).toBe(false)
     expect(score.querySelectorAll('svg[aria-label="六维能力图"]')).toHaveLength(1)
-    expect(score.querySelector('[data-score-session]')).toBeNull()
-
-    // 点成员卡 → 会话视图层：身份锚 = 该成员，头部有返回与翻页
-    const target = cards[1]! as HTMLElement
-    await act(async () => { target.click() })
+    // 证据属于哪个会话，就取那个会话的 turn-digest
+    const chip = [...score.querySelectorAll<HTMLElement>('[role="button"]')].find(c => c.textContent?.includes('自报：57/57'))!
+    await act(async () => { chip.click() })
     await act(async () => { await new Promise(r => setTimeout(r, 0)) })
-    expect(score.querySelector('[data-run-score-layer="session"]')).toBeTruthy()
-    expect(score.querySelector('[data-score-session="rfm3-ses-mini-b"]')).toBeTruthy()
-    expect(score.querySelector('[data-run-score-members]')).toBeNull()
-    const back = [...score.querySelectorAll('button')].find(b => b.textContent?.includes('Run 评分'))
-    expect(back).toBeTruthy()
-    expect(score.querySelector('[data-score-session-nav]')?.textContent).toContain('2 / 3')
-
-    // 返回 → 回到 Run 总览
-    await act(async () => { back!.click() })
-    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
-    expect(score.querySelector('[data-run-score-layer="overview"]')).toBeTruthy()
-
+    expect(fetchedUrls).toContain(`/api/observe/run/${encodeURIComponent(MULTI_RUN_ID)}/turn-digest?member=${SID}`)
+    expect(fetchedUrls.some(u => u.includes('/api/observe/session/'))).toBe(false)
   })
 
-  it('Score 深链 ?member= 直达该成员的会话视图（跳过 Run 总览）', async () => {
+  it('Score 深链 ?member=：评分面板不受成员选择影响，仍是 run 卡', async () => {
     await renderMulti('?tab=score&member=rfm3-ses-mini-c')
     const score = document.querySelector('[data-run-tab="score"]')!
-    expect(score.querySelector('[data-run-score-layer="session"]')).toBeTruthy()
-    expect(score.querySelector('[data-score-session="rfm3-ses-mini-c"]')).toBeTruthy()
-    expect(score.querySelector('[data-run-score-members]')).toBeNull()
+    expect(score.querySelector('[data-run-score-layer="run"]')).toBeTruthy()
+    expect(score.querySelector('[data-run-scorecard]')).toBeTruthy()
   })
 })

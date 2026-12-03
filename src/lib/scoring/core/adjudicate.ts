@@ -24,30 +24,31 @@ export function adjudicationDir(): string {
   return process.env.SCORING_ADJUDICATION_DIR ?? path.join(insightDataHome(), 'adjudications');
 }
 
-/** 疑似点标识：子项 × 轮次 × 标签（评分可重算，轮次与标签稳定即可对上） */
+/** 疑似点标识：子项 × 会话 × 轮次 × 标签（评分可重算，来源会话、轮次与标签稳定即可对上） */
 export function pointKeyOf(itemId: string, e: Evidence): string {
-  return `${itemId}|${e.turnIndex ?? '-'}|${e.label}`;
+  return `${itemId}|${e.member ?? ''}|${e.turnIndex ?? '-'}|${e.label}`;
 }
 
-function fileOf(sessionId: string): string {
-  if (!/^[A-Za-z0-9_.\-]+$/.test(sessionId)) throw new Error(`非法 sessionId：${sessionId.slice(0, 40)}`);
-  return path.join(adjudicationDir(), `${sessionId}.json`);
+function fileOf(subjectId: string): string {
+  const id = subjectId.replace(/:/g, '_');
+  if (!/^[A-Za-z0-9_.\-]+$/.test(id)) throw new Error(`非法评分对象 id：${subjectId.slice(0, 40)}`);
+  return path.join(adjudicationDir(), `${id}.json`);
 }
 
-export function loadAdjudications(sessionId: string): Record<string, { verdict: AdjudicationVerdict; at: string }> {
+export function loadAdjudications(subjectId: string): Record<string, { verdict: AdjudicationVerdict; at: string }> {
   try {
-    return JSON.parse(fs.readFileSync(fileOf(sessionId), 'utf-8'));
+    return JSON.parse(fs.readFileSync(fileOf(subjectId), 'utf-8'));
   } catch {
     return {};
   }
 }
 
-export function recordAdjudication(sessionId: string, key: string, verdict: AdjudicationVerdict): void {
+export function recordAdjudication(subjectId: string, key: string, verdict: AdjudicationVerdict): void {
   const dir = adjudicationDir();
   fs.mkdirSync(dir, { recursive: true });
-  const rec = loadAdjudications(sessionId);
+  const rec = loadAdjudications(subjectId);
   rec[key] = { verdict, at: new Date().toISOString() };
-  fs.writeFileSync(fileOf(sessionId), JSON.stringify(rec, null, 2), 'utf-8');
+  fs.writeFileSync(fileOf(subjectId), JSON.stringify(rec, null, 2), 'utf-8');
 }
 
 /** 维度披露跟复核态走——复核完成后再挂「建议人工复核」就是过期提示 */
@@ -73,8 +74,7 @@ export function applyAdjudications(
   defs: DimensionDefinition[],
   liveProfile?: { id: string; name: string } | null,
 ): Scorecard {
-  // 人工复核是会话级覆盖层：run 卡没有疑似点复核，直接原样返回
-  if (card.subject.kind !== 'session') return card;
+  // 人工复核按评分对象存（run 卡的疑似点同样逐点确认）
   const rec = loadAdjudications(card.subject.id);
   const recordOf = (itemId: string, e: Evidence): AdjudicationVerdict | null =>
     rec[pointKeyOf(itemId, e)]?.verdict ?? null;

@@ -253,7 +253,7 @@ describe('试算 API 与端到端', () => {
 
   it('评分卡端到端：规则维零 LLM 出现在 D7（确定性层即出，不必开语义评审）', async () => {
     await importFixture();
-    const card = await runScorecard(SID, prisma, { store });
+    const card = await runScorecard(`solo:${SID}`, prisma, { store }).then(g => g.card!);
     expect(card!.status).toBe('completed');
     const rule = card!.dimensions.find(d => d.dimensionId.startsWith('D7'))!.items.find(i => i.itemId === 'D7.ran-tests')!;
     expect(rule.verdict).toBe('pass');

@@ -54,6 +54,11 @@ function safeId(id: string): string {
   return id;
 }
 
+/** 评分对象 → 落盘用的文件名主体。run 的 id 可能带冒号（solo:<taskId>），换成下划线 */
+export function fileIdOfSubject(subject: ScoreSubject): string {
+  return safeId(subject.id.replace(/:/g, '_'));
+}
+
 /** 读时归一：@2 卡 → @3（sessionId → subject.session）；其他形态原样 */
 export function normalizeCard(v: unknown): Scorecard | null {
   if (!v || typeof v !== 'object') return null;
@@ -82,14 +87,14 @@ export class FileScorecardStore implements ScorecardStore {
   private writeQueues = new Map<string, Promise<void>>();
 
   private latestPath(subject: ScoreSubject): string {
-    const id = safeId(subject.id);
+    const id = fileIdOfSubject(subject);
     return subject.kind === 'run'
       ? path.join(this.dir, RUN_DIR, `${id}.json`)
       : path.join(this.dir, `${id}.json`);
   }
 
   private archiveDir(subject: ScoreSubject): string {
-    const id = safeId(subject.id);
+    const id = fileIdOfSubject(subject);
     return subject.kind === 'run'
       ? path.join(this.dir, 'archive', RUN_DIR, id)
       : path.join(this.dir, 'archive', id);

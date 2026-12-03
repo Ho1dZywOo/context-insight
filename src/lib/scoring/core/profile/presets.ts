@@ -36,8 +36,8 @@ export const PRESETS: ScoringProfile[] = [
     version: 1,
     id: 'preset:operator',
     name: '算子开发',
-    note: '重产出质量：D3 权重提到 45%，D2 让位到 10%',
-    dimensionWeights: { D2: 0.10, D3: 0.45, D4: 0.15, D5: 0.15, D6: 0.15 },
+    note: '重产出质量：D3 权重提到 40%，D2 让位到 10%（D1 完成度固定占 10%）',
+    dimensionWeights: { D2: 0.10, D3: 0.40, D4: 0.15, D5: 0.15, D6: 0.10 },
   },
   {
     schema: 'scoring-profile',

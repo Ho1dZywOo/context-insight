@@ -8,9 +8,8 @@
 
 'use client';
 
-// 评分卡的维度明细件（会话六维卡与 run 六维卡共用）：维度卡 + 子项行 + 档位色 /
-// 进度条 / 判定徽标。不认识具体维度——遍历 dimensions 按角色出组件；证据芯片
-// 去哪由宿主通过 onEvidence 决定（会话卡跳轮次，run 卡跳节点 / 成员）。
+// 评分卡的维度明细件：维度卡 + 子项行 + 档位色 / 进度条 / 判定徽标。不认识具体维度——
+// 遍历 dimensions 按角色出组件；证据芯片去哪由宿主通过 onEvidence 决定（跳到来源会话的那一轮）。
 
 import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -106,15 +105,19 @@ const SCORE_NUMBERS_NOTE = [
   '③ 维内 N% —— 该子项在维度总分里的权重（只有加权维的计分子项有；按次扣分/组合判定维没有逐项权重）',
 ].join('\n');
 
-/** 证据芯片的定位标记：轮次证据 §轮次；run 卡的成员证据给成员 id */
-export function evidenceMark(e: Evidence): string {
-  if (e.member) return e.member;
-  return e.turnIndex != null ? `§${e.turnIndex}` : '§';
+/** 证据芯片的定位标记：来源会话的简称 + §轮次（会话名由宿主给；不给则用会话 id） */
+export function evidenceMark(e: Evidence, memberLabel?: (taskId: string) => string): string {
+  const who = e.member ? (memberLabel?.(e.member) ?? e.member) : null;
+  const turn = e.turnIndex != null ? `§${e.turnIndex}` : null;
+  if (who && turn) return `${who} ${turn}`;
+  return who ?? turn ?? '§';
 }
 
-export function SubItemRow({ taskId, item, onEvidence, onAdjudicate, adjBusy }: {
+export function SubItemRow({ taskId, item, onEvidence, onAdjudicate, adjBusy, memberLabel }: {
   taskId: string;
   item: SubItemResult;
+  /** 来源会话 → 显示名（证据芯片与逐会话结果用） */
+  memberLabel?: (taskId: string) => string;
   /** 证据点击（宿主决定去哪：会话卡跳轮次、run 卡跳节点/成员）；不给则退化为工作台深链 */
   onEvidence?: (e: Evidence) => void;
   onAdjudicate?: (itemId: string, e: Evidence, confirmed: 'problem' | 'fine') => void;
@@ -168,6 +171,30 @@ export function SubItemRow({ taskId, item, onEvidence, onAdjudicate, adjBusy }: 
           {item.formula && (
             <div className="rounded bg-muted/50 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed break-all">{item.formula}</div>
           )}
+          {item.sessions && item.sessions.length > 0 && (
+            <div className="space-y-1" data-item-sessions={item.itemId}>
+              <p className="text-[10px] text-muted-foreground">逐会话（各会话单独算的结果不同，按得分从低到高）：</p>
+              {item.sessions.map(s => {
+                const score = s.score ?? 0;
+                return (
+                  <span
+                    key={s.taskId}
+                    role={onEvidence ? 'button' : undefined}
+                    tabIndex={onEvidence ? 0 : undefined}
+                    onClick={() => onEvidence?.({ turnIndex: null, label: s.taskId, member: s.taskId })}
+                    title={onEvidence ? '跳转到这个会话' : undefined}
+                    className={`flex w-full items-center gap-2 text-[11px] ${onEvidence ? 'cursor-pointer' : ''}`}
+                  >
+                    <span className="truncate flex-1">{memberLabel?.(s.taskId) ?? s.taskId}</span>
+                    <span className="font-mono tabular-nums text-muted-foreground shrink-0">
+                      {s.value != null ? formatValue({ ...item, value: s.value, unit: item.unit }) : ''}{s.verdict ? ` ${VERDICT_TEXT[s.verdict] ?? s.verdict}` : ''}
+                    </span>
+                    <span className="font-mono tabular-nums font-medium shrink-0" style={{ color: bandHex(score) }}>{Math.round(score * 100)}/100</span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
           {item.attribution && item.attribution.length > 0 && (
             <div className="space-y-1">
               {item.attribution.map((a, i) => (
@@ -190,14 +217,14 @@ export function SubItemRow({ taskId, item, onEvidence, onAdjudicate, adjBusy }: 
                   : 'text-blue-600 dark:text-blue-400 font-mono';
               const inner = (
                 <>
-                  <span className={markClass}>{evidenceMark(e)}</span>
+                  <span className={markClass}>{evidenceMark(e, memberLabel)}</span>
                   <span className="text-muted-foreground truncate max-w-[420px]">{e.label}</span>
                 </>
               );
               // 页内跳转（宿主给 onEvidence 时零刷新）；独立页退化为带 errorTurn 的深链
               const jumpable = e.member != null || e.turnIndex != null;
               if (onEvidence && jumpable) {
-                const where = e.member ? '跳转成员' : `跳转会话 §${e.turnIndex}`;
+                const where = e.turnIndex != null ? `跳转到 ${e.member ? `${memberLabel?.(e.member) ?? e.member} 的` : ''}第 ${e.turnIndex} 轮` : '跳转到来源会话';
                 return (
                   <span key={i} role="button" tabIndex={0} onClick={() => onEvidence(e)} title={`${e.label}（${where}）`} className={`${chipClass} cursor-pointer`}>
                     {inner}
@@ -247,9 +274,9 @@ export function SubItemRow({ taskId, item, onEvidence, onAdjudicate, adjBusy }: 
               {item.evidence.map((e, i) => (
                 <div key={i} className="flex items-center gap-1.5 text-[11px]">
                   {onEvidence && e.turnIndex != null ? (
-                    <span role="button" tabIndex={0} onClick={() => onEvidence(e)} title={`跳转会话 §${e.turnIndex}`} className="font-mono text-blue-600 dark:text-blue-400 shrink-0 cursor-pointer">{evidenceMark(e)}</span>
+                    <span role="button" tabIndex={0} onClick={() => onEvidence(e)} title={`跳转到 ${e.member ? `${memberLabel?.(e.member) ?? e.member} 的` : ''}第 ${e.turnIndex} 轮`} className="font-mono text-blue-600 dark:text-blue-400 shrink-0 cursor-pointer">{evidenceMark(e, memberLabel)}</span>
                   ) : (
-                    <span className="font-mono text-blue-600 dark:text-blue-400 shrink-0">{evidenceMark(e)}</span>
+                    <span className="font-mono text-blue-600 dark:text-blue-400 shrink-0">{evidenceMark(e, memberLabel)}</span>
                   )}
                   <span className="flex-1 truncate text-muted-foreground" title={e.label}>{e.label}</span>
                   {e.adj ? (
@@ -271,12 +298,14 @@ export function SubItemRow({ taskId, item, onEvidence, onAdjudicate, adjBusy }: 
 }
 
 /** 维度卡：通用组件——不认识具体维度，按角色出组件（会话卡六维 / run 卡六维共用） */
-export function DimensionCard({ taskId, dim, onEvidence, onAdjudicate, adjBusy }: {
+export function DimensionCard({ taskId, dim, onEvidence, onAdjudicate, adjBusy, memberLabel }: {
   taskId: string;
   dim: DimensionResult;
   onEvidence?: (e: Evidence) => void;
   onAdjudicate?: (itemId: string, e: Evidence, confirmed: 'problem' | 'fine') => void;
   adjBusy?: boolean;
+  /** 来源会话 → 显示名 */
+  memberLabel?: (taskId: string) => string;
 }) {
   const na = dim.status === 'not-applicable';
   const acc = bandHex(dim.score, dim.verdict);
@@ -307,7 +336,7 @@ export function DimensionCard({ taskId, dim, onEvidence, onAdjudicate, adjBusy }
       <CardContent className="px-2.5 pb-2.5 space-y-1">
         {/* 密度：有效项两列（容器查询——按卡片自身宽决定，三列布局的窄卡不再硬挤两列）；不适用项折叠成一行（"这维为什么缺信息"一行说清，不逐项占行） */}
         <div className="grid gap-x-4 gap-y-0 @[520px]:grid-cols-2">
-          {dim.items.filter(i => i.status !== 'not-applicable').map(item => <SubItemRow key={item.itemId} taskId={taskId} item={item} onEvidence={onEvidence} onAdjudicate={onAdjudicate} adjBusy={adjBusy} />)}
+          {dim.items.filter(i => i.status !== 'not-applicable').map(item => <SubItemRow key={item.itemId} taskId={taskId} item={item} onEvidence={onEvidence} onAdjudicate={onAdjudicate} adjBusy={adjBusy} memberLabel={memberLabel} />)}
         </div>
         {(() => {
           const skipped = dim.items.filter(i => i.status === 'not-applicable');

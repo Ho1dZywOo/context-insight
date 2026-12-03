@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { insightDataHome } from '@/lib/ingest/import-paths';
-import type { JudgeCallMeta, LlmClient } from '../core/assembler/types';
+import type { JudgeCallMeta, LlmClient } from './assembler/types';
 
 const CACHE_DIR_NAME = 'llm-cache';
 const CACHE_VERSION = 1;

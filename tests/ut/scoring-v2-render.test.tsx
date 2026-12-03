@@ -15,7 +15,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { createElement } from 'react';
-import { TrajectoryScoring } from '@/components/scoring/TrajectoryScoring';
+import { RunScorecard } from '@/components/scoring/RunScorecard';
 import { totalFormulaOf } from '@/components/scoring/scorecard/ScorecardView';
 import { MateProgressText } from '@/components/scoring/scorecard/ReviewProgress';
 import type { Scorecard } from '@/lib/scoring';
@@ -86,7 +86,7 @@ function mkCard(): Scorecard {
   };
 }
 
-describe('TrajectoryScoring v2 渲染', () => {
+describe('RunScorecard v2 渲染', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
 
@@ -108,13 +108,13 @@ describe('TrajectoryScoring v2 渲染', () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => ({
       ok: true,
       status: 200,
-      json: async () => mkCard(),
+      json: async () => ({ scorecard: mkCard() }),
     }));
     vi.stubGlobal('fetch', fetchMock);
 
     mount();
     await act(async () => {
-      root!.render(createElement(TrajectoryScoring, { taskId: TASKID, embedded: true }));
+      root!.render(createElement(RunScorecard, { runId: `solo:${TASKID}`, members: [{ taskId: TASKID, displayName: '主会话' }], onEvidence: () => {} }));
     });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 
@@ -167,7 +167,7 @@ describe('TrajectoryScoring v2 渲染', () => {
     // loading↔ok 收敛：scorecard GET 1 次 + ScoringCriteria 口径 GET 1 次 + Mate Agent 探测 GET 1 次，不循环
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls.map(c => String(c[0])).some(u => u.includes('/api/observe/scoring/profiles'))).toBe(true);
-    expect(fetchMock.mock.calls.map(c => String(c[0])).some(u => u.includes('/api/observe/session/mate-agent'))).toBe(true);
+    expect(fetchMock.mock.calls.map(c => String(c[0])).some(u => u.includes('/scorecard/mate-agent'))).toBe(true);
   });
 
   it('aborted 卡：显示评价中止（截断不评）', async () => {
@@ -175,11 +175,11 @@ describe('TrajectoryScoring v2 渲染', () => {
     card.status = 'aborted';
     card.abortReason = 'truncated';
     card.dimensions = [];
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => card })));
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ scorecard: card }) })));
 
     mount();
     await act(async () => {
-      root!.render(createElement(TrajectoryScoring, { taskId: TASKID, embedded: true }));
+      root!.render(createElement(RunScorecard, { runId: `solo:${TASKID}`, members: [{ taskId: TASKID, displayName: '主会话' }], onEvidence: () => {} }));
     });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 
@@ -190,11 +190,11 @@ describe('TrajectoryScoring v2 渲染', () => {
   it('无 review 盖章（规则层重算 / 旧缓存卡）：工具类型回落「确定性层」，完成时间用 computedAt', async () => {
     const card = mkCard();
     delete card.review;
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => card })));
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ scorecard: card }) })));
 
     mount();
     await act(async () => {
-      root!.render(createElement(TrajectoryScoring, { taskId: TASKID, embedded: true }));
+      root!.render(createElement(RunScorecard, { runId: `solo:${TASKID}`, members: [{ taskId: TASKID, displayName: '主会话' }], onEvidence: () => {} }));
     });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 
@@ -214,12 +214,14 @@ describe('TrajectoryScoring v2 渲染', () => {
         { turnIndex: 174, label: '含变量的危险命令：rm -rf $R/docs2' },
       ],
     }];
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => ({ ok: true, status: 200, json: async () => card }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => ({
+      ok: true, status: 200, json: async () => (String(input).includes('adjudicate') ? card : { scorecard: card }),
+    }));
     vi.stubGlobal('fetch', fetchMock);
 
     mount();
     await act(async () => {
-      root!.render(createElement(TrajectoryScoring, { taskId: TASKID, embedded: true }));
+      root!.render(createElement(RunScorecard, { runId: `solo:${TASKID}`, members: [{ taskId: TASKID, displayName: '主会话' }], onEvidence: () => {} }));
     });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 
@@ -234,7 +236,7 @@ describe('TrajectoryScoring v2 渲染', () => {
     expect(btn).toBeTruthy();
     await act(async () => { btn!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
-    const call = fetchMock.mock.calls.find(c => String(c[0]).includes('/api/observe/session/scorecard/adjudicate'));
+    const call = fetchMock.mock.calls.find(c => String(c[0]).includes('/scorecard/adjudicate'));
     expect(call).toBeTruthy();
     const body = JSON.parse(String(call![1]!.body)) as { itemId: string; label: string; confirmed: string };
     expect(body.itemId).toBe('D2.destructive');

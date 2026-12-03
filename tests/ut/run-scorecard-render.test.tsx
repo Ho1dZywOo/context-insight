@@ -9,7 +9,7 @@
 // @vitest-environment happy-dom
 
 // run 评分卡渲染冒烟：版式与会话卡同一个骨架（吸顶工具条 → 总分卡 → 六维能力图 + 维度卡两列
-// → 评分标准公示）；证据芯片按类型分流（成员 → onSelectMember(成员)，轮次 → onSelectMember(主控)）；
+// → 评分标准公示）；证据芯片点击交给宿主 onEvidence（带来源会话与会话内轮次序号）；
 // loading↔ok 收敛（fetch 恰好一次）；scorecard null（没有主控会话的 run）整层不渲染。
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
@@ -45,7 +45,7 @@ function mkCard(): Scorecard {
     computedAt: '2026-10-13T10:00:00.000Z',
     status: 'completed',
     framework: { totalScore: 0.84, veto: null, coverage: 1, weightsUsed: { D1: 0.1, D2: 0.15, D3: 0.3, D4: 0.15, D5: 0.15, D6: 0.15 }, profile: null },
-    meta: { semanticUsed: false, scorerVersion: 'v2.0', orchestratorTaskId: 'ses_main' },
+    meta: { semanticUsed: false, scorerVersion: 'v3.0', rootTaskId: 'ses_main' },
     dimensions: [
       {
         dimensionId: 'D1', name: '完成度', english: 'Completion', role: 'veto', status: 'scored', verdict: '完成', score: 0.89,
@@ -100,7 +100,7 @@ vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit
   const url = typeof input === 'string' ? input : input.toString();
   fetchCalls.push(`${init?.method ?? 'GET'} ${url}`);
   if (init?.method === 'POST') postBodies.push(String(init.body));
-  if (url.endsWith('/run-scorecard/mate-agent') && !init?.method) {
+  if (url.endsWith('/scorecard/mate-agent') && !init?.method) {
     return { ok: true, status: 200, json: async () => ({ tools: mateTools }) };
   }
   if (init?.method === 'POST') {
@@ -131,12 +131,12 @@ async function render(props: Partial<Parameters<typeof RunScorecard>[0]> = {}) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  const onSelectMember = vi.fn();
+  const onEvidence = vi.fn();
   await act(async () => {
-    root!.render(createElement(RunScorecard, { runId: RUN_ID, onSelectMember, ...props }));
+    root!.render(createElement(RunScorecard, { runId: RUN_ID, members: [{ taskId: 'ses_main', displayName: '主控' }, { taskId: 'ses_b_e2', displayName: '节点 b' }], onEvidence, ...props }));
   });
   await act(async () => { await new Promise(r => setTimeout(r, 0)); });
-  return { container, onSelectMember };
+  return { container, onEvidence };
 }
 
 afterEach(() => {
@@ -153,14 +153,14 @@ afterEach(() => {
   mateTools = ['opencode', 'claude'];
   reviewEvents = [
     { type: 'progress', done: 1, total: 5, current: 'D3 完成质量' },
-    { type: 'done', card: { ...mkCard(), meta: { semanticUsed: true, scorerVersion: 'v2.0', orchestratorTaskId: 'ses_main' }, review: { reviewer: 'mate', tool: 'opencode' } } },
+    { type: 'done', card: { ...mkCard(), meta: { semanticUsed: true, scorerVersion: 'v3.0', rootTaskId: 'ses_main' }, review: { reviewer: 'mate', tool: 'opencode' } } },
   ];
 });
 
 describe('RunScorecard', () => {
-  it('版式与会话卡同一副骨架：吸顶工具条 → 总分卡（总分 + 权重算式）→ 六维能力图 + 六张维度卡 → 评分标准公示；取数走 run-scorecard 端点且恰好一次，另探测一次本机 agent 工具', async () => {
+  it('版式与会话卡同一副骨架：吸顶工具条 → 总分卡（总分 + 权重算式）→ 六维能力图 + 六张维度卡 → 评分标准公示；取数走 run 级 scorecard 端点且恰好一次，另探测一次本机 agent 工具、读一次评分模板', async () => {
     const { container } = await render();
-    expect([...fetchCalls].sort()).toEqual([`GET /api/observe/run/${RUN_ID}/run-scorecard`, `GET /api/observe/run/${RUN_ID}/run-scorecard/mate-agent`].sort());
+    expect([...fetchCalls].sort()).toEqual([`GET /api/observe/run/${RUN_ID}/scorecard`, `GET /api/observe/run/${RUN_ID}/scorecard/mate-agent`, 'GET /api/observe/scoring/profiles'].sort());
     const top = container.querySelector('[data-run-scorecard]')!;
     expect(top).toBeTruthy();
     expect(top.getAttribute('data-run-scorecard')).toBe('ok');
@@ -191,20 +191,20 @@ describe('RunScorecard', () => {
     expect(top.textContent).toContain('否决维 · 完成度分进总分 10%');
   });
 
-  it('证据芯片：轮次证据 → onSelectMember(主控)；成员证据 → onSelectMember(该成员)', async () => {
-    const { container, onSelectMember } = await render();
+  it('证据芯片：点击交给宿主，带上来源会话与会话内轮次序号', async () => {
+    const { container, onEvidence } = await render();
     const chips = [...container.querySelectorAll<HTMLElement>('[role="button"]')];
     const turnChip = chips.find(c => c.textContent?.includes('读到运行状态'))!;
     const memberChip = chips.find(c => c.textContent?.includes('ses_b_e2'))!;
-    expect(turnChip).toBeTruthy();
-    expect(memberChip).toBeTruthy();
+    expect(turnChip.textContent).toContain('§9');
+    expect(memberChip.textContent).toContain('节点 b');
     await act(async () => { turnChip.click(); });
     await act(async () => { memberChip.click(); });
-    expect(onSelectMember.mock.calls).toEqual([['ses_main'], ['ses_b_e2']]);
+    expect(onEvidence.mock.calls.map(c => [c[0].member, c[0].turnIndex])).toEqual([['ses_main', 9], ['ses_b_e2', null]]);
   });
 
   it('不适用（scorecard null）整层不渲染；加载态不闪内容', async () => {
-    payload = { scorecard: null, reason: 'no-main-session' };
+    payload = { scorecard: null, reason: 'no-sessions' };
     const { container } = await render();
     expect(container.querySelector('[data-run-scorecard]')).toBeNull();
     expect(container.textContent).toBe('');
@@ -222,7 +222,7 @@ describe('RunScorecard', () => {
     await act(async () => { run.click(); });
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
     // 服务端一条进度都还没回时就有横幅：与「准备中」不同，维度数打底的进度文案已经在动
-    expect(fetchCalls.filter(c => c.startsWith('POST'))).toEqual([`POST /api/observe/run/${RUN_ID}/run-scorecard/mate-agent`]);
+    expect(fetchCalls.filter(c => c.startsWith('POST'))).toEqual([`POST /api/observe/run/${RUN_ID}/scorecard/mate-agent`]);
     expect(JSON.parse(postBodies[0])).toEqual({ tool: 'opencode' });
     const banner = container.querySelector('[data-score-reviewing="mate"]')!;
     expect(banner.textContent).toContain('Mate Agent 评审运行中');

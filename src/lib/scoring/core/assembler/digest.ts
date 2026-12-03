@@ -48,7 +48,7 @@ function bridgeLines(bridges: BridgeRow[]): string[] {
 }
 
 /** 产出材料：写过的文件 + 最终内容摘要（D3 正确性评审的 diff 材料） */
-function changeLines(toolCalls: ScoreToolCall[]): string[] {
+export function changeLines(toolCalls: ScoreToolCall[]): string[] {
   const lastWriteByFile = new Map<string, string>();
   for (const tc of toolCalls) {
     const n = tc.toolName.toLowerCase();

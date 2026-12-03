@@ -17,7 +17,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { createElement } from 'react';
-import { TrajectoryScoring } from '@/components/scoring/TrajectoryScoring';
+import { RunScorecard } from '@/components/scoring/RunScorecard';
 import type { Scorecard } from '@/lib/scoring';
 import { SCORECARD_SCHEMA } from '@/lib/scoring';
 
@@ -40,7 +40,7 @@ function mkCard(): Scorecard {
   };
 }
 
-describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
+describe('RunScorecard 评审运行中的配置入口门控', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
 
@@ -77,7 +77,7 @@ describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
     const scorecardPosts: string[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes('/api/observe/session/mate-agent') && init?.method === 'POST') {
+      if (url.includes('/scorecard/mate-agent') && init?.method === 'POST') {
         // 挂起的评审流：一条 progress 后不 close——模拟长评审窗口
         const body = new ReadableStream<Uint8Array>({
           start(c) {
@@ -87,12 +87,12 @@ describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
         });
         return { ok: true, status: 200, body } as unknown as Response;
       }
-      if (url.includes('/api/observe/session/mate-agent')) {
+      if (url.includes('/scorecard/mate-agent')) {
         return { ok: true, status: 200, json: async () => ({ tools: ['opencode'] }) } as unknown as Response;
       }
-      if (url.includes('/api/observe/session/scorecard')) {
+      if (url.includes('/scorecard')) {
         if (init?.method === 'POST') scorecardPosts.push(url);
-        return { ok: true, status: 200, json: async () => mkCard() } as unknown as Response;
+        return { ok: true, status: 200, json: async () => ({ scorecard: mkCard() }) } as unknown as Response;
       }
       return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
     });
@@ -100,7 +100,7 @@ describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
 
     mount();
     await act(async () => {
-      root!.render(createElement(TrajectoryScoring, { taskId: TASKID, embedded: true }));
+      root!.render(createElement(RunScorecard, { runId: `solo:${TASKID}`, members: [{ taskId: TASKID, displayName: '主会话' }], onEvidence: () => {} }));
     });
     await flush();
 

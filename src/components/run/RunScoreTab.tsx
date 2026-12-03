@@ -1,32 +1,30 @@
 "use client";
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
-// This program is free software, you can redistribute it and/or modify it under the terms of
+// This program is free software: you can redistribute it and/or modify it under the terms and conditions of
 // CANN Open Software License Agreement Version 2.0 (the "License").
-// Please refer to the License for details. You should not use this file except in compliance with the License.
+// Please refer to the License for details. You may not use this file except in compliance with the License.
 // THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
-// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
-// Run Score tab（design: docs/design/run-first-architecture/design.md §3.4，刀I3）。
-// 壳：按层级规则（lib/run/score-level）在两层之间切换，持有导出动作。
-//  - Run 总览层（成员会话 ≥ 2 且未选中成员）：run 评分主卡 + 成员评分卡片墙
-//  - 会话视图层（选中了成员，或 run 只有一个成员会话——Graph N=1 时它就是根）：
-//    该成员的完整评分卡，头部可返回总览 / 翻页
-// 层级由 view.member 推导（null = 总览），深链与浏览器返回天然可用。
-// 板块内导出评分 JSON（issue #116，RSI 自循环演进语料）：动作住在数据所在
-// 处——全员评分卡 + 维度定义快照，页面按钮与 score-export 端点同款载荷。
+// Run Score tab：整个 run 一张评分卡。证据芯片跳到来源会话的那一轮——轮次序号是该会话
+// 自己的，先取该会话的 turn-digest 轻摘要换成 turnId，再交给宿主打开。
+// 导出评分 JSON（issue #116，RSI 自循环演进语料）：这个 run 的评分卡 + 维度定义快照，
+// 页面按钮与 score-export 端点同款载荷。
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileJsonIcon, Loader2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { notifyError } from "@/components/NoticeHud";
-import { ScoreOverview } from "@/components/scoring/ScoreOverview";
-import { ScoreSessionView } from "@/components/scoring/ScoreSessionView";
+import { RunScorecard } from "@/components/scoring/RunScorecard";
 import { fallbackDownload } from "@/lib/observe/export-download";
 import { scoreExportFileName } from "@/lib/observe/score-export-name";
+import { runMemberUrlFor } from "@/lib/observe/member-url";
 import { isSoloRunId, soloTaskIdOf } from "@/lib/run/identity";
+import { useRunDataEpoch } from "@/lib/run/data-epoch";
 import type { RunMemberRow } from "@/lib/run/member-rows";
-import { RUN_SCORE_MIN_MEMBERS, scoreLevelOf } from "@/lib/run/score-level";
+import { buildMainAgentTurnMap, type TurnDigest } from "@/lib/shared/turn-digest";
+import type { Evidence } from "@/lib/scoring";
 
 export interface RunScoreTabProps {
   runId: string;
@@ -35,14 +33,42 @@ export interface RunScoreTabProps {
   members: RunMemberRow[];
   member: string | null;
   onMemberChange: (member: string | null) => void;
-  onOpenTurn: (turnId: string) => void;
+  /** 打开某个会话的某一轮（member 缺省 = 当前选中的会话） */
+  onOpenTurn: (turnId: string, member?: string) => void;
 }
 
-export function RunScoreTab({ runId, runName, members, member, onMemberChange, onOpenTurn }: RunScoreTabProps) {
+export function RunScoreTab({ runId, runName, members, onMemberChange, onOpenTurn }: RunScoreTabProps) {
+  const dataEpoch = useRunDataEpoch();
   const [exporting, setExporting] = useState(false);
-  // 选中成员不在成员表里（陈旧链接）按未选中处理；只有一个成员会话时它恒为当前成员
-  const active = members.find(m => m.taskId === member) ?? (members.length === 1 ? members[0] : null);
-  const level = scoreLevelOf(members.length, active?.taskId ?? null);
+  /** 各会话的 轮次序号 → turnId 映射（按数据纪元取，取不到只损失跳转） */
+  const turnMaps = useRef(new Map<string, Map<number, string>>());
+
+  useEffect(() => {
+    turnMaps.current.clear();
+  }, [dataEpoch]);
+
+  async function openEvidence(e: Evidence) {
+    const taskId = e.member ?? members[0]?.taskId;
+    if (!taskId) return;
+    if (e.turnIndex == null) {
+      onMemberChange(taskId);
+      return;
+    }
+    let map = turnMaps.current.get(taskId);
+    if (!map) {
+      try {
+        const res = await fetch(runMemberUrlFor(runId, taskId)("turn-digest"));
+        const digest = res.ok ? (await res.json()) as TurnDigest | null : null;
+        map = buildMainAgentTurnMap(digest?.turns ?? []);
+      } catch {
+        map = new Map();
+      }
+      turnMaps.current.set(taskId, map);
+    }
+    const turnId = map.get(e.turnIndex);
+    if (turnId) onOpenTurn(turnId, taskId);
+    else onMemberChange(taskId);
+  }
 
   async function handleExportScore() {
     if (exporting) return;
@@ -63,7 +89,7 @@ export function RunScoreTab({ runId, runName, members, member, onMemberChange, o
         runName,
       });
       fallbackDownload(blob, filename);
-      toast.success("Score data exported", { description: `${filename} — 六维评分卡 + 维度定义快照（RSI 演进语料）` });
+      toast.success("Score data exported", { description: `${filename} — 评分卡 + 维度定义快照（RSI 演进语料）` });
     } catch {
       notifyError("Export score failed", "Network error");
     } finally {
@@ -77,44 +103,16 @@ export function RunScoreTab({ runId, runName, members, member, onMemberChange, o
       className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
       onClick={handleExportScore}
       disabled={exporting}
-      title="导出评分 JSON（全员评分卡 + 维度定义快照——RSI 自循环演进语料）"
+      title="导出评分 JSON（这个 run 的评分卡 + 维度定义快照——RSI 自循环演进语料）"
     >
       {exporting ? <Loader2Icon className="size-3.5 animate-spin" /> : <FileJsonIcon className="size-3.5" />}
       导出评分 JSON
     </button>
   );
 
-  if (level === 'overview') {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-muted/30" data-run-score-layer="overview">
-        <ScoreOverview
-          runId={runId}
-          members={members}
-          onSelectMember={onMemberChange}
-          actions={exportButton}
-        />
-      </div>
-    );
-  }
-
-  if (active == null) {
-    return (
-      <div className="flex min-h-0 flex-1 items-center justify-center rounded-2xl bg-muted/30 text-xs text-muted-foreground">
-        本 run 无成员会话，无评分数据。
-      </div>
-    );
-  }
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-muted/30" data-run-score-layer="session">
-      <ScoreSessionView
-        runId={runId}
-        active={active}
-        members={members}
-        onBack={members.length >= RUN_SCORE_MIN_MEMBERS ? () => onMemberChange(null) : undefined}
-        onStep={onMemberChange}
-        onOpenTurn={onOpenTurn}
-        actions={exportButton}
-      />
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-muted/30 p-3" data-run-score-layer="run">
+      <RunScorecard runId={runId} members={members} onEvidence={e => void openEvidence(e)} actions={exportButton} />
     </div>
   );
 }

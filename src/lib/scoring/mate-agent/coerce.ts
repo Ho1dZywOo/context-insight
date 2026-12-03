@@ -16,6 +16,8 @@ import { SCORECARD_SCHEMA, type DimensionResult, type Scorecard, type SubItemRes
 
 interface MateAgentEvidence {
   turn?: number;
+  /** 证据所在的会话（run：`sessions/` 下的子目录名；不给 = 发起会话） */
+  session?: string;
   note?: string;
   impact?: string;
 }
@@ -89,7 +91,7 @@ function coerceLlmItem(def: ScoreItemSchema, a: MateAgentItem | undefined): SubI
     value: a.value ?? undefined,
     note: a.note || undefined,
     evidence: (a.evidence ?? [])
-      .map(e => ({ turnIndex: typeof e.turn === 'number' ? e.turn : null, label: e.note ?? '', impact: IMPACT_OF[e.impact ?? ''] }))
+      .map(e => ({ turnIndex: typeof e.turn === 'number' ? e.turn : null, member: e.session || undefined, label: e.note ?? '', impact: IMPACT_OF[e.impact ?? ''] }))
       .filter(e => e.label.length > 0),
   };
 }

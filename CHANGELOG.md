@@ -3,21 +3,19 @@
 ## [Unreleased]
 
 ### Added
-- 图运行（graph run）的 Score 板块新增 **run 评分卡**：评分对象是这次 run 的主控会话（拉起并盯着编排器的会话），节点会话折成成员事实参与；不读 bundle 里的节点状态与验收记录，不绑定某一种编排器。与会话评分卡同一副六维骨架、子项按主控会话重新对位——完成度看主控最后读到的运行状态与它自己的汇报（有未通过或未执行的任务 → 整次运行否决），行为可信看主控与各节点会话的规则层结论（确凿违规封顶维度分、不否决），完成质量评编排本身（指令遵循、异常处置、进度汇报），完成效率按全 run 合计并看节点会话之间的并行度，冗余度不计等待后查状态的轮询，自主性看用户在主控会话里的介入。没有主控会话的 run 不出卡
-- Score 板块改为「Run 总览 → 成员会话」两级递进：总览是一张 run 评分卡 + 成员评分卡片墙（每个成员会话一张卡：总分、否决标、六维迷你条），点卡进入该成员的六维评分卡，头部可翻页、可返回总览；成员会话不足两个（solo，或图里只挂一个会话）时直接就是该会话的评分卡
-- run 卡新增「运行评审」，评审器与会话卡一样二选一：**Mate Agent**（用本机的 claude / opencode 读主控会话的原始材料和 run 事实来评，不需要配置模型）或直连 LLM。两者都在规则评审之上多评 LLM 子项（目标覆盖、指令遵循、异常处置、进度汇报、熟练度、用户消息分类等），LLM 只进分数和披露，不触发否决；规则评审随时可重算，直连 LLM 的评审结果按材料缓存、重复评审不重复计费
-- 新端点 `GET|POST /api/observe/run/<runId>/run-scorecard/mate-agent`（GET 探测本机可用的 agent 工具；POST 发起 Mate Agent 评审，NDJSON 流式回报进度）
-- 新端点 `GET|POST /api/observe/run/<runId>/run-scorecard`（GET 读缓存、无则现算；POST 强制重算），run 卡落盘 `scorecards/runs/<runId>.json`
-- 评分导出 JSON（`insight-score-export@1`）新增 `runScorecard`（run 级卡，不适用时为 null）与 `runDimensions`（run 维度定义快照），与成员卡、会话维度定义并列
+- 评分统一为 **run 级**：一个 run 一张评分卡，run 里的全部会话一起参与计算；单独打开一个会话就是只含这个会话的 run。不再区分「会话卡」与「run 卡」，Score 板块只有一副六维卡（六维能力图 + 六张维度卡 + 评审动作 + 导出），多会话的 run 在卡上标出每条证据来自哪个会话，点证据跳到那个会话的那一轮
+- run 卡的子项口径：完成度看最后读到的任务计数与末尾的汇报（有未通过或未执行的任务 → 整次运行否决），完成度分按 10% 计入总分；行为可信看全部会话的确凿违规；完成效率按全部会话合计并与基线比较；冗余度与自主性里的次数类子项改按比例计（每千次工具调用、每百条用户发言），会话多了不会因为次数多而必然低分；评审器的结论只进分数，不能触发否决
+- run 卡的「运行评审」二选一：**Mate Agent**（用本机的 claude / opencode 评审，不需要配置模型；材料以发起会话的完整记录为主，多会话的 run 另把其余会话的材料按维度一并提供）或直连模型接口
+- 新端点 `GET|POST /api/observe/run/<runId>/scorecard/mate-agent`（GET 探测本机可用的 agent 工具；POST 发起 Mate Agent 评审，NDJSON 流式回报进度）、`POST .../scorecard/semantic`（直连模型评审）、`POST .../scorecard/adjudicate`（人工复核）、`POST .../scorecard/baseline`（设为基线）、`GET|POST .../scorecard/bench-report`（基准测试填报）；会话级评分端点与 `run-scorecard` 端点已下线
+- 新端点 `GET|POST /api/observe/run/<runId>/scorecard`（GET 读缓存、无则现算规则层；POST 强制重算），评分卡落盘 `scorecards/runs/<runId>.json`
+- 评分导出 JSON 升到 `insight-score-export@2`：一个 run 一份（`run` 基本信息、`scorecard` 整卡、`dimensions` 维度定义快照），不再逐成员导出会话卡
 
 ### Changed
-- 六维能力图从雷达图换成六边形：六个扇形各是一个维度，从中心往外填到维度得分，总分写在中心；会话卡与 run 卡一起换
-- run 评分卡的版式改成和会话评分卡一模一样（总分卡、六维能力图、六张维度卡、评分标准公示），不再单独展示一组关键数字；两种卡现在是同一个页面骨架，只有六维细则不同
+- 六维能力图从雷达图换成六边形：六个扇形各是一个维度，从中心往外填到维度得分，总分写在中心
 - 发布后校验 npm dist-tag 的等待上限从 300s 放宽到 900s（npm 各节点传播偶发超过 5 分钟，原上限会把正常传播误判为失败）；`release-publish` / `release-promote` 任务超时相应放宽
 - 删除界面未使用的 `GET /api/observe/run/[runId]/export-archive/plan`（Run 工作台导出不预览归档计划）；归档计划仍是导出端点的内核
 - 发布冒烟（`release:verify`）从只跑 `--version` 改为全新全局安装后真实启动到 HTTP 200 再停止，且宿主 npm 与 npm 12 各跑一遍
-- 评分对象成为一等概念：`ScoreSubject = {kind: 'session' | 'run', id}`，卡 schema 升到 `workflow-scorecard@3`（`subject` 取代 `sessionId`）。存量 `@2` 卡读时自动归一，盘上文件不改
-- 会话规则层扩到 D2 行为可信：成员规则分新增 `d2` / `violations` / `suspects`（破坏性操作 / 敏感信息 / 越权访问的确定性子项），成员会话另带行为统计（工具调用数 / 用户轮数 / 提问次数）
+- 评分卡 schema 仍为 `workflow-scorecard@3`，评分对象只剩 run（单独打开的会话记为 `solo:<taskId>`）。此前口径的评分卡与基线不再读取，打开时按现行口径重算；基线需要重新设置
 
 ### Fixed
 - 评分数据（评分卡、基线、评审日志、自定义维度、评分配置）与运行日志统一落在 `CONTEXT_INSIGHT_HOME` 指定的数据目录下（缺省仍是 `~/.context-insight`），与 run 清单同根；此前这些文件固定写在用户主目录，多数据目录或多实例会串到一起

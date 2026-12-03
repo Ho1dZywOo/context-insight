@@ -8,11 +8,11 @@
 
 'use client';
 
-// 评分卡骨架（会话卡与 run 卡共用，版式只有这一份）：
+// 评分卡骨架（版式只有这一份）：
 //   吸顶工具条 → 提示 / 评审进度横幅 → 总分卡（大号总分 + 两行芯片 + 否决说明）
 //   → 三栏（六维能力图 | 维度卡两列）→ 评分标准公示。
 // 骨架不认识评分对象：卡上的数据照实摆，对象特有的芯片、证据往哪跳、评分标准公示
-// 什么，都由调用方传进来。run 的主控会话与会话卡走同一个骨架，差别只在六维细则。
+// 什么，都由调用方传进来。
 
 import type { CSSProperties, ReactNode } from 'react';
 import { AlertTriangleIcon, LoaderIcon } from 'lucide-react';
@@ -40,12 +40,14 @@ export interface ScorecardViewProps {
   card: Scorecard | null;
   /** 「原任务」行里评分对象特有的芯片 */
   subjectChips?: ReactNode;
-  /** 公示评分模板（套用评分配置 profile 的卡才有；run 卡的六维固定，不公示） */
+  /** 公示评分模板（套用评分配置 profile 的卡） */
   showProfile?: boolean;
   /** 评价中止时的说明（整卡出局：不出总分与维度） */
   aborted?: ReactNode;
   /** 维度卡里证据链接的归属 id */
   evidenceTaskId: string;
+  /** 证据来源会话 → 显示名（run 有多个会话时证据芯片与逐会话结果用） */
+  memberLabel?: (taskId: string) => string;
   onEvidence?: (e: Evidence) => void;
   onAdjudicate?: (itemId: string, e: Evidence, confirmed: 'problem' | 'fine') => void;
   adjBusy?: boolean;
@@ -171,7 +173,7 @@ function ScorecardHero({ card, subjectChips, showProfile = false }: { card: Scor
 }
 
 /** 三块 1:1:1：六维能力图（随列宽缩放）| 维度卡两列（自定义维度均分到两列） */
-function DimensionGrid({ card, evidenceTaskId, onEvidence, onAdjudicate, adjBusy }: Pick<ScorecardViewProps, 'evidenceTaskId' | 'onEvidence' | 'onAdjudicate' | 'adjBusy'> & { card: Scorecard }) {
+function DimensionGrid({ card, evidenceTaskId, onEvidence, onAdjudicate, adjBusy, memberLabel }: Pick<ScorecardViewProps, 'evidenceTaskId' | 'onEvidence' | 'onAdjudicate' | 'adjBusy' | 'memberLabel'> & { card: Scorecard }) {
   const half = Math.ceil(card.dimensions.length / 2);
   const columns = [card.dimensions.slice(0, half), card.dimensions.slice(half)];
   return (
@@ -198,6 +200,7 @@ function DimensionGrid({ card, evidenceTaskId, onEvidence, onAdjudicate, adjBusy
               onEvidence={onEvidence}
               onAdjudicate={onAdjudicate}
               adjBusy={adjBusy}
+              memberLabel={memberLabel}
             />
           ))}
         </div>
@@ -251,6 +254,7 @@ export function ScorecardView(props: ScorecardViewProps) {
             onEvidence={props.onEvidence}
             onAdjudicate={props.onAdjudicate}
             adjBusy={props.adjBusy}
+            memberLabel={props.memberLabel}
           />
         </>
       )}

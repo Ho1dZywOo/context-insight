@@ -79,10 +79,12 @@ export interface MateAgentRunOptions {
   timeoutMs?: number;
   /** 注册表定义（profile + D7 用户维度）——传入则维度与子项清单自适应评分配置 */
   defs?: DimensionDefinition[];
-  /** 评审说明全文；不给 = 会话卡的 GUIDE（run 卡传自己的版本） */
+  /** 评审说明全文；不给 = 默认的 GUIDE */
   guide?: string;
-  /** 会话物料之外再往同一目录写文件（run 卡的成员事实等），在物料写完后调用 */
+  /** 会话物料之外再往同一目录写文件（run 的其余会话材料等），在物料写完后调用 */
   extraMaterial?: (dir: string) => Promise<void>;
+  /** 追加在任务说明后面的材料说明（run：其余会话的子目录在哪、证据怎么指到它们） */
+  materialNote?: string;
 }
 
 /** mate 失败留痕目录（默认用户数据目录；测试可用 MATE_AGENT_LOG_DIR 覆写） */
@@ -128,8 +130,6 @@ const GUIDE_ASSET_PATH = fileURLToPath(new URL('./GUIDE.md', import.meta.url));
 // asset 缺失会让 Mate 评审五维全挂 ENOENT。src/ 随包发布，回落源文件
 // （同一份内容）。
 const GUIDE_SRC_PATH = path.join(process.cwd(), 'src', 'lib', 'scoring', 'mate-agent', 'GUIDE.md');
-const RUN_GUIDE_ASSET_PATH = fileURLToPath(new URL('./GUIDE-RUN.md', import.meta.url));
-const RUN_GUIDE_SRC_PATH = path.join(process.cwd(), 'src', 'lib', 'scoring', 'mate-agent', 'GUIDE-RUN.md');
 
 export async function readGuideFile(primary: string, fallback: string): Promise<string> {
   try {
@@ -145,11 +145,6 @@ export async function readGuideFile(primary: string, fallback: string): Promise<
 
 export async function readGuide(): Promise<string> {
   return readGuideFile(GUIDE_ASSET_PATH, GUIDE_SRC_PATH);
-}
-
-/** run 卡的评审说明：评分对象是主控会话，完成质量评编排质量 */
-export async function readRunGuide(): Promise<string> {
-  return readGuideFile(RUN_GUIDE_ASSET_PATH, RUN_GUIDE_SRC_PATH);
 }
 
 async function runCommand(spec: MateSpawnSpec, timeoutMs: number): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
@@ -218,13 +213,13 @@ const NO_FILE_ROUNDTRIP = '直接把最终 JSON 写在回复正文里——不�
 const READ_REVERSE = '读 turns.jsonl 时**倒着读**：先看最后几条（turnIndex 最大的）——最后一个 turn 通常就是最终结论/交付状态（干完了什么、是否完成），先掌握它，再按需往回查具体步骤和证据；subagent 的逐轮细节在 bridges.jsonl 里，按需看，不要试图从头扫 turns.jsonl。';
 
 /** 单维模式（Mode A）：只评 D{n}，覆盖 GUIDE 里「六维全出」的输出约定；dimsExtra = 本轮子项清单（自适应评分配置） */
-function buildDimensionPrompt(guide: string, dimensionId: string, dimName: string, materialDir: string, dimsExtra: string): string {
+function buildDimensionPrompt(guide: string, dimensionId: string, dimName: string, materialDir: string, dimsExtra: string, materialNote = ''): string {
   return `${guide}
 
 —— 以下是你的实际任务 ——
 本轮你**只评审 ${dimensionId}（${dimName}）这一个维度**，其余维度一律不评、不输出。
 该维原始数据已按需切好放在目录：${materialDir}（只含 ${dimensionId} 需要的 turn/toolcall/session 元信息）。
-请用 Read / Grep / Glob 读这些文件，独立评审 ${dimensionId} 的各个子项。${READ_REVERSE}${dimsExtra}
+请用 Read / Grep / Glob 读这些文件，独立评审 ${dimensionId} 的各个子项。${READ_REVERSE}${materialNote}${dimsExtra}
 
 ${NO_FILE_ROUNDTRIP}最终只输出一个 JSON 对象（不要代码块围栏、不要多余文字）：
 {"dimensionId":"${dimensionId}","items":[{...}]}
@@ -283,7 +278,7 @@ export async function runMateAgentDimension(
   if (opts.extraMaterial) await opts.extraMaterial(dir);
   const guide = opts.guide ?? await readGuide();
   const timeoutMs = opts.timeoutMs ?? 900000;
-  const basePrompt = () => buildDimensionPrompt(guide, dimensionId, dimensionLabel(opts.defs, dimensionId), dir, dynamicItemsSection(items));
+  const basePrompt = () => buildDimensionPrompt(guide, dimensionId, dimensionLabel(opts.defs, dimensionId), dir, dynamicItemsSection(items), opts.materialNote ? `\n\n${opts.materialNote}` : '');
   const opencodeFlags = opts.tool === 'opencode' ? probeOpenCodeRun().flags : null;
   const attempt = (suffix: string): Promise<RunOutcome> =>
     runMateProcess(mateSpawnSpec(opts.tool, basePrompt() + suffix, dir, opencodeFlags), opts.tool, timeoutMs);

@@ -28,8 +28,6 @@ export async function applyBenchReport(
   const itemId = def.items.find(i => i.scorerKind === 'user-input')?.id;
   if (!itemId) return card;
 
-  // 基准测试填报是会话级覆盖层：run 卡不套
-  if (card.subject.kind !== 'session') return card;
   const bench = await loadSessionBenchReport(card.subject.id);
   // 与 BenchReportScorer 同口径（子项构造单一来源在 scorer；此处是它的读时孪生）
   const item = card.taskType !== 'operator'

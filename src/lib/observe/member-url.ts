@@ -7,7 +7,7 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 // 会话视图端点覆盖单点（design: docs/design/run-first-architecture/design.md
-// §3.4，刀I2）。session 独有能力组件（WireRounds / TrajectoryScoring / SkillDetail
+// §3.4，刀I2）。session 独有能力组件（WireRounds / RunScorecard / SkillDetail
 // 族）保持 session 语义的 taskId+framework props；挂入 run 工作台时经 urlFor
 // 把 `/api/observe/session/<path>` 换成 run 成员视图
 // `/api/observe/run/<runId>/<path>?member=<taskId>`（刀I1 转发端点），session

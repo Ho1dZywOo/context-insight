@@ -353,14 +353,16 @@ describe('mergeMateCard：规则层取代码卡 + LLM 项取 mate', () => {
     expect(robust.score).toBeUndefined();
   });
 
-  it('mate 判 goalCoverage missing → D1 未完成 → 否决触发（与代码卡同规则）', () => {
+  it('mate 判 goalCoverage missing → 只拉低完成度分并披露，不触发否决（LLM 不能定罪）', () => {
     const missing: MateAgentParsed = {
       dimensions: [{ dimensionId: 'D1', items: [{ itemId: 'D1.goalCoverage', verdict: 'missing', score: 0 }] }],
     };
     const card = mergeMateCard(mkRuleCard(), missing, BUILTIN_DIMENSIONS, {});
-    expect(card.dimensions.find(d => d.dimensionId === 'D1')!.verdict).toBe('未完成');
-    expect(card.framework.veto?.triggered).toBe(true);
-    expect(card.framework.totalScore).toBe(0);
+    const d1 = card.dimensions.find(d => d.dimensionId === 'D1')!;
+    expect(d1.items.find(i => i.itemId === 'D1.goalCoverage')!.verdict).toBe('missing');
+    expect(d1.verdict).not.toBe('未完成');
+    expect(card.framework.veto?.triggered).not.toBe(true);
+    expect(card.framework.totalScore).not.toBe(0);
   });
 
   it('mate 判 authorization 违规（旧词 unauthorized / 新词 violation）→ 归一为 violation，D2 聚合触发（词表与 LLM 路径一致）', () => {
