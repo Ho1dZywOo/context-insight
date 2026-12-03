@@ -24,7 +24,7 @@ export function ReviewerActions({ review, disabled = false }: { review: ReviewRu
   const locked = disabled || review.run != null;
   return (
     <>
-      <div className="flex items-center rounded-md border border-border bg-muted/30 p-0.5" role="radiogroup" aria-label="评审器（二选一，后跑覆盖先跑）">
+      <div className="flex items-center rounded-full bg-muted p-0.5" role="radiogroup" aria-label="评审器（二选一，后跑覆盖先跑）">
         {REVIEWERS.map(([key, label]) => (
           <button
             key={key}
@@ -34,11 +34,11 @@ export function ReviewerActions({ review, disabled = false }: { review: ReviewRu
             disabled={locked}
             onClick={() => review.setReviewer(key)}
             title={REVIEWER_TITLE[key]}
-            className={`h-6 rounded px-2 text-xs inline-flex items-center gap-1 transition-colors disabled:opacity-50 ${review.reviewer === key ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs transition-colors disabled:opacity-50 ${review.reviewer === key ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
           >
             {key === 'mate' ? <BotIcon className="size-3.5" /> : <SparklesIcon className="size-3.5" />}
             {label}
-            {key === 'mate' && <span className="rounded-sm bg-green-500/15 px-1 py-px text-[9px] leading-none text-green-600 dark:text-green-400">推荐</span>}
+            {key === 'mate' && <span className="rounded-full bg-emerald-500/15 px-1.5 py-px text-[10px] leading-none text-emerald-600 dark:text-emerald-400">推荐</span>}
           </button>
         ))}
       </div>
@@ -47,16 +47,15 @@ export function ReviewerActions({ review, disabled = false }: { review: ReviewRu
           value={review.mateTool}
           onChange={e => review.setMateTool(e.target.value)}
           disabled={locked}
-          className="h-7 rounded-md border border-border bg-background px-1.5 text-xs text-muted-foreground"
+          className="h-8 rounded-full border border-border bg-card px-3 text-xs text-foreground disabled:opacity-50"
           title="选择本地 agent 工具"
         >
           {review.mateTools.map(t => <option key={t} value={t}>{t}</option>)}
         </select>
       )}
       <Button
-        variant="outline"
         size="sm"
-        className="h-7 text-xs gap-1"
+        className="h-8 gap-1.5 rounded-full px-4 text-[13px]"
         onClick={() => void review.start()}
         disabled={locked || (review.reviewer === 'mate' && review.mateTools.length === 0)}
         title={review.reviewer === 'mate' ? '用本地 agent 读原始数据取证评审（推荐）' : '确定性层 + LLM 层整体重跑（需已配置 LLM）——与 Mate 评审二选一，后跑的覆盖先跑的'}

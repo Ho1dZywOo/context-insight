@@ -13,8 +13,7 @@
 // 评分口径在 lib/scoring，不在页面上。
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangleIcon, FlaskConicalIcon, LoaderIcon, RefreshCwIcon, SettingsIcon, ShareIcon, TargetIcon, Loader2Icon } from 'lucide-react';
-import { Card, CardContent } from '@/components/ui/card';
+import { FlaskConicalIcon, RefreshCwIcon, SettingsIcon, ShareIcon, TargetIcon } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { notifyError } from '@/components/NoticeHud';
@@ -29,9 +28,10 @@ import { ScoringCriteria } from '@/components/scoring/ScoringCriteria';
 import { UserDimensionManager } from '@/components/scoring/UserDimensionManager';
 import { ProfileManager } from '@/components/scoring/ProfileManager';
 import { BenchReportDialog } from '@/components/scoring/BenchReportDialog';
-import { HudChip, ScorecardView, type ScorecardState } from '@/components/scoring/scorecard/ScorecardView';
+import { ScorecardView, type ScorecardState } from '@/components/scoring/scorecard/ScorecardView';
 import { ReviewProgressCard } from '@/components/scoring/scorecard/ReviewProgress';
 import { ReviewerActions } from '@/components/scoring/scorecard/ReviewerActions';
+import { MoreActions, type MoreAction } from '@/components/scoring/scorecard/MoreActions';
 import { useReviewRun } from '@/components/scoring/scorecard/useReviewRun';
 
 type CardState = 'ok' | 'none' | 'error';
@@ -245,88 +245,69 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
   const viewError = reviewError ?? (fetchFailed ? '评分卡取不到' : null);
   const completed = card?.status === 'completed';
 
-  const toolbarActions = (
-    <>
-      <ReviewerActions review={review} disabled={recomputing || busy} />
-      <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => void recompute()} disabled={locked} title="按现行口径重算规则部分（零 LLM）；评审运行中不可用">
-        {recomputing ? <Loader2Icon className="size-3.5 animate-spin" /> : <RefreshCwIcon className="size-3.5" />}
-        重算
-      </Button>
-      {completed && card.taskType === 'operator' && (
-        <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => setShowBenchReport(true)} disabled={locked} title="填入排行榜总分（百分制），D3「基准测试评分」按它折算 0-10；未填默认 80 持平档">
-          <FlaskConicalIcon className="size-3.5" />
-          基准测试填报
-        </Button>
-      )}
-      {completed && soloTaskId && (
-        <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => void reportToLake()} disabled={locked} title={`把当前评分卡快照上传到 ${BAY_NAME} 的实验记录；本地卡不动；已有快照时覆盖（先确认）`}>
-          {busy ? <LoaderIcon className="size-3.5 animate-spin" /> : <ShareIcon className="size-3.5" />}
-          评分上传
-        </Button>
-      )}
-      {completed && card.taskType !== 'unknown' && (
-        <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => void setBaseline()} disabled={locked} title="把这个 run 的度量设为它的任务类型的基线；重算后 D4/D5 按它评比值">
-          <TargetIcon className="size-3.5" />
-          设为基线
-        </Button>
-      )}
-      <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => setShowProfile(true)} disabled={locked} title="评分配置：维度开关、子项权重与自定义维度">
-        <SettingsIcon className="size-3.5" />
-        评分配置
-      </Button>
-    </>
-  );
+  const moreActions: MoreAction[] = [
+    {
+      id: 'recompute', label: '重算', icon: <RefreshCwIcon className="size-4" />, onClick: () => void recompute(), disabled: locked, busy: recomputing,
+      title: '按现行口径重算规则部分（零 LLM）；评审运行中不可用',
+    },
+    ...(completed && card!.taskType === 'operator' ? [{
+      id: 'bench', label: '基准测试填报', icon: <FlaskConicalIcon className="size-4" />, onClick: () => setShowBenchReport(true), disabled: locked,
+      title: '填入排行榜总分（百分制），「基准测试评分」按它折算；未填默认 80',
+    }] : []),
+    ...(completed && soloTaskId ? [{
+      id: 'lake', label: '评分上传', icon: <ShareIcon className="size-4" />, onClick: () => void reportToLake(), disabled: locked, busy: busy,
+      title: `把当前评分卡快照上传到 ${BAY_NAME} 的实验记录；已有快照时覆盖（先确认）`,
+    }] : []),
+    ...(completed && card!.taskType !== 'unknown' ? [{
+      id: 'baseline', label: '设为基线', icon: <TargetIcon className="size-4" />, onClick: () => void setBaseline(), disabled: locked, busy: busy,
+      title: '把这个 run 的度量设为它的任务类型的基线；重算后「完成效率」按它比',
+    }] : []),
+    {
+      id: 'profile', label: '评分配置', icon: <SettingsIcon className="size-4" />, onClick: () => setShowProfile(true), disabled: locked,
+      title: '维度开关、子项权重与自定义维度',
+    },
+  ];
 
   return (
     <div data-run-scorecard={viewState}>
       <ScorecardView
         // 离线档案里只有卡：评审、重算、基线、配置这些要服务端的动作不出现，导出照常
         toolbar={{
-          leading: <span className="text-sm font-medium" data-run-score-title>Run 评分</span>,
-          actions: offline ? undefined : toolbarActions,
+          leading: <span className="text-[15px] font-semibold" data-run-score-title>评分</span>,
+          actions: offline ? undefined : (
+            <>
+              <ReviewerActions review={review} disabled={recomputing || busy} />
+              <MoreActions actions={moreActions} />
+            </>
+          ),
           trailing: actions,
         }}
         state={viewState}
-        loadingText="正在计算评分（确定性层，零 LLM）..."
+        loadingText="正在计算评分…"
         error={viewError}
         errorActions={(
-          <Button variant="outline" size="sm" onClick={() => { if (reviewError) setReviewError(null); else void read().then(got => setSnap({ ...got, epoch: dataEpoch })); }}>
+          <Button variant="outline" size="sm" className="rounded-full" onClick={() => { if (reviewError) setReviewError(null); else void read().then(got => setSnap({ ...got, epoch: dataEpoch })); }}>
             {reviewError ? '返回评分卡' : '重试'}
           </Button>
         )}
         notice={notice}
         progress={review.run && <ReviewProgressCard run={review.run} />}
         card={card}
-        showProfile
         aborted={card?.status === 'aborted' && (
-          <Card size="sm">
-            <CardContent className="pt-4 pb-4">
-              <div className="rounded border border-orange-500/40 bg-orange-500/10 px-3 py-2 flex items-start gap-2">
-                <AlertTriangleIcon className="size-4 text-orange-500 shrink-0 mt-0.5" />
-                <div className="text-xs space-y-0.5">
-                  <p className="font-medium text-orange-600 dark:text-orange-400">评价中止：发起会话被截断</p>
-                  <p className="text-muted-foreground">截断的轨迹评不出完成度，整卡不评、不进基线语料。</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+          <div className="flex items-start gap-2 rounded-2xl bg-amber-500/10 px-4 py-3 text-[13px] text-amber-700 dark:text-amber-400" data-scorecard-aborted>
+            <span className="font-medium">评价中止：发起会话被截断</span>
+            <span className="text-muted-foreground">截断的轨迹评不出完成度，整卡不评。</span>
+          </div>
         )}
-        subjectChips={card?.context && (
-          <>
-            <HudChip title={`${card.meta?.sessionCount ?? 1} 个会话合计，不参与评分`}>轮次 <b className="text-foreground font-mono font-medium">{card.context.turns}</b></HudChip>
-            <HudChip title="全部会话合计，不参与评分">Token <b className="text-foreground font-mono font-medium">{card.context.totalTokens.toLocaleString()}</b></HudChip>
-          </>
-        )}
-        evidenceTaskId={rootTaskId ?? runId}
         memberLabel={memberLabel}
         onEvidence={e => onEvidence(e.member ? e : { ...e, member: rootTaskId ?? runId })}
         onAdjudicate={(iid, e, c) => void adjudicate(iid, e, c)}
         adjBusy={adjBusy}
+        onRequestReview={() => { if (!locked) void review.start(); }}
         criteria={(
           <>
-            <p className="text-[11px] text-muted-foreground">
-              确定性子项零 LLM、可复算；语义子项由「LLM / Mate Agent 评审」激活；基准测试评分按用户填报折算（未填默认 80）。
-              评分模板由「评分配置」管理，跨模板总分不可直接比；评分卡随时可重算。
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              规则子项由代码直接算出、可复算；语义子项由「运行评审」激活；基准测试评分按填报折算（未填默认 80）。
             </p>
             <ScoringCriteria definitions={BUILTIN_DIMENSIONS} formula={formula()} profilesUrl="/api/observe/scoring/profiles" />
           </>

@@ -16,9 +16,10 @@ playwright-report/
 
 # 构建产物与缓存（next build 产物不放包内 —— 现场构建落 ~/.context-insight/.next；
 # .next-e2e 是 E2E 门禁的隔离产物目录，同理不入包——缺了会让 pack 哨兵在
-# 跑过 e2e 的机器上炸（构建树混入包产物））
+# 跑过 e2e 的机器上炸（构建树混入包产物）；INSIGHT_DIST_DIR 指到仓库内的其他产物目录同理）
 .next/
 .next-e2e/
+.next-*/
 out/
 build/
 *.tsbuildinfo

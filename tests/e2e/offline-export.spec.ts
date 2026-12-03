@@ -53,14 +53,14 @@ test.describe("离线 HTML 导出", () => {
     await viewer.goto(`file://${htmlPath}`);
     await expect(viewer.locator("[data-run-tabbar]")).toBeVisible({ timeout: 30_000 });
 
-    // 离线 tab 导航（内存栈，不走 URL）：切到 Score，六维能力图照常渲染
+    // 离线 tab 导航（内存栈，不走 URL）：切到 Score，评分卡照常渲染
     await viewer
       .locator("[data-run-tabbar]")
       .getByRole("button", { name: "Score", exact: true })
       .click();
     await expect(viewer.locator('[data-run-tab="score"]')).toBeVisible();
     await expect(
-      viewer.locator('svg[aria-label="六维能力图"]').first(),
+      viewer.locator("[data-scorecard-hero] svg[aria-label^='总分']").first(),
     ).toBeVisible({ timeout: 30_000 });
 
     // 离线评分导出：离线内核以档案行精确应答 score-export URL——下载照发

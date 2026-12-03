@@ -40,7 +40,7 @@ function mkCard(): Scorecard {
   };
 }
 
-describe('RunScorecard 评审运行中的配置入口门控', () => {
+describe('RunScorecard 评审运行中的配置入口门控（入口在「更多」菜单里）', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
 
@@ -65,6 +65,12 @@ describe('RunScorecard 评审运行中的配置入口门控', () => {
     }
     return null;
   };
+
+  /** 「评分配置」收在「更多」菜单里：先点开菜单再看这一项的禁用态 */
+  async function openMore(): Promise<void> {
+    if (container!.querySelector('[role="menu"]')) return;
+    await act(async () => { findBtn('更多')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  }
 
   async function flush(ticks = 8): Promise<void> {
     for (let i = 0; i < ticks; i++) {
@@ -105,6 +111,7 @@ describe('RunScorecard 评审运行中的配置入口门控', () => {
     await flush();
 
     // 评审前：配置入口可用，无重算 POST
+    await openMore();
     expect(findBtn('评分配置')?.disabled).toBe(false);
 
     // 启动 Mate 评审（挂起流）→ busy='mate'
@@ -114,6 +121,7 @@ describe('RunScorecard 评审运行中的配置入口门控', () => {
     await flush();
 
     // ① 配置入口随 busy 禁用（修复前无 disabled）
+    await openMore();
     expect(findBtn('评分配置')?.disabled, '评审运行中评分配置应禁用').toBe(true);
     expect(findBtn('运行评审')?.disabled).toBe(true);
     // ② 运行期间零 scorecard 重算 POST（修复前 onChanged→fetchCard(true) 会发）
@@ -122,6 +130,7 @@ describe('RunScorecard 评审运行中的配置入口门控', () => {
     // ③ 流收尾（评审结束）→ busy 回落，配置入口恢复
     streamController!.close();
     await flush();
+    await openMore();
     expect(findBtn('评分配置')?.disabled, '评审结束后评分配置应恢复可用').toBe(false);
   }, 30_000);
 });

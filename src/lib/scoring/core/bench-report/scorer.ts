@@ -33,6 +33,7 @@ export class BenchReportScorer extends Scorer {
         value: 8,
         unit: 'score/10',
         score: 0.8,
+        defaulted: true,
         formula: '未填报 基准测试结果，按默认 80 计（与基线相当档）',
         note: '默认分（未填报）：在 Score 页「基准测试填报」填入 排行榜总分后重算生效',
       });

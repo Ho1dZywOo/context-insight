@@ -51,6 +51,7 @@ export class BaselineCompareScorer extends Scorer {
         unit: this.cfg.unit,
         baselineScore: 0.8,
         score: 0.8,
+        defaulted: true,
         formula: `${reason}，按默认 80 计（与基线相当档）`,
         note: '默认分：未与真实基线比较；在样例会话上「设为基线」后重算生效',
       });

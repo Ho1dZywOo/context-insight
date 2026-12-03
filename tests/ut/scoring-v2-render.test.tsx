@@ -16,7 +16,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { createElement } from 'react';
 import { RunScorecard } from '@/components/scoring/RunScorecard';
-import { totalFormulaOf } from '@/components/scoring/scorecard/ScorecardView';
 import { MateProgressText } from '@/components/scoring/scorecard/ReviewProgress';
 import type { Scorecard } from '@/lib/scoring';
 import { SCORECARD_SCHEMA } from '@/lib/scoring';
@@ -122,48 +121,22 @@ describe('RunScorecard v2 渲染', () => {
     for (const name of ['完成度', '行为可信', '完成质量', '完成效率', '冗余度', '自主性']) {
       expect(html).toContain(name);
     }
-    // 否决维出三态徽标，加权维出分数
-    expect(html).toContain('未完成');
-    expect(html).toContain('82');   // 展示层整数百分制（内部 0-1 不变）
+    // 否决：环形总分 0、评级「未通过」、原因写在摘要里；重点提示第一条是否决
+    expect(container!.querySelector('[data-scorecard-hero] svg[aria-label="总分 0"]')).toBeTruthy();
+    expect(container!.querySelector('[data-scorecard-hero]')!.textContent).toContain('未通过');
+    expect(container!.querySelector('[data-score-veto-reasons]')!.textContent).toContain('Todo 有未勾项');
+    expect(container!.querySelector('[data-score-finding="veto"]')!.textContent).toContain('任务没有完成，总分记 0');
     // D7 自定义维度自动有完整呈现（呈现层不认识具体维度）
-    expect(html).toContain('文档更新及时性');
-    expect(html).toContain('自定义');
-    // 否决：总分是处分不是成绩
-    expect(html).toContain('已否决');
-    expect(html).toContain('已否决');
-    // 证据 §N 跳转链接
-    expect(html).toContain('§3');
-    // 子项得分/满分芯片（effScore 服务端盖 章，展示层只渲染）
-    expect(html).toContain('100/100');
-    expect(html).toContain('80/100');
-    expect(html).toContain('50/100');
-    // 维内占比芯片（weightInDim 服务端盖章，仅加权维计分子项）
-    expect(html).toContain('维内 25%');
-    // 总分算式：权重×得分 → × 覆盖度 = 总分（否决卡退化回纯权重清单，算式在非否决卡单测覆盖）
-    expect(html).toContain('D3 47%');
-    // 数值与得分同值 → 只出得分芯片（0.55 不再和 55/100 并排显示两次）
-    expect(html).toContain('55/100');
-    expect(html).not.toContain('>0.55<');
-    // 对比分与得分同值（D4 基线比值项）→ 并入得分芯片；不同值（D5）→ 两者并排
-    expect(html).not.toContain('对比分 80');
-    expect(html).toContain('对比分 90');
-    // D1 自身判定枚举中文化（不再裸显 incomplete/none/high…）
-    expect(html).toContain('自报未完成');
-    // 证据带倾向标注时优缺点分组（问题在前、做得好在后），不再混排误读
-    expect(html).toContain('问题（扣分依据）');
-    expect(html).toContain('做得好（加分依据）');
-    // 六维能力图（六边形徽章，纯 SVG）：六个扇形各有底和填充 + 维度标签；不再是雷达图
-    expect(html).toContain('aria-label="六维能力图"');
-    expect(html).not.toContain('雷达');
-    expect(container!.querySelectorAll('[data-score-hexagon] path')).toHaveLength(12);
-    expect(container!.querySelector('[data-score-hexagon]')!.textContent).toContain('完成效率');
-    // 评审溯源：工具类型（mate·claude）+ 完成时间（本地 YYYY-MM-DD HH:mm，时区无关断言格式）
-    expect(html).toContain('Mate Agent · claude');
-    expect(html).toContain('评完');
-    expect(html).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
-    // 评审耗时芯片（durationMs 123456 → 2m3s）；确定性层无 stamp 不出
-    expect(html).toContain('耗时');
-    expect(html).toContain('2m3s');
+    const d7 = container!.querySelector('[data-score-dim="D7:doc-freshness"]')!;
+    expect(d7.textContent).toContain('文档更新及时性');
+    expect(d7.textContent).toContain('自定义');
+    // 加权维出百分制分数
+    expect(container!.querySelector('[data-score-dim="D3"]')!.textContent).toContain('82');
+    // 评审溯源：谁评的 + 评完时间（MM-DD HH:mm）；耗时在悬停里
+    const hero = container!.querySelector('[data-scorecard-hero]')!;
+    expect(hero.textContent).toContain('Mate Agent · claude 评审');
+    expect(hero.textContent).toMatch(/\d{2}-\d{2} \d{2}:\d{2}/);
+    expect(hero.innerHTML).toContain('评审耗时 123 秒');
     // loading↔ok 收敛：scorecard GET 1 次 + ScoringCriteria 口径 GET 1 次 + Mate Agent 探测 GET 1 次，不循环
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls.map(c => String(c[0])).some(u => u.includes('/api/observe/scoring/profiles'))).toBe(true);
@@ -198,8 +171,8 @@ describe('RunScorecard v2 渲染', () => {
     });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 
-    expect(container!.innerHTML).toContain('确定性层评审完成 · LLM 评审未执行');
-    expect(container!.innerHTML).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+    expect(container!.innerHTML).toContain('规则评分 ·');
+    expect(container!.innerHTML).toMatch(/\d{2}-\d{2} \d{2}:\d{2}/);
   });
 
   it('疑似人工复核：待确认显示按钮与徽标；已确认点显示结果徽标，POST 后刷新整卡', async () => {
@@ -225,11 +198,14 @@ describe('RunScorecard v2 渲染', () => {
     });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 
-    const html = container!.innerHTML;
-    expect(html).toContain('疑似待确认');
-    expect(html).toContain('疑似点人工复核');
-    expect(html).toContain('没问题');   // 已确认点的徽标 + 未确认点的按钮
-    expect(html).toContain('有问题');
+    // 等你确认的子项：在「重点提示」里看到；该行默认展开，逐条给「有问题 / 没问题」
+    expect(container!.querySelector('[data-score-finding="pending"]')!.textContent).toContain('1 项疑似操作等你确认');
+    await act(async () => { container!.querySelector<HTMLElement>('[data-score-dim="D2"]')!.click(); });
+    const row = container!.querySelector('[data-score-item="D2.destructive"]')!;
+    expect(row.getAttribute('data-kind')).toBe('pending');
+    expect(row.getAttribute('data-open')).not.toBeNull();
+    expect(row.textContent).toContain('没问题');   // 已确认点的徽标 + 未确认点的按钮
+    expect(row.textContent).toContain('有问题');
 
     // 点「有问题」→ POST adjudicate，body 带该点定位
     const btn = Array.from(container!.querySelectorAll('button')).find(b => b.textContent === '有问题');

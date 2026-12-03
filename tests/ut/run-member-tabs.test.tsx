@@ -196,6 +196,8 @@ describe('run-first 刀I3：能力闸挂载（Wire/Replay/Score + solo Audit）'
     expect(score!.querySelector('[data-run-scorecard]')?.textContent).toContain('84')
     // 证据芯片点击后才去换轮次 id（按来源会话取 turn-digest），面板打开时不预取
     expect(fetchedUrls.some(u => u.includes('/turn-digest'))).toBe(false)
+    // 子项行默认收起：点开「自报完成态」那一行才出现证据芯片
+    await act(async () => { score!.querySelector<HTMLElement>('[data-score-item="D1.selfReport"] > [role="button"]')!.click() })
     const chip = [...score!.querySelectorAll<HTMLElement>('[role="button"]')].find(c => c.textContent?.includes('自报：57/57'))!
     expect(chip).toBeTruthy()
     await act(async () => { chip.click() })
@@ -265,8 +267,10 @@ describe('run-first 刀I3：能力闸挂载（Wire/Replay/Score + solo Audit）'
     // 没有成员卡墙，也不向任何成员要会话卡
     expect(score.querySelectorAll('[data-member-score-card]')).toHaveLength(0)
     expect(fetchedUrls.some(u => u.includes('/scorecard?'))).toBe(false)
-    expect(score.querySelectorAll('svg[aria-label="六维能力图"]')).toHaveLength(1)
+    // 维度色块：卡上的每个维度一块（夹具只有 D1）
+    expect(score.querySelectorAll('[data-score-dim]')).toHaveLength(1)
     // 证据属于哪个会话，就取那个会话的 turn-digest
+    await act(async () => { score.querySelector<HTMLElement>('[data-score-item="D1.selfReport"] > [role="button"]')!.click() })
     const chip = [...score.querySelectorAll<HTMLElement>('[role="button"]')].find(c => c.textContent?.includes('自报：57/57'))!
     await act(async () => { chip.click() })
     await act(async () => { await new Promise(r => setTimeout(r, 0)) })

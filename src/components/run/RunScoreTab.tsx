@@ -14,6 +14,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { FileJsonIcon, Loader2Icon } from "lucide-react";
+import { ScrollFade } from "@/components/ui/scroll-fade";
 import { toast } from "sonner";
 import { notifyError } from "@/components/NoticeHud";
 import { RunScorecard } from "@/components/scoring/RunScorecard";
@@ -100,7 +101,7 @@ export function RunScoreTab({ runId, runName, members, onMemberChange, onOpenTur
   const exportButton = (
     <button
       type="button"
-      className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
+      className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-60"
       onClick={handleExportScore}
       disabled={exporting}
       title="导出评分 JSON（这个 run 的评分卡 + 维度定义快照——RSI 自循环演进语料）"
@@ -111,8 +112,10 @@ export function RunScoreTab({ runId, runName, members, onMemberChange, onOpenTur
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-muted/30 p-3" data-run-score-layer="run">
-      <RunScorecard runId={runId} members={members} onEvidence={e => void openEvidence(e)} actions={exportButton} />
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-muted/30" data-run-score-layer="run">
+      <ScrollFade className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-2">
+        <RunScorecard runId={runId} members={members} onEvidence={e => void openEvidence(e)} actions={exportButton} />
+      </ScrollFade>
     </div>
   );
 }
