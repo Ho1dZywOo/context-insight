@@ -7,7 +7,7 @@
 // INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
-// run 级完整评审端点：规则部分重算 + LLM 子项，NDJSON 流式响应（每个候选一条进度，
+// run 级完整评审端点：规则部分重算 + LLM 子项，NDJSON 流式响应（逐子项报进度，
 // 收尾 done 带整卡或 error）。LLM 配置沿用会话卡的做法：浏览器带上本地保存的模型配置，
 // 服务端不另存密钥。
 

@@ -16,9 +16,8 @@
 // （quote 可能很长，轮次+标签已可定位回放）。
 
 import type { PrismaClient } from '@prisma/client';
-import { collectRuleInputs } from '@/lib/scoring/core/assembler/collect';
+import { collectRuleInputs, type RuleInputs } from '@/lib/scoring/core/assembler/collect';
 import { ruleScoresOf, type RuleScoreItem } from '@/lib/scoring/rules';
-import { sessionFootprintOf, sessionTextsOf, type SessionTexts } from '@/lib/scoring/run/footprint';
 import type { RuleFinding, SessionRef, SessionRuleScores } from './model';
 
 /** 向人提问的工具（run 评分卡「人工介入」维度的提问计数口径） */
@@ -49,16 +48,15 @@ function toFindings(items: RuleScoreItem[]): RuleFinding[] {
 }
 
 /** 就地填充 lookup 里全部 SessionRef 的 ruleScores（无 turns/toolCalls 的行
- *  记 null，消费方按「规则层不可评」处理）。返回每条会话交给 LLM 评审的原文
- *  （按 rowId；规则层不可评的行不在里面）——同一份原料顺手取出，不另查库。 */
+ *  记 null，消费方按「规则层不可评」处理）。返回成员会话的规则层原料（按 rowId，
+ *  规则层不可评的行不在里面）——run 卡的装配从这里取成员的工具调用与轮次，不另查库。 */
 export async function attachSessionScores(
   lookup: Map<string, SessionRef>,
   prisma: PrismaClient,
-): Promise<Map<string, SessionTexts>> {
+): Promise<Map<string, RuleInputs>> {
   const refs = [...lookup.values()];
   const rowIds = [...new Set(refs.map(r => r.rowId).filter(id => id.length > 0))];
-  const texts = new Map<string, SessionTexts>();
-  if (rowIds.length === 0) return texts;
+  if (rowIds.length === 0) return new Map();
 
   const inputs = await collectRuleInputs(prisma, rowIds);
   for (const ref of refs) {
@@ -66,11 +64,8 @@ export async function attachSessionScores(
     if (!data || (data.turns.length === 0 && data.toolCalls.length === 0)) {
       ref.ruleScores = null;
       ref.interaction = null;
-      ref.footprint = null;
       continue;
     }
-    texts.set(ref.rowId, sessionTextsOf(data));
-    ref.footprint = sessionFootprintOf(data);
     const raw = await ruleScoresOf(data.turns, data.toolCalls);
     const scores: SessionRuleScores = {
       d2: raw.d2,
@@ -87,5 +82,5 @@ export async function attachSessionScores(
       questionCalls: data.toolCalls.filter(tc => QUESTION_TOOLS.has(tc.toolName)).length,
     };
   }
-  return texts;
+  return inputs;
 }

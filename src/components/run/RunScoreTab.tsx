@@ -36,11 +36,9 @@ export interface RunScoreTabProps {
   member: string | null;
   onMemberChange: (member: string | null) => void;
   onOpenTurn: (turnId: string) => void;
-  /** run 评分卡证据 → 图视图定位到节点实例 */
-  onOpenNode: (nodeKey: string) => void;
 }
 
-export function RunScoreTab({ runId, runName, members, member, onMemberChange, onOpenTurn, onOpenNode }: RunScoreTabProps) {
+export function RunScoreTab({ runId, runName, members, member, onMemberChange, onOpenTurn }: RunScoreTabProps) {
   const [exporting, setExporting] = useState(false);
   // 选中成员不在成员表里（陈旧链接）按未选中处理；只有一个成员会话时它恒为当前成员
   const active = members.find(m => m.taskId === member) ?? (members.length === 1 ? members[0] : null);
@@ -92,7 +90,6 @@ export function RunScoreTab({ runId, runName, members, member, onMemberChange, o
         <ScoreOverview
           runId={runId}
           members={members}
-          onOpenNode={onOpenNode}
           onSelectMember={onMemberChange}
           actions={exportButton}
         />

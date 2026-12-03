@@ -6,14 +6,12 @@
 // INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
-// run 评分注册表：run 维度定义 × 评分器。与会话卡同一副六维骨架（D1~D6），但是
-// 另一套定义：run 卡**默认不吃**评分配置（profile）——profile 是用户给会话卡调的
-// 口径，维度 id 相同不代表含义相同（会话 D4 量的是单会话的 token / 时长，run D4
-// 量的是并行与空等），按 id 套过去只会改错对象。run 维度要单独可配时在这里接入，
-// 以评分对象类型区分。没有用户自定义维——所以是同步纯函数，不读盘。
-// 新增 run 维度 = definitions.ts 加定义 + scorers.ts 加评分器 + 在此登记。
-// 会调 LLM 的子项在 scorers-llm.ts：候选挑选（llm-candidates）→ 提示词与判定（llm-judge）
-// → 结果缓存（llm-cache），模型须先过金标集（llm-golden）才算验证过。
+// run 评分注册表：run 维度定义 × 评分器。与会话卡同一副六维骨架（D1~D6），但评分对象
+// 是主控会话，子项按它重新对位，是另一套定义；run 卡**默认不吃**评分配置（profile）——
+// profile 是用户给会话卡调的口径，维度 id 相同不代表含义相同（会话 D1 的验证证据看
+// 测试命令，run D1 看主控读到的运行状态），按 id 套过去只会改错对象。run 维度要单独
+// 可配时在这里接入，以评分对象类型区分。没有用户自定义维——所以是同步纯函数，不读盘。
+// 新增 run 子项 = definitions.ts 加定义 + scorers.ts 加评分器（或从会话卡按 id 复用）。
 
 import type { DimensionDefinition } from '../core/schema';
 import type { Scorer } from '../core/scorer';

@@ -142,7 +142,6 @@ export interface SessionRef {
    *  「验收执行」「人工介入」等维度的计数口径来源。可选——缺省按无数据处理。 */
   interaction?: SessionInteraction | null;
   /** 成员会话的痕迹（与 ruleScores 同批现算；缺省按无数据处理） */
-  footprint?: SessionFootprint | null;
 }
 
 export interface SessionInteraction {
@@ -182,31 +181,3 @@ export interface SessionRuleScores {
   findings: RuleFinding[];
 }
 
-/** 成员会话的痕迹（run 评分第二阶段的事实源）：写了什么、说明允许写哪里、
- *  报告里有没有自报偏差 / 编号发现 / 抱怨上游产物缺失、开工前读了多少 token。
- *  解析口径单点在 scoring/run/footprint.ts；null = 会话没有导入的轮次。 */
-export interface SessionFootprint {
-  /** 写入过的文件路径（写工具 + shell 里能静态认出的写入目标，去重）；解析不出的不进 */
-  writes: string[];
-  /** 写工具族（write / edit / apply_patch）的调用次数——与 writes 分开看：
-   *  writes 可能因路径解析不出而漏，writeCalls 不会 */
-  writeCalls: number;
-  /** 任务说明里可解析的允许写入范围；null = 说明没有白名单（这个会话判不了越界） */
-  allowed: string[] | null;
-  /** 任务说明里点名不许改的路径 */
-  forbidden: string[];
-  /** 说明声明本任务不改任何东西（验收 / 评审类） */
-  declaredReadOnly: boolean;
-  /** 最终报告里自报偏差的段数 */
-  deviations: number;
-  /** 最终报告里回应了偏差（验收会话是否裁决了执行方的自报） */
-  deviationAddressed: boolean | null;
-  /** 报告里出现的编号评审发现（F-01 这类，去重） */
-  findingIds: string[];
-  /** 其中同一行标了「高 / high / FAIL」的发现——评审方要求必须修的 */
-  mustFixIds: string[];
-  /** 「上游产物不存在」的候选句数 */
-  prereqMissing: number;
-  /** 首次写入之前累计的 token（null = 没有写入） */
-  tokensBeforeFirstWrite: number | null;
-}

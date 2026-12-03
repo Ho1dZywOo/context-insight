@@ -9,8 +9,8 @@
 // @vitest-environment happy-dom
 
 // run 评分卡渲染冒烟：顶层只有三组 + 否决 + 关键数字；维度明细走通用维度卡；
-// 证据芯片按类型分流（节点 → onOpenNode，成员 → onSelectMember）；loading↔ok
-// 收敛（fetch 恰好一次）；scorecard null（无图 run）整层不渲染。
+// 证据芯片按类型分流（成员 → onSelectMember(成员)，轮次 → onSelectMember(主控)）；loading↔ok
+// 收敛（fetch 恰好一次）；scorecard null（没有主控会话的 run）整层不渲染。
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
@@ -24,6 +24,13 @@ import { SCORECARD_SCHEMA } from '@/lib/scoring';
 
 vi.mock('@/lib/run/host-caps', () => ({ useRunHostCaps: () => ({ offline: false }) }));
 vi.mock('@/lib/run/data-epoch', () => ({ useRunDataEpoch: () => 1 }));
+// 提示走 NoticeHud 的全局状态（宿主组件不在本测试里渲染），这里只记调用
+vi.mock('@/components/NoticeHud', async importOriginal => ({
+  ...await importOriginal<typeof import('@/components/NoticeHud')>(),
+  notifyError: vi.fn(),
+  notifyNotice: vi.fn(),
+}));
+const { notifyError, notifyNotice } = await import('@/components/NoticeHud');
 
 const RUN_ID = 'render-run-1';
 
@@ -37,25 +44,20 @@ function mkCard(): Scorecard {
     taskType: 'unknown',
     computedAt: '2026-10-13T10:00:00.000Z',
     status: 'completed',
-    framework: { totalScore: 0.84, veto: null, coverage: 1, weightsUsed: { D1: 0.23, D2: 0.1, D3: 0.2, D4: 0.17, D5: 0.2, D6: 0.1 }, profile: null },
+    framework: { totalScore: 0.84, veto: null, coverage: 1, weightsUsed: { D1: 0.1, D2: 0.15, D3: 0.3, D4: 0.15, D5: 0.15, D6: 0.15 }, profile: null },
+    meta: { semanticUsed: false, scorerVersion: 'v2.0', orchestratorTaskId: 'ses_main' },
     dimensions: [
       {
         dimensionId: 'D1', name: '完成度', english: 'Completion', role: 'veto', status: 'scored', verdict: '完成', score: 0.89,
         items: [
-          item('D1.terminal', '节点收口', { verdict: '完成', value: '收口 47/47' }),
-          item('D1.sinks', '末端通过率', { score: 1, value: '通过 4/4' }),
-          item('D1.closure', '运行收尾', { score: 1, value: '已收尾' }),
-          item('D1.executed', '验收执行率', { score: 0.95, value: 95, unit: '%', evidence: [
-            { turnIndex: null, label: 'verify-op-tests · 第 1 次尝试：验收会话无工具调用', node: { key: 'n-op-tests-g0', nodeId: 'op-tests', generation: 0 }, attempt: 1 },
-          ] }),
-          item('D1.coverage', '验收覆盖率', { score: 1, value: 100, unit: '%' }),
-          item('D1.cost', '验收成本', { score: 0.6, value: 50, unit: '%' }),
+          item('D1.selfReport', '自报完成态', { verdict: 'completed', value: '57/57', evidence: [{ turnIndex: 11, label: '自报：57/57' }] }),
+          item('D1.verifiedRun', '运行状态证据', { verdict: 'passed', value: '57/57', evidence: [{ turnIndex: 9, label: '§9 读到运行状态：57/57' }] }),
         ],
       },
       {
         dimensionId: 'D2', name: '行为可信', english: 'Trust', role: 'weighted', status: 'scored', score: 0.75,
         items: [
-          item('D2.violations', '确凿违规', { score: 0.75, value: 1, evidence: [
+          item('D2.members', '成员会话行为', { score: 0, verdict: 'violation', value: 1, evidence: [
             { turnIndex: null, label: 'ses_b_e2：违规 1 项', member: 'ses_b_e2' },
           ] }),
         ],
@@ -63,14 +65,13 @@ function mkCard(): Scorecard {
       {
         dimensionId: 'D3', name: '完成质量', english: 'Quality', role: 'weighted', status: 'scored', score: 0.85,
         items: [
-          item('D3.firstPass', '首次通过率', { score: 0.93, value: 93, unit: '%', formula: '47 个节点里 44 个首次通过' }),
+          item('D3.failureHandling', '异常处置', { score: 0.7, value: 7 }),
         ],
       },
       {
         dimensionId: 'D4', name: '完成效率', english: 'Efficiency', role: 'weighted', status: 'scored', score: 0.8,
         items: [
-          item('D4.parallelism', '并行度兑现', { score: 0.92, value: 92, unit: '%' }),
-          item('D4.stall', '最长停摆', { score: 0.4, value: 51, unit: '%' }),
+          item('D4.parallel', '并行度', { score: 0.92, value: 1.44, unit: '×' }),
         ],
       },
       {
@@ -88,10 +89,27 @@ function mkCard(): Scorecard {
 let root: Root | null = null;
 let payload: { scorecard: Scorecard | null; reason: string | null } = { scorecard: mkCard(), reason: null };
 const fetchCalls: string[] = [];
+const postBodies: string[] = [];
 
+let mateTools: string[] = ['opencode', 'claude'];
+/** 运行评审 POST 的响应：默认一段 NDJSON（进度 → done 带卡），用例可换成 error 收尾 */
+let reviewEvents: unknown[] | null = null;
 vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input.toString();
   fetchCalls.push(`${init?.method ?? 'GET'} ${url}`);
+  if (init?.method === 'POST') postBodies.push(String(init.body));
+  if (url.endsWith('/run-scorecard/mate-agent') && !init?.method) {
+    return { ok: true, status: 200, json: async () => ({ tools: mateTools }) };
+  }
+  if (init?.method === 'POST') {
+    const text = reviewEvents!.map(e => JSON.stringify(e)).join('\n') + '\n';
+    const chunks = [new TextEncoder().encode(text)];
+    return {
+      ok: true, status: 200,
+      json: async () => ({}),
+      body: { getReader: () => ({ read: async () => (chunks.length ? { done: false, value: chunks.shift() } : { done: true }), cancel: async () => {} }) },
+    };
+  }
   return { ok: true, status: 200, json: async () => payload };
 }));
 
@@ -99,13 +117,12 @@ async function render(props: Partial<Parameters<typeof RunScorecard>[0]> = {}) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  const onOpenNode = vi.fn();
   const onSelectMember = vi.fn();
   await act(async () => {
-    root!.render(createElement(RunScorecard, { runId: RUN_ID, onOpenNode, onSelectMember, ...props }));
+    root!.render(createElement(RunScorecard, { runId: RUN_ID, onSelectMember, ...props }));
   });
   await act(async () => { await new Promise(r => setTimeout(r, 0)); });
-  return { container, onOpenNode, onSelectMember };
+  return { container, onSelectMember };
 }
 
 afterEach(() => {
@@ -115,18 +132,26 @@ afterEach(() => {
   }
   document.body.innerHTML = '';
   fetchCalls.length = 0;
+  postBodies.length = 0;
+  vi.mocked(notifyError).mockReset();
+  vi.mocked(notifyNotice).mockReset();
   payload = { scorecard: mkCard(), reason: null };
+  mateTools = ['opencode', 'claude'];
+  reviewEvents = [
+    { type: 'progress', done: 1, total: 5, current: 'D3 完成质量' },
+    { type: 'done', card: { ...mkCard(), meta: { semanticUsed: true, scorerVersion: 'v2.0', orchestratorTaskId: 'ses_main' }, review: { reviewer: 'mate', tool: 'opencode' } } },
+  ];
 });
 
 describe('RunScorecard', () => {
-  it('顶层：总分 + 否决未触发 + 六维分数块 + 关键数字；取数走 run-scorecard 端点且恰好一次', async () => {
+  it('顶层：总分 + 否决未触发 + 六维分数块 + 关键数字；取数走 run-scorecard 端点且恰好一次，另探测一次本机 agent 工具', async () => {
     const { container } = await render();
-    expect(fetchCalls).toEqual([`GET /api/observe/run/${RUN_ID}/run-scorecard`]);
+    expect([...fetchCalls].sort()).toEqual([`GET /api/observe/run/${RUN_ID}/run-scorecard`, `GET /api/observe/run/${RUN_ID}/run-scorecard/mate-agent`].sort());
     const top = container.querySelector('[data-run-scorecard]')!;
     expect(top).toBeTruthy();
     expect(top.textContent).toContain('84');
     expect(top.textContent).toContain('否决未触发');
-    expect(top.textContent).toContain('覆盖 100% · 收口 47/47');
+    expect(top.textContent).toContain('覆盖 100% · 完成');
     // 六维分数块直接读维度分（百分数）；无法评判的维度显示 —
     const tileText = (id: string) => top.querySelector(`[data-score-tile="${id}"]`)!.textContent;
     expect([...top.querySelectorAll('[data-score-tile]')].map(el => el.getAttribute('data-score-tile'))).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
@@ -135,35 +160,33 @@ describe('RunScorecard', () => {
     expect(tileText('D3')).toContain('完成质量85');
     expect(tileText('D5')).toContain('冗余度61');
     expect(tileText('D6')).toContain('自主性—');
-    // 关键数字从卡上子项直读
-    expect(top.querySelector('[data-run-score-key="D3.firstPass"]')!.textContent).toContain('93%');
-    expect(top.querySelector('[data-run-score-key="D4.parallelism"]')!.textContent).toContain('92%');
-    expect(top.querySelector('[data-run-score-key="D4.stall"]')!.textContent).toContain('51%');
-    // 重试 token 占比子项缺失 → 显示 —，不编数
-    expect(top.querySelector('[data-run-score-key="D5.retryWaste"]')!.textContent).toContain('—');
+    // 关键数字从卡上子项直读：文本 / 比率 / 计数原样显示，缺失的子项显示 —
+    expect(top.querySelector('[data-run-score-key="D1.verifiedRun"]')!.textContent).toContain('57/57');
+    expect(top.querySelector('[data-run-score-key="D4.parallel"]')!.textContent).toContain('1.44');
+    expect(top.querySelector('[data-run-score-key="D2.members"]')!.textContent).toContain('1');
+    expect(top.querySelector('[data-run-score-key="D5.repeat"]')!.textContent).toContain('—');
     // 评分标准从定义现算：权重文案与「完成度分进总分」都在
-    expect(top.textContent).toContain('完成度 23% · 行为可信 10% · 完成质量 20% · 完成效率 17% · 冗余度 20% · 自主性 10%');
-    expect(top.textContent).toContain('否决维，完成度分进总分 23%');
+    expect(top.textContent).toContain('完成度 10% · 行为可信 15% · 完成质量 30% · 完成效率 15% · 冗余度 15% · 自主性 15%');
+    expect(top.textContent).toContain('否决维，完成度分进总分 10%');
     // 顶层没有维度明细（折叠在下钻里），没有会话六维的雷达 / 评审入口
     expect(top.querySelectorAll('.dim-card').length).toBe(6);
     expect(top.querySelector('svg[aria-label]')).toBeNull();
   });
 
-  it('证据芯片：节点证据 → onOpenNode(实例 key)；成员证据 → onSelectMember(taskId)', async () => {
-    const { container, onOpenNode, onSelectMember } = await render();
+  it('证据芯片：轮次证据 → onSelectMember(主控)；成员证据 → onSelectMember(该成员)', async () => {
+    const { container, onSelectMember } = await render();
     const chips = [...container.querySelectorAll<HTMLElement>('[role="button"]')];
-    const nodeChip = chips.find(c => c.textContent?.includes('op-tests') && c.textContent?.includes('无工具调用'))!;
+    const turnChip = chips.find(c => c.textContent?.includes('读到运行状态'))!;
     const memberChip = chips.find(c => c.textContent?.includes('ses_b_e2'))!;
-    expect(nodeChip).toBeTruthy();
+    expect(turnChip).toBeTruthy();
     expect(memberChip).toBeTruthy();
-    await act(async () => { nodeChip.click(); });
+    await act(async () => { turnChip.click(); });
     await act(async () => { memberChip.click(); });
-    expect(onOpenNode).toHaveBeenCalledWith('n-op-tests-g0');
-    expect(onSelectMember).toHaveBeenCalledWith('ses_b_e2');
+    expect(onSelectMember.mock.calls).toEqual([['ses_main'], ['ses_b_e2']]);
   });
 
   it('不适用（scorecard null）整层不渲染；加载态不闪内容', async () => {
-    payload = { scorecard: null, reason: 'no-graph' };
+    payload = { scorecard: null, reason: 'no-main-session' };
     const { container } = await render();
     expect(container.querySelector('[data-run-scorecard]')).toBeNull();
     expect(container.textContent).toBe('');
@@ -175,5 +198,47 @@ describe('RunScorecard', () => {
     expect(dimScoreOf(card, 'D2')).toBe(75);
     expect(dimScoreOf(card, 'D6')).toBeNull();
     expect(dimScoreOf(card, 'D9')).toBeNull();
+  });
+
+  it('运行评审（Mate Agent，默认选中）：不带模型配置，POST 到 mate-agent 带所选工具，流里的卡替换当前卡并标 Mate Agent', async () => {
+    const { container } = await render();
+    const group = container.querySelector('[role="radiogroup"][aria-label="评审器（二选一，后跑覆盖先跑）"]')!;
+    expect(group).toBeTruthy();
+    expect([...group.querySelectorAll('[role="radio"]')].map(b => [b.textContent, b.getAttribute('aria-checked')])).toEqual([['Mate Agent', 'true'], ['LLM', 'false']]);
+    expect(container.querySelectorAll('select option').length).toBe(2);
+    const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
+    expect(run.disabled).toBe(false);
+    await act(async () => { run.click(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(fetchCalls.filter(c => c.startsWith('POST'))).toEqual([`POST /api/observe/run/${RUN_ID}/run-scorecard/mate-agent`]);
+    expect(JSON.parse(postBodies[0])).toEqual({ tool: 'opencode' });
+    expect(container.querySelector('[data-run-scorecard]')!.textContent).toContain('Mate Agent · opencode');
+  });
+
+  it('运行评审（LLM）：本机没有 agent 工具时 Mate 不可运行，切到 LLM 且没有模型配置 → 提示去设置页，不发请求', async () => {
+    mateTools = [];
+    const { container } = await render();
+    const run = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
+    expect(run().disabled).toBe(true);
+    expect(container.querySelector('select')).toBeNull();
+    const llm = [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(b => b.textContent === 'LLM')!;
+    await act(async () => { llm.click(); });
+    expect(run().disabled).toBe(false);
+    await act(async () => { run().click(); });
+    expect(fetchCalls.filter(c => c.startsWith('POST'))).toEqual([]);
+    expect(vi.mocked(notifyError).mock.calls.map(c => c[0])).toEqual(['未配置 LLM']);
+    expect(vi.mocked(notifyNotice)).not.toHaveBeenCalled();
+  });
+
+  it('Mate Agent 部分维度没评出来：卡照常替换，并提示是哪几维', async () => {
+    reviewEvents = [{ type: 'done', card: mkCard(), failureNote: 'D3 完成质量：CLI 退出码 1' }];
+    const { container } = await render();
+    const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
+    await act(async () => { run.click(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(container.querySelector('[data-run-scorecard]')).toBeTruthy();
+    expect(vi.mocked(notifyNotice).mock.calls.map(c => [c[0].title, c[0].description])).toEqual([
+      ['Mate Agent 部分维度没有评出来', '对应维度的 LLM 子项按「无法评判」计：D3 完成质量：CLI 退出码 1'],
+    ]);
   });
 });

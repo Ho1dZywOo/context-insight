@@ -112,7 +112,7 @@ describe("npm publish readiness (npm pack --dry-run)", () => {
     expect(leaked, `以下文件不应进包: ${leaked.join(", ")}`).toEqual([])
   }, 120_000)
 
-  it("产物文件数哨兵：≤ 680（2026-12 run 卡 LLM 评审 +10（llm-candidates / llm-judge / llm-cache / llm-golden / scorers-llm / footprint / run-handlers / semantic 路由 / 金标集 json / llm:golden 脚本）→ 657，核过全是源码，上限放到 680；2026-10 develop 线源码自然增长至 ~552：run-first 统一工作台 12 tab + collectors/session-handlers 平移 + 性能层；2026-11 v1.0.7 线到 600，Skills 恢复正文单一展示面 SkillSourceView +1 → 601，上限放到 650——核过包内 601 = 已跟踪源码 + 该一个文件，无夹带；暴涨说明构建垃圾混入——曾混入 E2E 泄漏的 home/ 构建树 29MB）", () => {
+  it("产物文件数哨兵：≤ 680（2026-12 run 卡第一版 +10 → 657；run 卡改为以主控会话为评分对象后撤掉按清单评分的 7 个文件 → 650，上限维持 680；2026-10 develop 线源码自然增长至 ~552：run-first 统一工作台 12 tab + collectors/session-handlers 平移 + 性能层；2026-11 v1.0.7 线到 600，Skills 恢复正文单一展示面 SkillSourceView +1 → 601，上限放到 650——核过包内 601 = 已跟踪源码 + 该一个文件，无夹带；暴涨说明构建垃圾混入——曾混入 E2E 泄漏的 home/ 构建树 29MB）", () => {
     const r = spawnSync("npm", ["pack", "--dry-run", "--json"], {
       cwd: PKG_DIR, encoding: "utf8", timeout: 120_000,
     })

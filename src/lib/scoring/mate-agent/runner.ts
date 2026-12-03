@@ -79,6 +79,10 @@ export interface MateAgentRunOptions {
   timeoutMs?: number;
   /** 注册表定义（profile + D7 用户维度）——传入则维度与子项清单自适应评分配置 */
   defs?: DimensionDefinition[];
+  /** 评审说明全文；不给 = 会话卡的 GUIDE（run 卡传自己的版本） */
+  guide?: string;
+  /** 会话物料之外再往同一目录写文件（run 卡的成员事实等），在物料写完后调用 */
+  extraMaterial?: (dir: string) => Promise<void>;
 }
 
 /** mate 失败留痕目录（默认用户数据目录；测试可用 MATE_AGENT_LOG_DIR 覆写） */
@@ -124,6 +128,8 @@ const GUIDE_ASSET_PATH = fileURLToPath(new URL('./GUIDE.md', import.meta.url));
 // asset 缺失会让 Mate 评审五维全挂 ENOENT。src/ 随包发布，回落源文件
 // （同一份内容）。
 const GUIDE_SRC_PATH = path.join(process.cwd(), 'src', 'lib', 'scoring', 'mate-agent', 'GUIDE.md');
+const RUN_GUIDE_ASSET_PATH = fileURLToPath(new URL('./GUIDE-RUN.md', import.meta.url));
+const RUN_GUIDE_SRC_PATH = path.join(process.cwd(), 'src', 'lib', 'scoring', 'mate-agent', 'GUIDE-RUN.md');
 
 export async function readGuideFile(primary: string, fallback: string): Promise<string> {
   try {
@@ -139,6 +145,11 @@ export async function readGuideFile(primary: string, fallback: string): Promise<
 
 export async function readGuide(): Promise<string> {
   return readGuideFile(GUIDE_ASSET_PATH, GUIDE_SRC_PATH);
+}
+
+/** run 卡的评审说明：评分对象是主控会话，完成质量评编排质量 */
+export async function readRunGuide(): Promise<string> {
+  return readGuideFile(RUN_GUIDE_ASSET_PATH, RUN_GUIDE_SRC_PATH);
 }
 
 async function runCommand(spec: MateSpawnSpec, timeoutMs: number): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
@@ -269,7 +280,8 @@ export async function runMateAgentDimension(
 
   const { dir } = await exportMaterial(taskId, prisma, opts.framework, { rootDir: opts.rootDir, dimension: dimensionId });
   try {
-  const guide = await readGuide();
+  if (opts.extraMaterial) await opts.extraMaterial(dir);
+  const guide = opts.guide ?? await readGuide();
   const timeoutMs = opts.timeoutMs ?? 900000;
   const basePrompt = () => buildDimensionPrompt(guide, dimensionId, dimensionLabel(opts.defs, dimensionId), dir, dynamicItemsSection(items));
   const opencodeFlags = opts.tool === 'opencode' ? probeOpenCodeRun().flags : null;

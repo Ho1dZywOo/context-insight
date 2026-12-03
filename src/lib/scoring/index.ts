@@ -21,10 +21,11 @@ export { scorecardStore, FileScorecardStore, type ScorecardStore, type BaselineF
 export { loadRegistry, type Registry } from './registry';
 export { BUILTIN_DIMENSIONS, RUN_DIMENSIONS } from './definitions';
 export { runRunScorecard, runRunScorecardWithLlm, getDerivedRunScorecard, deriveForRunUi, RUN_SCORER_VERSION, type RunRunScorecardResult, type RunLlmReviewOptions } from './run/runner';
-export { loadGoldenCases, evaluateGolden, recordGoldenValidation, isModelValidated, GOLDEN_MIN_ACCURACY, type GoldenCase, type GoldenEvaluation } from './run/llm-golden';
 export { assembleRunInput } from './run/assemble';
 export { loadRunRegistry, type RunRegistry } from './run/registry';
-export type { RunAssembledInput, RunTiming, NodeFacts, SessionFacts } from './run/types';
+export type { RunAssembledInput, RunFacts, RunMemberFacts } from './run/types';
+export { parseTaskCounts, isWaitPoll } from './run/scorers';
+export { orchestratorOf } from './run/assemble';
 export { aggregateCard, aggregateDimension, deriveItemScores, itemEffScoreOf, isNaReviewGap, VETO_VERDICTS } from './core/aggregator';
 export { isValidBaseline, positionScore, gradeOf, lookupMetric, displayBaselineValue, type BaselineFile, type BaselineMetric, type BaselineGrade } from './core/baseline/service';
 export { loadSessionBaseline, writeSessionBaseline, ratioScore, ratioGrade, isValidSessionBaseline, sessionBaselinesDir, type SessionBaselineFile } from './core/baseline/session-baseline';

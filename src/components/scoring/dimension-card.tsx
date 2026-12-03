@@ -106,9 +106,8 @@ const SCORE_NUMBERS_NOTE = [
   '③ 维内 N% —— 该子项在维度总分里的权重（只有加权维的计分子项有；按次扣分/组合判定维没有逐项权重）',
 ].join('\n');
 
-/** 证据芯片的定位标记：会话证据 §轮次；run 证据指向节点（节点 id）或成员（成员 id） */
+/** 证据芯片的定位标记：轮次证据 §轮次；run 卡的成员证据给成员 id */
 export function evidenceMark(e: Evidence): string {
-  if (e.node) return e.node.nodeId;
   if (e.member) return e.member;
   return e.turnIndex != null ? `§${e.turnIndex}` : '§';
 }
@@ -196,9 +195,9 @@ export function SubItemRow({ taskId, item, onEvidence, onAdjudicate, adjBusy }: 
                 </>
               );
               // 页内跳转（宿主给 onEvidence 时零刷新）；独立页退化为带 errorTurn 的深链
-              const jumpable = e.node != null || e.member != null || e.turnIndex != null;
+              const jumpable = e.member != null || e.turnIndex != null;
               if (onEvidence && jumpable) {
-                const where = e.node ? `跳转节点 ${e.node.nodeId}` : e.member ? '跳转成员' : `跳转会话 §${e.turnIndex}`;
+                const where = e.member ? '跳转成员' : `跳转会话 §${e.turnIndex}`;
                 return (
                   <span key={i} role="button" tabIndex={0} onClick={() => onEvidence(e)} title={`${e.label}（${where}）`} className={`${chipClass} cursor-pointer`}>
                     {inner}

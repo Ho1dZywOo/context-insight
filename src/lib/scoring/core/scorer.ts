@@ -44,9 +44,4 @@ export function ev(turnIndex: number | null, label: string, quote?: string): Evi
   return { turnIndex, label, quote };
 }
 
-/** run 证据：节点实例定位（key = 图视图实例键；attempt 可选，按尝试归因的子项才给） */
-export function evNode(node: { key: string; nodeId: string; generation: number }, label: string, attempt?: number): Evidence {
-  return { turnIndex: null, label, node: { key: node.key, nodeId: node.nodeId, generation: node.generation }, ...(attempt != null ? { attempt } : {}) };
-}
-
 export const round2 = (n: number): number => Math.round(n * 100) / 100;

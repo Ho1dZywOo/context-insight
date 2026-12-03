@@ -240,7 +240,7 @@ function parallelRatioOfIntervals(intervals: Array<[number, number]>): number | 
   return union > 0 ? busy / union : null;
 }
 
-const parallelScoreOf = (r: number): number => round2(Math.min(1, Math.max(0.8, 0.8 + (r - 1) * (0.2 / 0.75))));
+export const parallelScoreOf = (r: number): number => round2(Math.min(1, Math.max(0.8, 0.8 + (r - 1) * (0.2 / 0.75))));
 
 class ParallelScorer extends Scorer {
   readonly id = 'D4.parallel';

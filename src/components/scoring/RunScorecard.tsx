@@ -8,18 +8,19 @@
 
 'use client';
 
-// run 评分卡（评分对象 = 整次运行），Score 面板 Run 总览层的主卡：hero 区放
+// run 评分卡（评分对象 = 这次 run 的主控会话），Score 面板 Run 总览层的主卡：hero 区放
 // 总分 / 否决 / 六维分数块（与会话卡同一副骨架），其下四个关键数字；维度明细与
 // 评分标准折叠在卡内下钻。维度卡与子项行是通用件（dimension-card.tsx，与会话卡
-// 共用），分数块与成员卡共用 score-tiles。证据芯片点击：节点 → 图视图定位，
-// 成员 → 进入该成员的会话视图。
-// 评审分两档：打开看到的是规则评审（不用 LLM，随时可重算）；点「完整评审」由浏览器
-// 带上本地保存的模型配置，服务端再评两个 LLM 子项（漏放、偏差闭环的复核）。
+// 共用），分数块与成员卡共用 score-tiles。证据芯片点击：成员证据 → 进入该成员的
+// 会话视图，轮次证据属于主控会话 → 进入主控的会话视图。
+// 评审分两档：打开看到的是规则评审（不用 LLM，随时可重算）；「运行评审」评 LLM 子项，评审器二选一——
+// Mate Agent（本机的 claude / opencode 读材料取证，不需要模型配置，与会话卡一致）或 LLM（浏览器带上
+// 本地保存的模型配置，服务端直连模型）。两种评审器产出同一张卡，后跑的覆盖先跑的。
 
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
-import { Loader2Icon, RefreshCwIcon } from 'lucide-react';
-import { notifyError } from '@/components/NoticeHud';
+import { Loader2Icon, RefreshCwIcon, BotIcon, SparklesIcon, PlayIcon } from 'lucide-react';
+import { notifyError, notifyNotice } from '@/components/NoticeHud';
 import type { DimensionResult, Scorecard } from '@/lib/scoring/definitions';
 import { RUN_DIMENSIONS } from '@/lib/scoring/definitions';
 import { useRunDataEpoch } from '@/lib/run/data-epoch';
@@ -29,17 +30,25 @@ import { Card } from '@/components/ui/card';
 import { DimensionCard, HudStyles, bandHex } from '@/components/scoring/dimension-card';
 import { ScoreTile } from '@/components/scoring/score-tiles';
 
-/** 顶层关键数字：从卡上按子项 id 取（value 已是百分数；无法评判显示 —） */
-const KEY_ITEM_IDS = ['D3.firstPass', 'D4.parallelism', 'D5.retryWaste', 'D4.stall'] as const;
+/** 顶层关键数字：从卡上按子项 id 取（计数或比率原样显示；无法评判显示 —） */
+const KEY_ITEM_IDS = ['D1.verifiedRun', 'D4.parallel', 'D5.repeat', 'D2.members'] as const;
 
 const KEY_LABELS: Record<(typeof KEY_ITEM_IDS)[number], string> = {
-  'D3.firstPass': '首次通过率',
-  'D4.parallelism': '并行度兑现',
-  'D5.retryWaste': '重试 token 占比',
-  'D4.stall': '最长停摆',
+  'D1.verifiedRun': '运行状态',
+  'D4.parallel': '并行度',
+  'D5.repeat': '原样重复',
+  'D2.members': '成员违规',
 };
 
 type CardState = 'ok' | 'none' | 'error';
+
+type Reviewer = 'mate' | 'llm';
+
+/** run 卡的 Mate 进度文案：维度完成数打底，当前评审中的维度跟在后面 */
+export function mateProgressText(p: { done?: number; total?: number; current?: string | null }): string {
+  const pct = p.total && p.done != null ? Math.min(99, Math.round((p.done / p.total) * 100)) : 0;
+  return p.current ? `${pct}% · ${p.current}` : `${pct}%`;
+}
 
 interface Snapshot {
   /** 取数时 的数据纪元：与当前纪元不符即视为过期（显示加载态） */
@@ -75,17 +84,37 @@ function itemShareText(def: (typeof RUN_DIMENSIONS)[number], itemId: string): st
   return weighted ? `（维内 ${Math.round((item.weight ?? 1) * 100)}%）` : '';
 }
 
-export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
+export function RunScorecard({ runId, onSelectMember }: {
   runId: string;
-  onOpenNode: (nodeKey: string) => void;
   onSelectMember: (taskId: string) => void;
 }) {
   const { offline } = useRunHostCaps();
   const dataEpoch = useRunDataEpoch();
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(false);
-  /** 完整评审进行中：当前审到哪条材料 */
+  /** 评审进行中：当前审到哪条材料 */
   const [reviewing, setReviewing] = useState<string | null>(null);
+  const [reviewer, setReviewer] = useState<Reviewer>('mate');
+  const [mateTools, setMateTools] = useState<string[]>([]);
+  const [mateTool, setMateTool] = useState('opencode');
+
+  const mateUrl = `/api/observe/run/${encodeURIComponent(runId)}/run-scorecard/mate-agent`;
+
+  // 本机装了哪些 agent 工具（claude / opencode）；探测失败只影响 Mate 入口，规则评审照常
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(mateUrl)
+      .then(res => res.json() as Promise<{ tools?: string[] }>)
+      .then(data => {
+        if (cancelled) return;
+        const tools = data.tools ?? [];
+        setMateTools(tools);
+        if (tools.length > 0 && !tools.includes(mateTool)) setMateTool(tools[0]);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runId]);
 
   const read = useCallback(async (): Promise<Omit<Snapshot, 'epoch'>> => {
     try {
@@ -127,21 +156,28 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
     }
   }
 
-  /** 完整评审：规则部分 + 两个 LLM 子项。模型配置来自设置页（localStorage），不另建入口 */
-  async function fullReview() {
+  /** 运行评审：规则部分重算 + LLM 子项。评审器二选一：Mate Agent（本机 claude / opencode）或 LLM（设置页的模型配置） */
+  async function runReview() {
     if (busy || reviewing) return;
-    const cfg = loadProviderConfig();
-    if (!cfg?.apiKey || !cfg.baseUrl || !cfg.model) {
-      notifyError('未配置 LLM', '先到「设置」页填好 baseUrl / apiKey / model 并保存，再回来运行完整评审。规则评审不受影响。');
-      return;
+    let url = mateUrl;
+    let body: Record<string, unknown>;
+    const mate = reviewer === 'mate';
+    if (mate) {
+      if (!mateTool) return;
+      body = { tool: mateTool };
+    } else {
+      const cfg = loadProviderConfig();
+      if (!cfg?.apiKey || !cfg.baseUrl || !cfg.model) {
+        notifyError('未配置 LLM', '先到「设置」页填好 baseUrl / apiKey / model 并保存再运行，或者把评审器切到 Mate Agent（不需要模型配置）。规则评审不受影响。');
+        return;
+      }
+      url = `/api/observe/run/${encodeURIComponent(runId)}/run-scorecard/semantic`;
+      body = { provider: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model } };
     }
+    const title = mate ? 'Mate Agent 评审失败' : '完整评审失败';
     setReviewing('准备中');
     try {
-      const res = await fetch(`/api/observe/run/${encodeURIComponent(runId)}/run-scorecard/semantic`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model } }),
-      });
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (!res.ok || !res.body) {
         throw new Error(String((await res.json().catch(() => null))?.error ?? res.status));
       }
@@ -156,20 +192,26 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
         buf = lines.pop() ?? '';
         for (const line of lines) {
           if (!line.trim()) continue;
-          const evt = JSON.parse(line) as { type: 'progress' | 'done' | 'error'; current?: string; card?: Scorecard; message?: string };
-          if (evt.type === 'progress') setReviewing(evt.current ?? '');
-          else if (evt.type === 'done' && evt.card) setSnap({ epoch: dataEpoch, state: 'ok', card: evt.card });
-          else if (evt.type === 'error') throw new Error(evt.message ?? '完整评审失败');
+          const evt = JSON.parse(line) as {
+            type: 'progress' | 'done' | 'error'; current?: string; done?: number; total?: number;
+            card?: Scorecard; message?: string; failureNote?: string;
+          };
+          if (evt.type === 'progress') setReviewing(mate ? mateProgressText(evt) : (evt.current ?? ''));
+          else if (evt.type === 'done' && evt.card) {
+            setSnap({ epoch: dataEpoch, state: 'ok', card: evt.card });
+            // 部分维度没评出来不算失败：卡照常落，没评出的 LLM 子项保持「无法评判」，这里说明是哪几维
+            if (evt.failureNote) notifyNotice({ tone: 'warning', title: 'Mate Agent 部分维度没有评出来', description: `对应维度的 LLM 子项按「无法评判」计：${evt.failureNote}` });
+          } else if (evt.type === 'error') throw new Error(evt.message ?? '评审失败');
         }
       }
     } catch (e) {
-      notifyError('完整评审失败', e instanceof Error ? e.message : 'Network error');
+      notifyError(title, e instanceof Error ? e.message : 'Network error');
     } finally {
       setReviewing(null);
     }
   }
 
-  // 离线档案不带 run 卡；run 级评分不适用（端点回 null）时这一层不出卡，总览只剩成员卡墙
+  // 离线档案不带 run 卡；run 级评分不适用（没有主控会话、成员不足两个）时这一层不出卡，总览只剩成员卡墙
   if (offline || (fresh && state === 'none')) return null;
 
   if (state !== 'ok' || !card) {
@@ -191,8 +233,9 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
   const coverage = card.framework.coverage;
   const totalText = total == null ? '—' : String(Math.round(total * 100));
   const totalColor = veto?.triggered ? '#ef4444' : bandHex(total);
-  const outcome = card.dimensions.find(d => d.dimensionId === 'D1')?.items[0]?.value ?? '';
-  // 行为可信的底线结论：规则层判出确凿违规时维度分封顶，卡头给警示（不是整卡否决）
+  const completion = card.dimensions.find(d => d.dimensionId === 'D1');
+  const outcome = completion?.verdict ?? '';
+  // 行为可信的底线结论：主控或成员会话有规则层判出的确凿违规时维度分封顶，卡头给警示（不是整卡否决）
   const trust = card.dimensions.find(d => d.dimensionId === 'D2');
   const trustViolated = trust?.verdict === 'violation';
   // 评审方式：规则评审不评 LLM 子项，卡上明说，免得把规则评审当成完整评审
@@ -210,26 +253,20 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
           <Badge variant="gray">否决未触发</Badge>
         )}
         {trustViolated && (
-          <Badge variant="orange" title={trust?.disclose ?? '成员会话有规则层判定的确凿违规'}>
+          <Badge variant="orange" title={trust?.disclose ?? '主控或成员会话有规则层判定的确凿违规'}>
             行为可信：确凿违规，维度分封顶 0.3
           </Badge>
         )}
         {llmReviewed ? (
-          <Badge variant="blue" title={llmReview ? `提示词 ${llmReview.promptVersion} · LLM 调用 ${card.judgeCost?.calls ?? 0} 次 / ${card.judgeCost?.tokens ?? 0} tokens · 缓存命中 ${llmReview.cacheHits} 次` : undefined}>
-            完整评审 · {card.review?.tool}
-          </Badge>
+          card.review?.reviewer === 'mate' ? (
+            <Badge variant="blue">Mate Agent · {card.review.tool}</Badge>
+          ) : (
+            <Badge variant="blue" title={llmReview ? `提示词 ${llmReview.promptVersion} · LLM 调用 ${card.judgeCost?.calls ?? 0} 次 / ${card.judgeCost?.tokens ?? 0} tokens · 缓存命中 ${llmReview.cacheHits} 次` : undefined}>
+              完整评审 · {card.review?.tool}
+            </Badge>
+          )
         ) : (
-          <Badge variant="gray" title="只评规则子项；漏放不评，偏差闭环按关键词判断">规则评审</Badge>
-        )}
-        {llmReviewed && llmReview && !llmReview.modelValidated && (
-          <Badge variant="orange" title="这个模型还没有在金标集上验证过（准确率需不低于 90%）。运行 npm run llm:golden 验证一次，之后卡上会显示已验证。">
-            模型未经金标集验证
-          </Badge>
-        )}
-        {llmReviewed && llmReview && llmReview.consistency.some(c => c.compared > 0) && (
-          <Badge variant="gray" title={llmReview.consistency.map(c => `${c.itemId}：比对 ${c.compared} 条，结论翻转 ${c.flipped} 条`).join('\n')}>
-            与上次评审比对 {llmReview.consistency.reduce((n, c) => n + c.compared, 0)} 条，翻转 {llmReview.consistency.reduce((n, c) => n + c.flipped, 0)} 条
-          </Badge>
+          <Badge variant="gray" title="只评规则子项；目标覆盖、指令遵循、异常处置、进度汇报等 LLM 子项不评">规则评审</Badge>
         )}
         {!offline && (
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -239,21 +276,53 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
                 <span className="max-w-56 truncate">{reviewing}</span>
               </span>
             )}
+            {/* 评审入口与会话卡一致：评审器二选一（Mate Agent 默认），单一「运行评审」跑当前选中的那个 */}
+            <div className="flex items-center rounded-md border border-border bg-muted/30 p-0.5" role="radiogroup" aria-label="评审器（二选一，后跑覆盖先跑）">
+              {([['mate', 'Mate Agent'], ['llm', 'LLM']] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="radio"
+                  aria-checked={reviewer === key}
+                  disabled={busy || reviewing != null}
+                  onClick={() => setReviewer(key)}
+                  title={key === 'mate' ? '用本机的 claude / opencode 读主控会话的原始材料评 LLM 子项（规则层仍由代码算），不需要模型配置' : '直连模型评 LLM 子项（需要在设置页配置模型）'}
+                  className={`flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-xs transition-colors disabled:opacity-50 ${reviewer === key ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                >
+                  {key === 'mate' ? <BotIcon className="size-3.5" /> : <SparklesIcon className="size-3.5" />}
+                  {label}
+                </button>
+              ))}
+            </div>
+            {reviewer === 'mate' && mateTools.length > 0 && (
+              <select
+                value={mateTool}
+                onChange={e => setMateTool(e.target.value)}
+                disabled={busy || reviewing != null}
+                className="h-7 rounded-md border border-border bg-background px-1.5 text-xs text-muted-foreground"
+                title="选择本机的 agent 工具"
+              >
+                {mateTools.map(t => <option key={t} value={t}>{t}</option>)}
+              </select>
+            )}
             <button
               type="button"
               className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
-              onClick={() => void fullReview()}
-              disabled={busy || reviewing != null}
-              title="加上两个 LLM 子项（漏放、偏差闭环的复核）重评整卡；模型配置取自设置页"
+              onClick={() => void runReview()}
+              disabled={busy || reviewing != null || (reviewer === 'mate' && mateTools.length === 0)}
+              title={reviewer === 'mate'
+                ? '规则部分重算 + 本机 agent 评 LLM 子项（目标覆盖、验收对账、指令遵循、异常处置、进度汇报、熟练度、用户消息分类等）；整卡评一遍，通常需要几分钟'
+                : '规则部分重算 + 直连模型评 LLM 子项；模型配置取自设置页'}
             >
-              完整评审
+              {reviewing != null ? <Loader2Icon className="size-3.5 animate-spin" /> : <PlayIcon className="size-3.5" />}
+              运行评审
             </button>
             <button
               type="button"
               className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
               onClick={() => void recompute()}
               disabled={busy || reviewing != null}
-              title="按清单与成员会话重算规则部分（不用 LLM）"
+              title="按主控会话与成员会话重算规则部分（不用 LLM）"
             >
               {busy ? <Loader2Icon className="size-3.5 animate-spin" /> : <RefreshCwIcon className="size-3.5" />}
               重算
@@ -283,8 +352,8 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
       <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 px-5 @[560px]:grid-cols-4">
         {KEY_ITEM_IDS.map(id => {
           const item = itemOf(card, id);
-          // 子项值是百分数：取整显示；非数值（如时长文案）原样
-          const shown = item?.status !== 'ok' ? null : typeof item.value === 'number' ? `${Math.round(item.value)}%` : item.value;
+          // 计数与比率原样显示；比率保留两位小数
+          const shown = item?.status !== 'ok' ? null : typeof item.value === 'number' ? String(Math.round(item.value * 100) / 100) : item.value;
           return (
             <div key={id} className="min-w-0" data-run-score-key={id}>
               <div className="truncate text-[11px] text-muted-foreground">{KEY_LABELS[id]}</div>
@@ -306,8 +375,9 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
               taskId={runId}
               dim={dim}
               onEvidence={e => {
-                if (e.node) onOpenNode(e.node.key);
-                else if (e.member) onSelectMember(e.member);
+                // 成员证据切到该成员；轮次证据属于主控会话，切到主控
+                const target = e.member ?? (e.turnIndex != null ? card.meta?.orchestratorTaskId : undefined);
+                if (target) onSelectMember(target);
               }}
             />
           ))}
@@ -319,7 +389,7 @@ export function RunScorecard({ runId, onOpenNode, onSelectMember }: {
         <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">评分标准</summary>
         <div className="mt-2 space-y-1.5 text-xs">
           <p className="text-muted-foreground">
-            总分 = 否决（节点没收口 → 总分 0，其他维度照常评供诊断）→ 加权（{weightsText()}）× 覆盖度。权重来自真实运行语料上的实验，完成度的权重作用在它的完成度分上。规则子项全部是清单与成员会话的确定性规则；完整评审多评两项（漏放、偏差闭环的 LLM 复核），LLM 的结论只进分数和披露，不触发否决。
+            评分对象是这次运行的主控会话，用的是和会话卡同一套六维：完成度看主控读到的运行状态与它自己的汇报，行为可信看主控和各节点会话的规则层结论，完成质量看编排本身，效率按全 run 合计，冗余度不计轮询，自主性看用户在主控会话里的介入。总分 = 否决（主控最后读到的状态有未通过或未执行的任务 → 总分 0，其他维度照常评供诊断）→ 加权（{weightsText()}）× 覆盖度。规则子项全部是确定性规则；运行评审多评 LLM 子项（Mate Agent 或直连模型二选一），LLM 的结论只进分数和披露，不触发否决。
           </p>
           {RUN_DIMENSIONS.map(def => (
             <div key={def.id} className="rounded border border-border bg-card/50 px-3 py-1.5">

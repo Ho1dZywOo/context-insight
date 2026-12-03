@@ -18,10 +18,9 @@ import { RunScorecard } from '@/components/scoring/RunScorecard';
 import { MemberScoreCard } from '@/components/scoring/MemberScoreCard';
 import type { RunMemberRow } from '@/lib/run/member-rows';
 
-export function ScoreOverview({ runId, members, onOpenNode, onSelectMember, actions }: {
+export function ScoreOverview({ runId, members, onSelectMember, actions }: {
   runId: string;
   members: RunMemberRow[];
-  onOpenNode: (nodeKey: string) => void;
   onSelectMember: (taskId: string) => void;
   /** 壳的头部动作（导出） */
   actions: ReactNode;
@@ -34,7 +33,7 @@ export function ScoreOverview({ runId, members, onOpenNode, onSelectMember, acti
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         <div className="space-y-5">
-          <RunScorecard runId={runId} onOpenNode={onOpenNode} onSelectMember={onSelectMember} />
+          <RunScorecard runId={runId} onSelectMember={onSelectMember} />
           <section data-run-score-members>
             <div className="mb-2.5 flex items-baseline gap-2">
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">成员评分</h3>

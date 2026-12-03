@@ -24,13 +24,9 @@ export type ScoreSubject =
 export type ScoreSubjectKind = ScoreSubject['kind'];
 
 export interface Evidence {
-  /** 会话证据：轮次序号（1-based） */
+  /** 会话证据：轮次序号（1-based）；run 卡里是主控会话的轮次 */
   turnIndex: number | null;
   label: string;
-  /** run 证据：指向节点实例（图视图定位键 + 节点 id + 代际） */
-  node?: { key: string; nodeId: string; generation: number };
-  /** run 证据：节点内的第几次尝试（按尝试归因的子项才有） */
-  attempt?: number;
   /** run 证据：指向成员会话（taskId；成员级归因的子项用，点击切到该成员） */
   member?: string;
   quote?: string;
@@ -87,7 +83,7 @@ export interface DimensionResult {
 export interface Scorecard {
   schemaVersion: typeof SCORECARD_SCHEMA;
   subject: ScoreSubject;
-  /** 会话卡 = 任务分类；run 卡恒 'unknown'（run 级任务分类尚未定义，不借用成员口径） */
+  /** 任务分类；run 卡取主控会话的分类 */
   taskType: 'operator' | 'general' | 'unknown';
   computedAt: string;
   /** 截断 → aborted：整卡出局，不写盘、不进基线语料 */
@@ -115,7 +111,7 @@ export interface Scorecard {
     durationMs?: number;
   } | null;
   /** 概要：对象身份信息（模型/工具/版本等）——不参与任何评分，跨对象对比时的参考上下文；
-   *  run 卡 = 全部成员会话的并集（模型/工具）与合计（轮次/token） */
+   *  run 卡 = 全部成员会话的模型并集与全 run 合计（轮次/token） */
   context?: {
     models: string[];
     tools: string[];
@@ -125,12 +121,9 @@ export interface Scorecard {
   };
   meta?: {
     semanticUsed: boolean; scorerVersion: string; judgeLogFile?: string;
-    /** run 卡完整评审的盖章：提示词版本、模型是否过金标集、缓存命中数、与上一张完整评审相比的结论翻转 */
-    llmReview?: {
-      promptVersion: string;
-      modelValidated: boolean;
-      cacheHits: number;
-      consistency: Array<{ itemId: string; compared: number; flipped: number }>;
-    };
+    /** run 卡：主控会话（评分对象）的 taskId——证据里的轮次属于它 */
+    orchestratorTaskId?: string;
+    /** run 卡完整评审的盖章：提示词版本、缓存命中数 */
+    llmReview?: { promptVersion: string; cacheHits: number };
   };
 }

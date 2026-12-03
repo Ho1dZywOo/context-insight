@@ -35,7 +35,7 @@ export function llmCacheDir(): string {
   return path.join(insightDataHome(), 'scorecards', CACHE_DIR_NAME);
 }
 
-/** 材料指纹（模型 + 提示词版本 + 全部材料）；评分卡逐条候选的比对只认同指纹 */
+/** 材料指纹（模型 + 提示词版本 + 全部材料），也是缓存文件名 */
 export function materialFingerprint(model: string, promptVersion: string, system: string, user: string): string {
   return createHash('sha256').update(`${model}\n${promptVersion}\n${system}\n${user}`).digest('hex').slice(0, 16);
 }
