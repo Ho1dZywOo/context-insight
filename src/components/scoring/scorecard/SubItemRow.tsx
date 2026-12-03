@@ -31,6 +31,8 @@ const KIND_TEXT: Partial<Record<RowKind, string>> = {
 };
 
 const EVIDENCE_SHOWN = 6;
+/** 会话很多时先只列最低的几个，其余点开再看 */
+const SESSIONS_SHOWN = 6;
 
 export function SubItemRow({ item, loss, memberLabel, onEvidence, onAdjudicate, adjBusy, open, onToggle, highlight }: {
   item: SubItemResult;
@@ -47,6 +49,7 @@ export function SubItemRow({ item, loss, memberLabel, onEvidence, onAdjudicate, 
   highlight?: boolean;
 }) {
   const [showAllEvidence, setShowAllEvidence] = useState(false);
+  const [showAllSessions, setShowAllSessions] = useState(false);
   const kind = rowKind(item);
   const score = scoreOf(item);
   const tone: Tone = kind === 'pending' ? 'warn' : kind === 'unreviewed' ? 'warn' : toneOf(score, item.verdict);
@@ -154,7 +157,7 @@ export function SubItemRow({ item, loss, memberLabel, onEvidence, onAdjudicate, 
           {kind !== 'pending' && item.sessions && item.sessions.length > 0 && (
             <div className="space-y-1" data-item-sessions={item.itemId}>
               <p className="text-xs text-muted-foreground">各会话分别算（得分从低到高）</p>
-              {item.sessions.map(s => {
+              {(showAllSessions ? item.sessions : item.sessions.slice(0, SESSIONS_SHOWN)).map(s => {
                 const ss = s.score != null ? Math.round(s.score * 100) : null;
                 return (
                   <span
@@ -173,6 +176,12 @@ export function SubItemRow({ item, loss, memberLabel, onEvidence, onAdjudicate, 
                   </span>
                 );
               })}
+              {item.sessions.length > SESSIONS_SHOWN && (
+                <span role="button" tabIndex={0} className="inline-block cursor-pointer rounded-full px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={() => setShowAllSessions(v => !v)} data-item-sessions-more>
+                  {showAllSessions ? '收起' : `展开全部 ${item.sessions.length} 个会话`}
+                </span>
+              )}
             </div>
           )}
           {item.attribution && item.attribution.length > 0 && (

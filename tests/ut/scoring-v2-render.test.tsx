@@ -122,7 +122,7 @@ describe('RunScorecard v2 渲染', () => {
       expect(html).toContain(name);
     }
     // 否决：环形总分 0、评级「未通过」、原因写在摘要里；重点提示第一条是否决
-    expect(container!.querySelector('[data-scorecard-hero] svg[aria-label="总分 0"]')).toBeTruthy();
+    expect(container!.querySelector('[data-scorecard-hero] [data-score-total]')!.textContent).toBe('0');
     expect(container!.querySelector('[data-scorecard-hero]')!.textContent).toContain('未通过');
     expect(container!.querySelector('[data-score-veto-reasons]')!.textContent).toContain('Todo 有未勾项');
     expect(container!.querySelector('[data-score-finding="veto"]')!.textContent).toContain('任务没有完成，总分记 0');
@@ -131,15 +131,21 @@ describe('RunScorecard v2 渲染', () => {
     expect(d7.textContent).toContain('文档更新及时性');
     expect(d7.textContent).toContain('自定义');
     // 加权维出百分制分数
-    expect(container!.querySelector('[data-score-dim="D3"]')!.textContent).toContain('82');
+    // 加权维的得分按权重折成百分制：D3 得 82、权重 47% → 38.5 / 47
+    expect(container!.querySelector('[data-score-dim="D3"]')!.textContent).toContain('38.5 / 47');
     // 评审溯源：谁评的 + 评完时间（MM-DD HH:mm）；耗时在悬停里
     const hero = container!.querySelector('[data-scorecard-hero]')!;
     expect(hero.textContent).toContain('Mate Agent · claude 评审');
     expect(hero.textContent).toMatch(/\d{2}-\d{2} \d{2}:\d{2}/);
     expect(hero.innerHTML).toContain('评审耗时 123 秒');
-    // loading↔ok 收敛：scorecard GET 1 次 + ScoringCriteria 口径 GET 1 次 + Mate Agent 探测 GET 1 次，不循环
+    // loading↔ok 收敛：scorecard GET 1 次 + Mate Agent 探测 GET 1 次，不循环；评分标准口径等打开弹窗才取
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.map(c => String(c[0])).some(u => u.includes('/api/observe/scoring/profiles'))).toBe(false);
+    await act(async () => { container!.querySelector<HTMLElement>('[data-score-criteria-open]')!.click(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls.map(c => String(c[0])).some(u => u.includes('/api/observe/scoring/profiles'))).toBe(true);
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-score-criteria] [data-slot="dialog-close"]')!.click(); });
     expect(fetchMock.mock.calls.map(c => String(c[0])).some(u => u.includes('/scorecard/mate-agent'))).toBe(true);
   });
 

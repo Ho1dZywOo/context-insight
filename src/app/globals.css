@@ -704,3 +704,15 @@
     animation: none;
   }
 }
+
+/* Score 成绩单：进度条从左长出来（一次性入场） */
+@keyframes score-bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.score-bar-grow {
+  transform-origin: left center;
+  animation: score-bar-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}

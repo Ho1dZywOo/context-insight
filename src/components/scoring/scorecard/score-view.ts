@@ -382,7 +382,7 @@ export interface RingSegment {
   tone: Tone;
 }
 
-/** 分数环的六段：按权重分圈，顺序与维度卡一致 */
+/** 分数条的六段：按权重分段，顺序与卡上的维度一致 */
 export function ringSegmentsOf(card: Scorecard, dims: DimSummary[]): RingSegment[] {
   const w = card.framework.weightsUsed;
   const sized = card.dimensions.map((d, i) => ({ w: w[d.dimensionId] ?? 0, s: dims[i] }));
@@ -391,4 +391,12 @@ export function ringSegmentsOf(card: Scorecard, dims: DimSummary[]): RingSegment
     const verdict = x.s.tone === 'good' && x.s.score == null ? 1 : null;
     return { share: Math.max(x.w / total, 0.05), score: x.s.score ?? verdict, tone: x.s.tone };
   });
+}
+
+/** 某一维在总分里拿了多少 / 满分多少（满分 = 权重 × 100）；不计入总分的维度没有满分 */
+export function dimPoints(score: number | null, weight: number | undefined): { got: string; full: string | null } {
+  const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+  if (score == null) return { got: '—', full: weight != null ? fmt(weight * 100) : null };
+  if (weight == null) return { got: fmt(Math.round(score * 100)), full: null };
+  return { got: fmt(weight * 100 * score), full: fmt(weight * 100) };
 }

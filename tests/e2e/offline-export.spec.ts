@@ -60,7 +60,7 @@ test.describe("离线 HTML 导出", () => {
       .click();
     await expect(viewer.locator('[data-run-tab="score"]')).toBeVisible();
     await expect(
-      viewer.locator("[data-scorecard-hero] svg[aria-label^='总分']").first(),
+      viewer.locator("[data-scorecard-hero] [data-score-total]").first(),
     ).toBeVisible({ timeout: 30_000 });
 
     // 离线评分导出：离线内核以档案行精确应答 score-export URL——下载照发
