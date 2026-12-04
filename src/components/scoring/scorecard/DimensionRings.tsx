@@ -9,7 +9,7 @@
 'use client';
 
 // 六个维度各一个小环：环上的弧是这一维的分数，环心写分数，下面是名称和这一维让总分少了几分。
-// 按失分从大到小排。点哪个环，下面就显示哪个维度的逐项结果。
+// 顺序固定。点哪个环，页面就滚到哪个维度的逐项结果，同时高亮这一维的标题。
 
 import type { DimensionResult, Scorecard } from '@/lib/scoring';
 import { cn } from '@/lib/utils';
@@ -22,11 +22,9 @@ export interface DimRow {
   loss: number | null;
 }
 
-/** 维度的排法：失分多的在前，没有分数的垫底 */
+/** 六个维度按卡上的固定顺序排（完成度 → 行为可信 → …），不随分数换位置 */
 export function rowsOf(card: Scorecard, dims: DimSummary[]): DimRow[] {
-  return card.dimensions
-    .map((dim, i) => ({ dim, summary: dims[i], loss: dims[i]?.loss ?? null }))
-    .sort((a, b) => (b.loss ?? -1) - (a.loss ?? -1));
+  return card.dimensions.map((dim, i) => ({ dim, summary: dims[i], loss: dims[i]?.loss ?? null }));
 }
 
 /** 环下的一句话：失分多的写扣了几分，其余写「未失分」，没有分数的写「无法评判」 */
@@ -57,7 +55,7 @@ export function DimensionRings({ rows, selected, onSelect }: {
             aria-pressed={active}
             onClick={() => onSelect(dim.dimensionId)}
             className={cn(
-              'flex w-[92px] cursor-pointer flex-col items-center rounded-2xl px-2 pb-2.5 pt-3 transition-all duration-200 animate-in fade-in slide-in-from-bottom-2 fill-mode-backwards',
+              'flex w-[92px] cursor-pointer flex-col items-center rounded-2xl px-2 pb-2.5 pt-3 transition-all duration-200 animate-in fade-in fill-mode-backwards',
               active ? 'bg-card shadow-[0_2px_10px_rgba(0,0,0,0.08),0_0_0_1px_rgba(0,0,0,0.04)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.4),0_0_0_1px_rgba(255,255,255,0.1)]' : 'hover:bg-foreground/[0.04]',
             )}
             style={{ animationDelay: `${150 + i * 50}ms` }}

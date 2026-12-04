@@ -10,20 +10,19 @@
 
 // 评分卡的版式（只有这一份），铺满面板，自上而下两段：
 //   结论带（通栏）：表圈刻度环里的总分和评级 · 一句话结论与几条可点的提示 · 六个维度的小环
-//   逐项结果：上面点中那一维的每一项各一个数据块，点了从右侧滑出这一项的详情
+//   逐项结果：六个维度各一段、全部铺开（项数不超过 3 的并排），每项一个数据块，点了从右侧滑出这一项的详情；点小环滚到对应的那一维
 // 「评分怎么算的」是居中弹窗。
 // 骨架不认识评分对象：卡上的数据照实摆，证据往哪跳、评审怎么发起、评分标准公示什么都由调用方传进来。
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangleIcon, LoaderIcon } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import type { Evidence, Scorecard } from '@/lib/scoring/definitions';
 import { ScoreHero } from './ScoreHero';
-import { rowsOf, type DimRow } from './DimensionRings';
-import { cn } from '@/lib/utils';
-import { ItemTiles } from './ItemTiles';
+import { rowsOf } from './DimensionRings';
+import { DimensionSection } from './ItemTiles';
 import { ItemDrawer } from './ItemDrawer';
-import { TONE_TEXT, findingsOf, itemLossPoints, summarizeDimension, totalFormulaOf, type DimSummary, type Finding } from './score-view';
+import { findingsOf, itemLossPoints, summarizeDimension, totalFormulaOf, type DimSummary, type Finding } from './score-view';
 
 export type ScorecardState = 'loading' | 'ok' | 'error';
 
@@ -66,34 +65,65 @@ export function ScorecardView(props: ScorecardViewProps) {
   }, [card]);
   const rows = useMemo(() => (card ? rowsOf(card, summaries) : []), [card, summaries]);
   const findings = useMemo(() => (card ? findingsOf(card, summaries) : []), [card, summaries]);
-  const cardKey = card ? `${card.subject.id}:${card.computedAt}` : '';
 
-  // 固定选中的那一维：默认是最吃亏且能归因的（没有就成绩单第一行）；换了一张卡按新卡重算
-  const defaultSelected = useMemo(() => {
-    if (!card) return null;
-    const worst = summaries
-      .map((sm, i) => ({ id: card.dimensions[i].dimensionId, loss: sm.loss ?? -1, cause: sm.cause }))
-      .filter(x => x.loss >= 0.5 && x.cause)
-      .sort((a, b) => b.loss - a.loss)[0]?.id;
-    return worst ?? card.dimensions[0]?.dimensionId ?? null;
-  }, [card, summaries]);
-  // 用户点过的维度、打开的子项详情：按卡记住，换卡后维度选择作废，详情只要那一项还在就继续开着
-  const [view, setView] = useState<{ key: string; picked: string | null; open: { dimId: string; item: string } | null } | null>(null);
-  const cur = view && view.key === cardKey ? view : null;
-  const selected = cur?.picked ?? defaultSelected;
-  const shownRow: DimRow | null = rows.find(r => r.dim.dimensionId === selected) ?? rows[0] ?? null;
-  const openDim = view?.open ? card?.dimensions.find(d => d.dimensionId === view.open!.dimId) : undefined;
-  const openItem = openDim?.items.find(i => i.itemId === view!.open!.item) ?? null;
+  // 点中的那一维（小环上高亮，页面滚过去）；页面滚动时跟着当前读到的那一维走
+  const [selected, setSelected] = useState<string | null>(null);
+  // 打开的子项详情：只要那一项还在卡上就继续开着
+  const [open, setOpen] = useState<{ dimId: string; item: string } | null>(null);
+  const openDim = open ? card?.dimensions.find(d => d.dimensionId === open.dimId) : undefined;
+  const openItem = openDim?.items.find(i => i.itemId === open?.item) ?? null;
+  const listRef = useRef<HTMLDivElement>(null);
+  // 还没点过、也没滚动过时，第一维算作当前读到的
+  const current = selected ?? rows[0]?.dim.dimensionId ?? null;
+
+  function sectionOf(dimId: string) {
+    return listRef.current?.querySelector<HTMLElement>(`[data-score-detail="${CSS.escape(dimId)}"]`) ?? null;
+  }
 
   function pick(dimId: string) {
-    setView({ key: cardKey, picked: dimId, open: view?.open ?? null });
+    setSelected(dimId);
+    const el = sectionOf(dimId);
+    const scroller = listRef.current?.closest<HTMLElement>('.overflow-y-auto');
+    if (!el || !scroller) return;
+    scroller.scrollTo({
+      top: scroller.scrollTop + el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12,
+      behavior: 'smooth',
+    });
   }
   function openDetail(dimId: string, item: string) {
-    setView({ key: cardKey, picked: dimId, open: { dimId, item } });
+    setSelected(dimId);
+    setOpen({ dimId, item });
   }
-  function closeDetail() {
-    setView({ key: cardKey, picked: selected, open: null });
-  }
+
+  // 滚动时把小环的高亮换到现在读到的那一维
+  useEffect(() => {
+    const list = listRef.current;
+    const scroller = list?.closest<HTMLElement>('.overflow-y-auto');
+    if (!list || !scroller) return;
+    const sync = () => {
+      const sections = Array.from(list.querySelectorAll<HTMLElement>('[data-score-detail]'));
+      if (sections.length === 0) return;
+      const line = scroller.getBoundingClientRect().top + 140;
+      let current = sections[0].dataset.scoreDetail ?? null;
+      for (const sec of sections) {
+        if (sec.getBoundingClientRect().top <= line) current = sec.dataset.scoreDetail ?? current;
+      }
+      setSelected(current);
+    };
+    const first = requestAnimationFrame(sync);
+    scroller.addEventListener('scroll', sync, { passive: true });
+    return () => {
+      cancelAnimationFrame(first);
+      scroller.removeEventListener('scroll', sync);
+    };
+  }, [showCard]);
+
+  // 哪些维度并排：项数不超过 3 的占半宽；半宽的个数是单数时，最后一个改占整行，右边不留空
+  const halves = useMemo(() => {
+    const halfIdx = rows.map((r, i) => (r.dim.items.length <= 3 ? i : -1)).filter(i => i >= 0);
+    const last = halfIdx.length % 2 === 1 ? halfIdx[halfIdx.length - 1] : -1;
+    return new Set(halfIdx.filter(i => i !== last));
+  }, [rows]);
 
   const [criteriaOpen, setCriteriaOpen] = useState(false);
 
@@ -102,6 +132,9 @@ export function ScorecardView(props: ScorecardViewProps) {
     if (!f.dimId) return;
     if (f.itemId) openDetail(f.dimId, f.itemId);
     else pick(f.dimId);
+  }
+  function closeDetail() {
+    setOpen(null);
   }
 
   return (
@@ -151,38 +184,28 @@ export function ScorecardView(props: ScorecardViewProps) {
         {showCard && card && (
           <div className="space-y-6">
             <ScoreHero
-              card={card} dims={summaries} rows={rows} findings={findings} selected={selected}
+              card={card} dims={summaries} rows={rows} findings={findings} selected={current}
               onPick={pick}
               onOpenCriteria={() => setCriteriaOpen(true)}
               onFinding={selectFinding}
               onRequestReview={props.onRequestReview}
             />
-            {shownRow && (
-              <section key={shownRow.dim.dimensionId} data-score-detail={shownRow.dim.dimensionId} className="animate-in fade-in slide-in-from-bottom-2 fill-mode-backwards duration-300">
-                <header className="mb-3 flex items-baseline justify-between gap-4 px-1">
-                  <div className="flex min-w-0 items-baseline gap-3">
-                    <h2 className="shrink-0 text-xl font-semibold tracking-tight text-foreground">{shownRow.dim.name}</h2>
-                    <p className="truncate text-sm text-muted-foreground">{shownRow.summary.headline}</p>
-                  </div>
-                  <p className="shrink-0 text-sm tabular-nums text-muted-foreground">
-                    {card.framework.weightsUsed[shownRow.dim.dimensionId] != null && `权重 ${Math.round(card.framework.weightsUsed[shownRow.dim.dimensionId]! * 100)}%`}
-                    {shownRow.loss != null && shownRow.loss >= 0.5 && (
-                      <span className={cn('ml-2 font-semibold', TONE_TEXT[shownRow.summary.tone])}>让总分少 {shownRow.loss.toFixed(1)} 分</span>
-                    )}
-                  </p>
-                </header>
-                {shownRow.dim.items.length > 0 ? (
-                  <ItemTiles
-                    items={shownRow.dim.items}
-                    weight={card.framework.weightsUsed[shownRow.dim.dimensionId]}
+            <div ref={listRef} className="grid grid-cols-12 gap-x-3 gap-y-8" data-score-sections>
+              {rows.map(row => {
+                const dimId = row.dim.dimensionId;
+                return (
+                  <DimensionSection
+                    key={dimId}
+                    row={row}
+                    active={current === dimId}
+                    half={halves.has(rows.indexOf(row))}
+                    weight={card.framework.weightsUsed[dimId]}
                     coverage={card.framework.coverage ?? 1}
-                    onOpen={item => openDetail(shownRow.dim.dimensionId, item.itemId)}
+                    onOpen={item => openDetail(dimId, item.itemId)}
                   />
-                ) : (
-                  <p className="rounded-2xl bg-card px-4 py-6 text-center text-sm text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.04)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.08)]">这一维没有可评的项</p>
-                )}
-              </section>
-            )}
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

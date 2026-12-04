@@ -17,7 +17,7 @@ import { RunWorkbenchPO } from "./support/pom/RunWorkbenchPO";
 const EXPORT_TITLE = "导出评分 JSON（这个 run 的评分卡 + 维度定义快照——RSI 自循环演进语料）";
 
 test.describe("Score 面板", () => {
-  test("run 卡：结论带（刻度环总分 + 提示 + 六个维度小环）+ 逐项数据块 + 详情抽屉；内容超高时可滚到底", async ({ page }) => {
+  test("run 卡：结论带（刻度环总分 + 提示 + 六个维度小环）+ 六个维度全部铺开的逐项数据块 + 详情抽屉；内容超高时可滚到底", async ({ page }) => {
     const run = new RunWorkbenchPO(page);
     await run.goto(E2E_TOOL_RUN_ID, "tab=score");
     await run.expectTabActive("score");
@@ -37,10 +37,12 @@ test.describe("Score 面板", () => {
     for (const name of ["完成度", "行为可信", "完成质量", "完成效率", "冗余度", "自主性"]) {
       await expect(panel.locator("[data-score-dim]", { hasText: name })).toBeVisible();
     }
-    // 点一个维度小环，下面的逐项数据块切到那一维；点一个数据块，右侧滑出这一项的详情
-    const row = panel.locator("[data-score-dim]").first();
-    await row.click();
-    await expect(panel.locator("[data-score-detail]")).toHaveAttribute("data-score-detail", (await row.getAttribute("data-score-dim")) ?? "");
+    // 六个维度的逐项数据块全部铺开（顺序同上）；点一个维度小环，它标为当前读到的那一维
+    await expect(panel.locator("[data-score-detail]")).toHaveCount(6);
+    const ring = panel.locator("[data-score-dim]").nth(2);
+    await ring.click();
+    const dimId = (await ring.getAttribute("data-score-dim")) ?? "";
+    await expect(panel.locator(`[data-score-detail="${dimId}"]`)).toHaveAttribute("data-score-active", "");
     const tile = panel.locator("[data-score-item]").first();
     await tile.click();
     const drawer = page.locator("[data-score-item-detail]");

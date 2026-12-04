@@ -195,18 +195,19 @@ describe('RunScorecard', () => {
     expect(findings[1][1]).toContain('−4.5');
     expect(findings[2][1]).toContain('−3.8');
     expect(findings[3][1]).toContain('并行度 1.44×');
-    // 六个维度小环按「让总分少了几分」从大到小排（D5 5.8 > D3 4.5 > D2 3.8 > D4 3.0 > D1 1.1；D6 无分垫底），
+    // 六个维度小环按卡上的固定顺序排（D1 → D6），不随分数换位置；
     // 每个小环是维度名 + 这一维自己的百分制分数（D3 得 85）；没有分数的维度写「—」
     const dims = [...top.querySelectorAll('[data-score-dim]')];
-    expect(dims.map(d => d.getAttribute('data-score-dim'))).toEqual(['D5', 'D3', 'D2', 'D4', 'D1', 'D6']);
-    expect(dims[1].textContent).toContain('85');
+    expect(dims.map(d => d.getAttribute('data-score-dim'))).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
+    expect(dims[2].textContent).toContain('85');
     expect(dims[5].textContent).toContain('—');
-    // 逐项数据块默认显示最吃亏且能归因的那一维（D3）；小环上它标为选中
-    const panel = () => top.querySelector('[data-score-detail]')!;
-    expect(panel().getAttribute('data-score-detail')).toBe('D3');
-    expect(dims[1].getAttribute('aria-pressed')).toBe('true');
+    // 逐项数据块六个维度全部铺开，顺序同上；页面上没有滚动容器时第一维算作当前读到的
+    const sections = () => [...top.querySelectorAll<HTMLElement>('[data-score-detail]')];
+    expect(sections().map(x => x.dataset.scoreDetail)).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
+    expect(sections().filter(x => x.hasAttribute('data-score-active')).map(x => x.dataset.scoreDetail)).toEqual(['D1']);
+    expect(dims[0].getAttribute('aria-pressed')).toBe('true');
     // 每一项一个数据块：只有名称和分数（或待评审 / 无法评判），解释不占版面
-    const tile = panel().querySelector<HTMLElement>('[data-score-item="D3.testResults"]')!;
+    const tile = top.querySelector<HTMLElement>('[data-score-item="D3.testResults"]')!;
     expect(tile.textContent).toContain('70');
     expect(tile.textContent).not.toContain('D3.testResults');
     expect(tile.textContent).not.toContain('改完代码后跑的测试');
@@ -244,17 +245,17 @@ describe('RunScorecard', () => {
     expect(row.textContent).not.toContain('少得');
   });
 
-  it('点一个维度小环，逐项数据块切到那一维；重点提示跳到对应维度并直接打开那一项的详情', async () => {
+  it('点一个维度小环，这一维标为当前读到的那一维；重点提示直接打开对应那一项的详情', async () => {
     const { container } = await render();
     const top = container.querySelector('[data-run-scorecard]')!;
-    const panel = () => top.querySelector('[data-score-detail]');
-    expect(panel()!.getAttribute('data-score-detail')).toBe('D3');
+    const sections = () => [...top.querySelectorAll<HTMLElement>('[data-score-detail]')];
+    const active = () => sections().filter(x => x.hasAttribute('data-score-active')).map(x => x.dataset.scoreDetail);
     await act(async () => { top.querySelector<HTMLElement>('[data-score-dim="D1"]')!.click(); });
-    expect(panel()!.getAttribute('data-score-detail')).toBe('D1');
+    expect(active()).toEqual(['D1']);
     expect(top.querySelector('[data-score-dim="D1"]')!.getAttribute('aria-pressed')).toBe('true');
-    // 重点提示 → 面板切到 D2，并直接打开「成员会话行为」的详情
+    // 重点提示 → 直接打开「成员会话行为」的详情，同时 D2 标为当前
     await act(async () => { top.querySelector<HTMLElement>('[data-score-finding="loss:D2"]')!.click(); });
-    expect(panel()!.getAttribute('data-score-detail')).toBe('D2');
+    expect(active()).toEqual(['D2']);
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
     const drawer = document.querySelector('[data-score-item-detail="D2.members"]')!;
     expect(drawer).toBeTruthy();
@@ -263,9 +264,8 @@ describe('RunScorecard', () => {
 
   it('证据芯片：点开子项后点击交给宿主，带上来源会话与会话内轮次序号', async () => {
     const { container, onEvidence } = await render();
-    const clickChip = async (dim: string, id: string, text: string) => {
-      act(() => { container.querySelector<HTMLElement>(`[data-score-dim="${dim}"]`)!.click(); });
-      const tile = container.querySelector<HTMLElement>(`[data-score-detail="${dim}"] [data-score-item="${id}"]`)!;
+    const clickChip = async (_dim: string, id: string, text: string) => {
+      const tile = container.querySelector<HTMLElement>(`[data-score-item="${id}"]`)!;
       expect(tile, `${id} 数据块`).toBeTruthy();
       await act(async () => { tile.click(); });
       await act(async () => { await new Promise(r => setTimeout(r, 20)); });
