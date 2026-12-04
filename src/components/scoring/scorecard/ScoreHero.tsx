@@ -148,9 +148,8 @@ const DOT: Record<Tone, string> = {
 };
 
 /** 重点提示：哪件事让总分少了几分、什么还没评审、什么等你确认；点一条，右侧对照面板翻到对应的那一项 */
-export function KeyFindings({ items, card, onSelect, onRequestReview }: {
+export function KeyFindings({ items, onSelect, onRequestReview }: {
   items: Finding[];
-  card: Scorecard;
   onSelect: (f: Finding) => void;
   onRequestReview?: () => void;
 }) {

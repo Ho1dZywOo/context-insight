@@ -36,6 +36,8 @@ export interface ScorecardViewProps {
   /** 确定性层计算中的文案 */
   loadingText: string;
   error: string | null;
+  /** 评审没跑成的说明；卡还在，只是语义层没评上——挂在卡上方，卡照常展示 */
+  reviewFailure?: string | null;
   /** 出错时的动作（重试） */
   errorActions?: ReactNode;
   notice: string | null;
@@ -124,6 +126,18 @@ export function ScorecardView(props: ScorecardViewProps) {
           </div>
         )}
         {progress}
+        {props.reviewFailure && (
+          <div
+            className="flex items-start gap-2 rounded-2xl bg-red-500/10 px-4 py-3 text-[13px] text-red-700 dark:text-red-400"
+            data-scorecard-review-failure
+          >
+            <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
+            <p>
+              <span className="font-medium">评审没有跑成，下面仍是规则评分。</span>
+              <span className="text-foreground/80">{props.reviewFailure}</span>
+            </p>
+          </div>
+        )}
         {state === 'loading' && !progress && (
           <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
             <LoaderIcon className="size-4 animate-spin" />
@@ -141,7 +155,7 @@ export function ScorecardView(props: ScorecardViewProps) {
           <div className="grid gap-4 xl:grid-cols-[minmax(320px,390px)_minmax(270px,330px)_minmax(0,1fr)]">
             <div className="space-y-4 xl:sticky xl:top-0 xl:self-start">
               <ScoreHero card={card} dims={summaries} segments={segments} onOpenCriteria={() => setCriteriaOpen(true)} />
-              <KeyFindings items={findings} card={card} onSelect={selectFinding} onRequestReview={props.onRequestReview} />
+              <KeyFindings items={findings} onSelect={selectFinding} onRequestReview={props.onRequestReview} />
             </div>
             <div className="xl:sticky xl:top-0 xl:self-start">
               <DimensionList

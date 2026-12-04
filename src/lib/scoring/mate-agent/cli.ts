@@ -17,6 +17,9 @@
 // insight 服务自己的目录当工作区。
 
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 export type MateAgentTool = 'claude' | 'opencode';
 
@@ -124,8 +127,51 @@ export function mateToolReadiness(tool: MateAgentTool): ToolReadiness {
   return { ok: true };
 }
 
+/** 评审用哪个模型（opencode 的 provider/model 写法）：环境变量 INSIGHT_MATE_MODEL > 配置里的默认 model >
+ *  配置里第一个 provider 的第一个模型。都不给就返回 null——由 opencode 自己挑（通常是它的免费模型，额度容易用完） */
+export function mateModelFromConfig(raw: string, envModel: string | undefined = process.env.INSIGHT_MATE_MODEL): string | null {
+  const fromEnv = envModel?.trim();
+  if (fromEnv) return fromEnv;
+  let cfg: { model?: unknown; provider?: unknown } = {} as { model?: unknown; provider?: unknown };
+  try {
+    cfg = JSON.parse(stripJsonComments(raw)) as { model?: unknown; provider?: unknown };
+  } catch {
+    return null;
+  }
+  if (typeof cfg.model === 'string' && cfg.model.trim()) return cfg.model.trim();
+  const providers = cfg.provider && typeof cfg.provider === 'object' ? Object.entries(cfg.provider as Record<string, { models?: unknown }>) : [];
+  if (providers.length !== 1) return null;
+  const [providerId, spec] = providers[0];
+  const models = spec?.models && typeof spec.models === 'object' ? Object.keys(spec.models) : [];
+  return models.length > 0 ? `${providerId}/${models[0]}` : null;
+}
+
+/** 去掉行注释、块注释和结尾逗号，让 JSONC 能按 JSON 解析 */
+function stripJsonComments(raw: string): string {
+  return raw
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:"\\])\/\/.*$/gm, '$1')
+    .replace(/,(\s*[}\]])/g, '$1');
+}
+
+let cachedModel: string | null | undefined;
+/** 进程内解析一次评审模型；配置文件读不到就当没有 */
+export function resolveMateModel(configPath: string = process.env.OPENCODE_CONFIG ?? path.join(os.homedir(), '.config', 'opencode', 'opencode.jsonc')): string | null {
+  if (cachedModel !== undefined) return cachedModel;
+  try {
+    cachedModel = mateModelFromConfig(fs.readFileSync(configPath, 'utf8'));
+  } catch {
+    cachedModel = null;
+  }
+  return cachedModel;
+}
+/** 测试用：清掉缓存 */
+export function resetMateModelCache(): void {
+  cachedModel = undefined;
+}
+
 /** 评审进程的参数：只传 CLI 声明过（或两个版本都有）的 flag */
-export function mateSpawnSpec(tool: MateAgentTool, prompt: string, dir: string, helpFlags: Set<string> | null = null): MateSpawnSpec {
+export function mateSpawnSpec(tool: MateAgentTool, prompt: string, dir: string, helpFlags: Set<string> | null = null, model: string | null = null): MateSpawnSpec {
   const env = { ...process.env, NO_COLOR: '1', PWD: dir };
   if (tool === 'claude') {
     return { cmd: toolCommands.claude, args: ['-p', prompt, '--output-format', 'text', '--allowedTools', 'Read,Grep,Glob,Task', '--max-turns', '60'], cwd: dir, env };
@@ -133,6 +179,8 @@ export function mateSpawnSpec(tool: MateAgentTool, prompt: string, dir: string, 
   // --dir 只在 CLI 声明了才传：cwd 与 $PWD 已对齐，不传也能跑；传了不被认则整个进程起不来
   const args = ['run', '--auto', '--format', 'json'];
   if (helpFlags?.has('dir')) args.push('--dir', dir);
+  // 不指定模型时 opencode 会用它的免费模型，额度用完评审就整体失败
+  if (model && helpFlags?.has('model')) args.push('--model', model);
   args.push(prompt);
   return { cmd: toolCommands.opencode, args, cwd: dir, env };
 }
@@ -148,11 +196,50 @@ export function cliRejectionOf(out: { exitCode: number | null; stdout: string; s
   return null;
 }
 
-/** 失败原因的人话：CLI 拒绝参数 > 非零退出码（带 stderr 首行） > 没有可解析输出 */
+/** 模型服务那头的故障（opencode 的 run 出错时输出一行 JSON：{"type":"error","error":{"type","message"}}）。
+ *  和评审材料无关：额度用完、认证失败、限流。按 error.type 归成几类说人话，不认识的带上原始类型 */
+export function providerErrorOf(out: { exitCode: number | null; stdout: string; stderr: string }): string | null {
+  if (out.exitCode === 0 || out.exitCode === null) return null;
+  for (const line of `${out.stderr}\n${out.stdout}`.split('\n')) {
+    const text = line.trim();
+    if (!text.startsWith('{')) continue;
+    let err: { type?: unknown; message?: unknown } | null = null;
+    try {
+      const parsed = JSON.parse(text) as { type?: unknown; error?: unknown };
+      if (parsed?.type !== 'error' || typeof parsed.error !== 'object' || parsed.error === null) continue;
+      err = parsed.error as { type?: unknown; message?: unknown };
+    } catch {
+      continue;
+    }
+    const kind = typeof err.type === 'string' ? err.type : '';
+    const label = PROVIDER_ERROR_LABEL[kind] ?? '模型服务报错';
+    // 原话只留第一句（去掉推销链接），整体不超过 160 字
+    const raw = typeof err.message === 'string' ? err.message.replace(/https?:\/\/\S+/g, '').trim() : '';
+    const firstSentence = raw.split(/(?<=[.!?。！？])\s/)[0]?.trim() || raw;
+    const brief = firstSentence.length > 160 ? `${firstSentence.slice(0, 160)}…` : firstSentence;
+    return `${label}（${kind}）${brief ? `：${brief}` : ''}`;
+  }
+  return null;
+}
+
+const PROVIDER_ERROR_LABEL: Record<string, string> = {
+  'provider.quota': '模型服务的额度已用完',
+  'provider.auth': '模型服务认证失败',
+  'provider.rateLimit': '被模型服务限流',
+};
+
+/** 重试也救不回来的失败：CLI 不认启动参数，或模型服务那头额度 / 认证 / 限流出错（换进程再跑一次结果一样） */
+export function mateNonRetryableReason(out: { exitCode: number | null; stdout: string; stderr: string }): string | null {
+  return cliRejectionOf(out) ?? providerErrorOf(out);
+}
+
+/** 失败原因的人话：CLI 拒绝参数 > 模型服务故障 > 非零退出码（带 stderr 首行） > 没有可解析输出 */
 export function mateFailureReason(out: { exitCode: number | null; stdout: string; stderr: string; parsed: boolean }): string | null {
   if (out.parsed) return null;
   const rejected = cliRejectionOf(out);
   if (rejected) return rejected;
+  const provider = providerErrorOf(out);
+  if (provider) return provider;
   if (out.exitCode !== 0 && out.exitCode !== null) {
     const firstLine = (out.stderr.trim() || out.stdout.trim()).split('\n')[0]?.trim() || '';
     return `CLI 退出码 ${out.exitCode}${firstLine ? `：${firstLine.slice(0, 200)}` : ''}`;

@@ -48,6 +48,8 @@ export async function runMateAgentOrchestrated(
   let cursor = 0;
   let done = 0;
   const t0 = Date.now();
+  // 额度用完、CLI 不可用这类失败，后面的维度跑下去也一样：记下原因，剩下的维度不再起进程
+  let fatalReason: string | null = null;
 
   const worker = async () => {
     for (;;) {
@@ -55,10 +57,18 @@ export async function runMateAgentOrchestrated(
       if (idx >= dims.length) return;
       const dim = dims[idx];
       let items: MateAgentItem[] | null = null;
+      if (fatalReason) {
+        failures[dim] = fatalReason;
+        results.set(dim, null);
+        done++;
+        onProgress?.({ done, total: dims.length, current: `${dim} ${dimensionLabel(opts.defs, dim)}` });
+        continue;
+      }
       try {
         const r = await runMateAgentDimension(taskId, prisma, dim, opts, opts.defs ? llmItemsOf(opts.defs, dim) : []);
         items = r.items;
         if (r.parseError) failures[dim] = r.parseError;
+        if (r.nonRetryable && items == null) fatalReason = r.parseError ?? 'CLI 不可用';
       } catch (err) {
         items = null;
         failures[dim] = err instanceof Error ? err.message : '运行失败';

@@ -133,4 +133,45 @@ describe('RunScorecard 评审运行中的配置入口门控（入口在「更多
     await openMore();
     expect(findBtn('评分配置')?.disabled, '评审结束后评分配置应恢复可用').toBe(false);
   }, 30_000);
+
+  it('评审流报错：已有的规则评分卡照常展示，只在上方说明评审没跑成；不进「评分失败」错误态', async () => {
+    const reason = 'Mate Agent 未产出任何子项评审（模型服务的额度已用完（provider.quota）：Free usage limit reached）';
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/scorecard/mate-agent') && init?.method === 'POST') {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode(`${JSON.stringify({ type: 'error', message: reason })}\n`));
+            c.close();
+          },
+        });
+        return { ok: true, status: 200, body } as unknown as Response;
+      }
+      if (url.includes('/scorecard/mate-agent')) {
+        return { ok: true, status: 200, json: async () => ({ tools: ['opencode'] }) } as unknown as Response;
+      }
+      if (url.includes('/scorecard')) {
+        return { ok: true, status: 200, json: async () => ({ scorecard: mkCard() }) } as unknown as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    mount();
+    await act(async () => {
+      root!.render(createElement(RunScorecard, { runId: `solo:${TASKID}`, members: [{ taskId: TASKID, displayName: '主会话' }], onEvidence: () => {} }));
+    });
+    await flush();
+    expect(container!.querySelector('[data-score-total]')!.textContent).toBe('60');
+
+    await act(async () => { findBtn('运行评审')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) });
+    await flush();
+
+    expect(container!.querySelector('[data-run-scorecard]')!.getAttribute('data-run-scorecard')).toBe('ok');
+    expect(container!.querySelector('[data-score-total]')!.textContent).toBe('60');
+    const banner = container!.querySelector('[data-scorecard-review-failure]')!;
+    expect(banner.textContent).toContain('评审没有跑成');
+    expect(banner.textContent).toContain('额度已用完');
+    expect(container!.textContent).not.toContain('评分失败');
+  }, 30_000);
 });

@@ -241,8 +241,11 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
   };
   const reviewingLlm = review.run?.reviewer === 'llm';
   const fetchFailed = fresh && snap.state === 'error';
-  const viewState: ScorecardState = reviewError || fetchFailed ? 'error' : reviewingLlm || !fresh ? 'loading' : 'ok';
-  const viewError = reviewError ?? (fetchFailed ? '评分卡取不到' : null);
+  // 评审没跑成不等于没有分：卡还在就照常展示，只在上方说明评审失败的原因；
+  // 卡本身取不到（或评审失败时连卡都没有）才进错误态
+  const reviewFailed = reviewError != null && card != null && card.status !== 'aborted';
+  const viewState: ScorecardState = (reviewError != null && !reviewFailed) || fetchFailed ? 'error' : reviewingLlm || !fresh ? 'loading' : 'ok';
+  const viewError = reviewError && !reviewFailed ? reviewError : fetchFailed ? '评分卡取不到' : null;
   const completed = card?.status === 'completed';
 
   const moreActions: MoreAction[] = [
@@ -285,6 +288,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
         state={viewState}
         loadingText="正在计算评分…"
         error={viewError}
+        reviewFailure={reviewFailed ? reviewError : null}
         errorActions={(
           <Button variant="outline" size="sm" className="rounded-full" onClick={() => { if (reviewError) setReviewError(null); else void read().then(got => setSnap({ ...got, epoch: dataEpoch })); }}>
             {reviewError ? '返回评分卡' : '重试'}

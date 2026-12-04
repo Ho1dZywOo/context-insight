@@ -20,7 +20,7 @@ import { insightDataHome } from '../../ingest/import-paths';
 import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
 import type { MateAgentItem } from './coerce';
 import {
-  cliRejectionOf, detectMateAgentTools, mateFailureReason, mateSpawnSpec, mateToolReadiness, probeOpenCodeRun,
+  detectMateAgentTools, mateNonRetryableReason, resolveMateModel, mateFailureReason, mateSpawnSpec, mateToolReadiness, probeOpenCodeRun,
   type MateSpawnSpec, type MateAgentTool,
 } from './cli';
 
@@ -121,6 +121,8 @@ export interface DimensionRunResult {
   dimensionId: string;
   items: MateAgentItem[] | null;
   parseError: string | null;
+  /** 额度用完、认证失败、CLI 不可用这类：再跑其他维度也是同样结果，编排层据此不再起后面的维度 */
+  nonRetryable?: boolean;
   durationMs: number;
 }
 
@@ -271,7 +273,7 @@ export async function runMateAgentDimension(
 ): Promise<DimensionRunResult> {
   // 就绪检查在导物料之前：CLI 不满足时五个维度各失败两回只是浪费（提示里直接说缺什么）
   const readiness = mateToolReadiness(opts.tool);
-  if (!readiness.ok) return { dimensionId, items: null, parseError: readiness.reason ?? 'CLI 不可用', durationMs: 0 };
+  if (!readiness.ok) return { dimensionId, items: null, parseError: readiness.reason ?? 'CLI 不可用', nonRetryable: true, durationMs: 0 };
 
   const { dir } = await exportMaterial(taskId, prisma, opts.framework, { rootDir: opts.rootDir, dimension: dimensionId });
   try {
@@ -281,7 +283,7 @@ export async function runMateAgentDimension(
   const basePrompt = () => buildDimensionPrompt(guide, dimensionId, dimensionLabel(opts.defs, dimensionId), dir, dynamicItemsSection(items), opts.materialNote ? `\n\n${opts.materialNote}` : '');
   const opencodeFlags = opts.tool === 'opencode' ? probeOpenCodeRun().flags : null;
   const attempt = (suffix: string): Promise<RunOutcome> =>
-    runMateProcess(mateSpawnSpec(opts.tool, basePrompt() + suffix, dir, opencodeFlags), opts.tool, timeoutMs);
+    runMateProcess(mateSpawnSpec(opts.tool, basePrompt() + suffix, dir, opencodeFlags, resolveMateModel()), opts.tool, timeoutMs);
   const hasItems = (o: RunOutcome) =>
     o.parsed != null && typeof o.parsed === 'object' && Array.isArray((o.parsed as { items?: unknown }).items);
 
@@ -289,8 +291,8 @@ export async function runMateAgentDimension(
   let out = first;
   let durationMs = first.durationMs;
   let retried = false;
-  // CLI 连进程都没起起来（不认参数）时重试没有意义：直接以这条失败收场
-  if (!hasItems(out) && !cliRejectionOf({ exitCode: first.exitCode, stdout: first.raw, stderr: first.stderr })) {
+  // CLI 连进程都没起起来（不认参数）、或模型服务额度 / 认证出错时重试没有意义：直接以这条失败收场
+  if (!hasItems(out) && !mateNonRetryableReason({ exitCode: first.exitCode, stdout: first.raw, stderr: first.stderr })) {
     retried = true;
     const again = await attempt(retryInstruction(out.text || out.raw));
     durationMs += again.durationMs;
@@ -303,15 +305,23 @@ export async function runMateAgentDimension(
   const parsedItems = out.parsed != null && typeof out.parsed === 'object'
     ? (out.parsed as { items?: unknown }).items
     : null;
-  let parseError = out.parseError ?? (Array.isArray(parsedItems) ? null : '子项 items 缺失或非数组');
+  // CLI 没跑起来 / 模型服务出错时，那行输出可能本身就是一个 JSON 对象（被当成了解析结果）——以失败原因为准
+  // CLI 没跑起来 / 模型服务出错时，那行输出可能本身就是一个 JSON 对象（被当成了解析结果）——以失败原因为准。
+  // 这类失败换进程重跑也一样：提示里不带日志路径（路径各不相同，汇总时就没法合并成一句），也不再重试
+  const fatal = hasItems(out) ? null : mateNonRetryableReason({ exitCode: out.exitCode, stdout: out.raw, stderr: out.stderr });
+  let parseError = fatal
+    ?? out.parseError
+    ?? (Array.isArray(parsedItems) ? null : '子项 items 缺失或非数组');
   if (parseError) {
     const log = await writeMateFailureLog(taskId, dimensionId, { ...out, parseError, durationMs });
-    if (log) parseError = `${parseError}（${retried ? '重试后仍失败，' : ''}原始输出见 ${log}）`;
+    if (log && !fatal) parseError = `${parseError}（${retried ? '重试后仍失败，' : ''}原始输出见 ${log}）`;
   }
   return {
     dimensionId,
     items: Array.isArray(parsedItems) ? (parsedItems as MateAgentItem[]) : null,
     parseError,
+    /** 额度用完、认证失败、CLI 不可用这类：再跑其他维度也是同样结果 */
+    nonRetryable: fatal != null,
     durationMs,
   };
   } finally {

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  cliRejectionOf, mateFailureReason, mateSpawnSpec, mateToolReadiness, parseLongFlags, probeOpenCodeRun, setMateToolCommand,
+  cliRejectionOf, mateFailureReason, mateModelFromConfig, mateNonRetryableReason, providerErrorOf, mateSpawnSpec, mateToolReadiness, parseLongFlags, probeOpenCodeRun, setMateToolCommand,
 } from '../../src/lib/scoring/mate-agent/cli';
 import { runMateProcess } from '../../src/lib/scoring/mate-agent/runner';
 
@@ -141,6 +141,49 @@ describe('就绪检查与失败原因', () => {
     expect(mateFailureReason({ exitCode: 0, stdout: 'just prose', stderr: '', parsed: false })).toBe('输出里没有可直接解析的 JSON 对象');
     expect(mateFailureReason({ exitCode: 0, stdout: '{}', stderr: '', parsed: true })).toBeNull();
     expect(mateFailureReason({ exitCode: null, stdout: '', stderr: 'spawn ENOENT', parsed: false })).toBe('输出里没有可直接解析的 JSON 对象');
+  });
+
+  it('评审模型：环境变量 > 配置里的默认 model > 唯一 provider 的第一个模型；读不出来就不指定', () => {
+    const gateway = '{"$schema":"https://opencode.ai/config.json","provider":{"gateway":{"npm":"@ai-sdk/openai-compatible","models":{"deepseek-v4-pro":{},"zhipu/glm-5.4":{}}}}}';
+    expect(mateModelFromConfig(gateway, 'gateway/zhipu/glm-5.4')).toBe('gateway/zhipu/glm-5.4');
+    expect(mateModelFromConfig(gateway)).toBe('gateway/deepseek-v4-pro');
+    expect(mateModelFromConfig('{"model":"gateway/zhipu/glm-5.4","provider":{}}')).toBe('gateway/zhipu/glm-5.4');
+    // 多个 provider 又没指定默认：不替用户挑
+    expect(mateModelFromConfig('{"provider":{"a":{"models":{"x":{}}},"b":{"models":{"y":{}}}}}')).toBeNull();
+    expect(mateModelFromConfig('{"provider":{}}')).toBeNull();
+    expect(mateModelFromConfig('not json')).toBeNull();
+    // JSONC：注释（含字符串里的 URL）与结尾逗号都不影响
+    const jsonc = `{\n  // 网关\n  "$schema": "https://opencode.ai/config.json",\n  "provider": { "gateway": { "models": { "m1": {} } } },\n}`;
+    expect(mateModelFromConfig(jsonc)).toBe('gateway/m1');
+  });
+
+  it('opencode 的评审进程带上 --model（CLI 声明了才传）；claude 不涉及', () => {
+    const flags = new Set(['format', 'auto', 'dir', 'model']);
+    expect(mateSpawnSpec('opencode', 'p', '/d', flags, 'gateway/m1').args).toContain('--model');
+    expect(mateSpawnSpec('opencode', 'p', '/d', flags, 'gateway/m1').args).toContain('gateway/m1');
+    expect(mateSpawnSpec('opencode', 'p', '/d', new Set(['format']), 'gateway/m1').args).not.toContain('gateway/m1');
+    expect(mateSpawnSpec('opencode', 'p', '/d', flags, null).args).not.toContain('model');
+    expect(mateSpawnSpec('claude', 'p', '/d', flags, 'gateway/m1').args).not.toContain('model');
+  });
+
+  it('模型服务故障（opencode 的一行 JSON 错误）→ 说人话，并判为重试无意义', () => {
+    const quota = JSON.stringify({
+      type: 'error',
+      error: { type: 'provider.quota', message: 'Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to keep going: https://opencode.ai/go', status: 429 },
+    });
+    const out = { exitCode: 1, stdout: quota, stderr: '' };
+    expect(providerErrorOf(out)).toBe('模型服务的额度已用完（provider.quota）：Free usage limit reached.');
+    expect(mateNonRetryableReason(out)).toBe('模型服务的额度已用完（provider.quota）：Free usage limit reached.');
+    expect(mateFailureReason({ ...out, parsed: false })).toBe('模型服务的额度已用完（provider.quota）：Free usage limit reached.');
+    // 不认识的类型带上原始类型；正常事件行与退出码 0 都不算
+    expect(providerErrorOf({ exitCode: 1, stdout: JSON.stringify({ type: 'error', error: { type: 'provider.auth', message: 'Invalid API key' } }), stderr: '' }))
+      .toBe('模型服务认证失败（provider.auth）：Invalid API key');
+    expect(providerErrorOf({ exitCode: 1, stdout: JSON.stringify({ type: 'error', error: { type: 'model.overloaded', message: 'Busy' } }), stderr: '' }))
+      .toBe('模型服务报错（model.overloaded）：Busy');
+    expect(providerErrorOf({ exitCode: 1, stdout: JSON.stringify({ type: 'text', text: '{"items":[]}' }), stderr: '' })).toBeNull();
+    expect(providerErrorOf({ exitCode: 0, stdout: quota, stderr: '' })).toBeNull();
+    // 不是 JSON 错误的退出码失败：仍按原样报，且照常重试
+    expect(mateNonRetryableReason({ exitCode: 1, stdout: '', stderr: 'auth required' })).toBeNull();
   });
 
   it('只打帮助（USAGE）非零退出 → 判为 CLI 拒绝参数', () => {

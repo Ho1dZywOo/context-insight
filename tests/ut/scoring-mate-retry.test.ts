@@ -21,12 +21,12 @@ vi.mock('../../src/lib/scoring/mate-agent/material', () => ({
   safeId: (s: string) => s.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 80),
 }));
 
-/** 假 agent 进程：同步吐 stdout，下一拍 close(0) */
-function fakeChild(stdoutText: string) {
+/** 假 agent 进程：同步吐 stdout，下一拍 close(exitCode) */
+function fakeChild(stdoutText: string, exitCode = 0) {
   return {
     stdout: { on: (_ev: string, cb: (d: Buffer) => void) => { if (stdoutText) cb(Buffer.from(stdoutText)); } },
     stderr: { on: () => {} },
-    on: (ev: string, cb: (...a: unknown[]) => void) => { if (ev === 'close') setTimeout(() => cb(0), 1); },
+    on: (ev: string, cb: (...a: unknown[]) => void) => { if (ev === 'close') setTimeout(() => cb(exitCode), 1); },
     kill: () => {},
   };
 }
@@ -86,5 +86,26 @@ describe('runMateAgentDimension 保底重试（最多两次）', () => {
     expect(fs.readFileSync(logFile!, 'utf-8')).toContain('纯文字回复一');
     expect(fs.readFileSync(logFile!, 'utf-8')).toContain('─── 重试输出 ───');
     expect(fs.readFileSync(logFile!, 'utf-8')).toContain('纯文字回复二');
+  });
+
+  it('模型服务额度用完（一行 JSON 错误、非零退出）→ 不重试，失败原因说人话', async () => {
+    const quota = JSON.stringify({ type: 'error', error: { type: 'provider.quota', message: 'Free usage limit reached. Free models work in OpenCode (https://opencode.ai)' } });
+    spawnMock.mockReturnValueOnce(fakeChild(quota, 1));
+    const { runMateAgentDimension } = await import('../../src/lib/scoring/mate-agent/runner');
+    const r = await runMateAgentDimension('retry-t4', null as never, 'D6', { tool: 'claude', timeoutMs: 1000 });
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    expect(r.items).toBeNull();
+    expect(r.parseError).toContain('模型服务的额度已用完（provider.quota）');
+    expect(r.parseError).not.toContain('重试后仍失败');
+    expect(r.parseError).not.toContain('{"type"');
+    expect(r.parseError).not.toContain('原始输出见');
+  });
+
+  it('各维度栽在同一个原因上：失败说明只说一遍，不按维度重复', async () => {
+    const { mateFailureNote } = await import('../../src/lib/scoring/core/run-mate');
+    const quota = '模型服务的额度已用完（provider.quota）：Free usage limit reached.';
+    expect(mateFailureNote({ D1: quota, D2: quota, D3: quota })).toBe(quota);
+    expect(mateFailureNote({ D1: quota, D2: '输出里没有可直接解析的 JSON 对象' })).toBe('完成度：模型服务的额度已用完（provider.quota）：Free usage limit reached.；行为可信：输出里没有可直接解析的 JSON 对象');
+    expect(mateFailureNote({})).toBe('');
   });
 });

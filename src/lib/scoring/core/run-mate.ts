@@ -42,6 +42,10 @@ export interface RunMateReviewResult extends ScorecardResult {
 
 /** 失败明细的一句话：维度名：原因；没有失败返回空串 */
 export function mateFailureNote(failures: Record<string, string>): string {
+  const notes = Object.values(failures).map(v => v.trim()).filter(Boolean);
+  // 各维度栽在同一个原因上（额度用完、CLI 不可用这类）时只说一遍，不按维度重复五次
+  if (notes.length === 0) return '';
+  if (new Set(notes).size === 1) return notes[0];
   return Object.entries(failures).map(([k, v]) => `${DIM_NAMES[k] ?? k}：${v}`).join('；');
 }
 
@@ -128,7 +132,7 @@ export async function runScorecardWithMate(
     const usable = reviewed.parsed.dimensions?.some(d => (d.items ?? []).length > 0) ?? false;
     if (!usable) {
       const detail = mateFailureNote(reviewed.failures);
-      throw new Error(`Mate Agent 未产出任何子项评审${detail ? `（${detail}）` : ''}`);
+      throw new Error(detail ? `Mate Agent 未产出任何子项评审：${detail}` : 'Mate Agent 未产出任何子项评审');
     }
 
     const completedAt = new Date().toISOString();
