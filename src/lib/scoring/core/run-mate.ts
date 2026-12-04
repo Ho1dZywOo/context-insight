@@ -145,10 +145,12 @@ export async function runScorecardWithMate(
         evidence: item.evidence.map(e => ({ ...e, member: e.member ? dirOf.get(e.member) ?? e.member : run.rootTaskId })),
       }),
     }));
-    card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length };
+    card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length, framework: run.sessions[0].framework };
     await store.put(card);
     return { card, reason: null, failures: reviewed.failures };
   } finally {
-    if (!options.rootDir && run.sessions.length > 1) await fs.rm(rootDir, { recursive: true, force: true }).catch(() => undefined);
+    // rootDir 本次自建（未注入）时清理，与会话数无关：单会话（solo）评审同样由
+    // exportMaterial 建出 run-<id>-<ts>/<safeId(taskId)>/ 两层目录，不删会逐步累积
+    if (!options.rootDir) await fs.rm(rootDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }

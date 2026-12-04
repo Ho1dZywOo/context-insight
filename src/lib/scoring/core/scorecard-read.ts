@@ -33,8 +33,12 @@ export async function getDerivedScorecard(
   const registry = opts.registry ?? (await loadRegistry());
   const store = opts.store ?? scorecardStore();
   const cached = await store.get({ kind: 'run', id: runId });
-  // 旧版本的卡算法不同，不拿来展示，按现行口径重算
+  // 旧版本的卡算法不同，不拿来展示，按现行口径重算。solo run 同一 taskId 两行
+  // （原生 / -proxy 捕获）共用 `solo:<taskId>` 这个缓存键：卡上记的装配 framework
+  // 与本行不符 = 命中的是别行现算的卡，须按本行重算。存量卡没记 framework（字段
+  // 上线前现算的）无从消歧，原样放行，维持旧行为。
   const got = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted'
+    && (opts.framework == null || cached.meta?.framework == null || cached.meta?.framework === opts.framework)
     ? { card: cached, reason: null }
     : await runScorecard(runId, opts.prisma, { store, registry, framework: opts.framework });
   return got.card ? { card: await deriveForUi(got.card, registry), reason: got.reason } : got;

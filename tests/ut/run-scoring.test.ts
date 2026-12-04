@@ -424,6 +424,22 @@ describe('run 评分卡：Mate Agent 评审', () => {
     expect(spawnMock.mock.calls.length).toBe(BUILTIN_LLM_DIMS * 2);
     expect(fs.readFileSync(file, 'utf-8')).toBe(before);
   });
+
+  it('solo：单会话评审完成后同样清理本次自建的临时根目录（不留空目录）', async () => {
+    const mateTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'insight-mate-solo-'));
+    const prevTmpdir = process.env.TMPDIR;
+    process.env.TMPDIR = mateTmp;
+    try {
+      await runScorecardWithMate('solo:ses_main', fakePrisma as never, 'claude', { store: memStore });
+      const ctxDir = path.join(mateTmp, 'context-mate-agent');
+      const leftovers = fs.existsSync(ctxDir) ? fs.readdirSync(ctxDir) : [];
+      expect(leftovers).toEqual([]);
+    } finally {
+      if (prevTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = prevTmpdir;
+      fs.rmSync(mateTmp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('run 评分卡：端点与存储', () => {

@@ -86,6 +86,7 @@ function baseCard(runId: string, run: RunInput, registry: Registry, dimensions: 
       scorerVersion: SCORER_VERSION,
       rootTaskId: run.rootTaskId,
       sessionCount: run.sessions.length,
+      framework: run.sessions[0].framework,
     },
   };
 }

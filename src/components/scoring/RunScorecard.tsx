@@ -39,11 +39,15 @@ type CardState = 'ok' | 'none' | 'error';
 /** Mate Agent 要评的维度数（有 LLM 子项的维度），进度条的总数 */
 const MATE_DIM_TOTAL = BUILTIN_DIMENSIONS.filter(def => def.items.some(i => i.scorerKind === 'llm')).length;
 
-/** 总分算式的一句话说明：权重从维度定义现算，不手抄 */
-function formula(): string {
+/** 总分算式的一句话说明：权重与 totalFormulaOf 同源——有卡取卡上实际生效的
+ *  weightsUsed（套用 profile 后与默认口径可能不同），无卡回落维度定义的默认权重 */
+function formula(weightsUsed?: Record<string, number>): string {
+  const weights = weightsUsed ?? Object.fromEntries(
+    BUILTIN_DIMENSIONS.filter(def => (def.weightInTotal ?? 0) > 0).map(def => [def.id, def.weightInTotal!]),
+  );
   return `总分 = 否决（D1 判为未完成 → 总分 0，其他维度照常评供诊断）→ 加权（${BUILTIN_DIMENSIONS
-    .filter(def => (def.weightInTotal ?? 0) > 0)
-    .map(def => `${def.id} ${def.name} ${Math.round(def.weightInTotal! * 100)}%`)
+    .filter(def => (weights[def.id] ?? 0) > 0)
+    .map(def => `${def.id} ${def.name} ${Math.round(weights[def.id] * 100)}%`)
     .join(' · ')}）× 覆盖度折扣。`;
 }
 
@@ -313,7 +317,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
             <p className="text-xs leading-relaxed text-muted-foreground">
               规则子项由代码直接算出、可复算；语义子项由「运行评审」激活；基准测试评分按填报折算（未填默认 80）。
             </p>
-            <ScoringCriteria definitions={BUILTIN_DIMENSIONS} formula={formula()} profilesUrl="/api/observe/scoring/profiles" />
+            <ScoringCriteria definitions={BUILTIN_DIMENSIONS} formula={formula(card?.framework.weightsUsed)} profilesUrl="/api/observe/scoring/profiles" />
           </>
         )}
       />
