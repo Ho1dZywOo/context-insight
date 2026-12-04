@@ -58,10 +58,12 @@ interface Snapshot {
   card: Scorecard | null;
 }
 
-export function RunScorecard({ runId, members, onEvidence, actions }: {
+export function RunScorecard({ runId, members, framework, onEvidence, actions }: {
   runId: string;
   /** run 的会话清单（证据芯片、逐会话结果用它们的名字） */
   members: Array<{ taskId: string; displayName: string }>;
+  /** solo run 成员会话的 framework（同 sid 双行消歧——捕获行评捕获行）；bundle 无 */
+  framework?: string;
   /** 证据去哪由宿主决定：跳到来源会话的那一轮 */
   onEvidence: (e: Evidence) => void;
   /** 宿主的动作（导出评分 JSON），挂在吸顶工具条尾部 */
@@ -69,7 +71,9 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
 }) {
   const { offline } = useRunHostCaps();
   const dataEpoch = useRunDataEpoch();
-  const cardUrl = `/api/observe/run/${encodeURIComponent(runId)}/scorecard`;
+  const baseUrl = `/api/observe/run/${encodeURIComponent(runId)}/scorecard`;
+  const fw = framework ? `?framework=${encodeURIComponent(framework)}` : '';
+  const cardUrl = baseUrl + fw;
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [recomputing, setRecomputing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -133,8 +137,8 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
   // 评审（Mate Agent / LLM）：入口、进度流读取与骨架共用；这里只定端点与结果怎么落
   const review = useReviewRun(
     {
-      mateUrl: `${cardUrl}/mate-agent`,
-      llmUrl: `${cardUrl}/semantic`,
+      mateUrl: `${baseUrl}/mate-agent${fw}`,
+      llmUrl: `${baseUrl}/semantic${fw}`,
       llmBody: () => {
         const cfg = loadProviderConfig();
         return cfg?.apiKey && cfg.baseUrl && cfg.model
@@ -160,7 +164,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
   async function adjudicate(itemId: string, e: Evidence, confirmed: 'problem' | 'fine') {
     setAdjBusy(true);
     try {
-      const res = await fetch(`${cardUrl}/adjudicate`, {
+      const res = await fetch(`${baseUrl}/adjudicate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ itemId, member: e.member ?? null, turnIndex: e.turnIndex, label: e.label, confirmed }),
@@ -179,7 +183,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
   async function setBaseline() {
     setBusy(true);
     try {
-      const res = await fetch(`${cardUrl}/baseline`, { method: 'POST' });
+      const res = await fetch(`${baseUrl}/baseline`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) { setNotice(data.error ?? `HTTP ${res.status}`); return; }
       setNotice(`已设为 ${data.taskType} 类基线「${data.label}」（${data.metricsCount} 项度量）。重算后 D4/D5 按它评比值。`);

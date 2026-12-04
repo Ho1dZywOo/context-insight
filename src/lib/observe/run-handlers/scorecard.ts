@@ -34,6 +34,11 @@ import type { Scorecard } from '@/lib/scoring/core/types';
 const notFound = (runId: string) =>
   NextResponse.json({ error: `Run not found: ${runId}`, reason: 'run-not-found' }, { status: 404 });
 
+/** 评分端点的 solo 消歧参数：solo run 同一 taskId 可能两行（捕获 / 原生），
+ *  framework 限定评哪一行；bundle run 无此参数 */
+const frameworkOf = (request: NextRequest): string | undefined =>
+  request.nextUrl.searchParams.get('framework') ?? undefined;
+
 const respond = (runId: string, got: Awaited<ReturnType<typeof getDerivedScorecard>>): NextResponse => {
   if (!got.card) {
     return NextResponse.json(
@@ -45,20 +50,20 @@ const respond = (runId: string, got: Awaited<ReturnType<typeof getDerivedScoreca
 };
 
 export const GET = async (
-  _request: NextRequest,
+  request: NextRequest,
   ctx: { params: Promise<{ runId: string }> },
 ) => {
   const { runId } = await ctx.params;
-  return respond(runId, await getDerivedScorecard(runId, { prisma }));
+  return respond(runId, await getDerivedScorecard(runId, { prisma, framework: frameworkOf(request) }));
 };
 
 export const POST = async (
-  _request: NextRequest,
+  request: NextRequest,
   ctx: { params: Promise<{ runId: string }> },
 ) => {
   const { runId } = await ctx.params;
   if (!(await resolveRunScope(runId, prisma))) return notFound(runId);
-  return respond(runId, await runScorecard(runId, prisma).then(async got => (got.card ? { card: await deriveForUi(got.card, await loadRegistry()), reason: got.reason } : got)));
+  return respond(runId, await runScorecard(runId, prisma, { framework: frameworkOf(request) }).then(async got => (got.card ? { card: await deriveForUi(got.card, await loadRegistry()), reason: got.reason } : got)));
 };
 
 const NDJSON_HEADERS = {
@@ -100,6 +105,7 @@ async function doneCard(card: Scorecard): Promise<Scorecard> {
 }
 
 export async function semantic(request: NextRequest, runId: string): Promise<NextResponse> {
+  const framework = frameworkOf(request);
   let apiKey = '';
   try {
     const body = await request.json() as { provider?: { baseUrl?: string; apiKey?: string; model?: string } };
@@ -112,7 +118,7 @@ export async function semantic(request: NextRequest, runId: string): Promise<Nex
 
     return reviewStream(runId, 'route:observe/run/scorecard/semantic', async (send, onProgress) => {
       logInfo('route:observe/run/scorecard/semantic', '完整评审开始', { runId, model: provider.model });
-      const got = await runScorecardWithLlm(runId, prisma, provider, { onProgress });
+      const got = await runScorecardWithLlm(runId, prisma, provider, { onProgress, framework });
       if (!got.card) send({ type: 'error', message: got.reason === 'run-not-found' ? 'Run not found' : '这个 run 里没有可评的会话' });
       else send({ type: 'done', card: await doneCard(got.card) });
     });
@@ -129,6 +135,7 @@ export async function mateAgentGET(): Promise<NextResponse> {
 }
 
 export async function mateAgentPOST(request: NextRequest, runId: string): Promise<NextResponse> {
+  const framework = frameworkOf(request);
   const body = await request.json().catch(() => ({})) as { tool?: string };
   const tool = body.tool as MateAgentTool;
   if (tool !== 'claude' && tool !== 'opencode') {
@@ -136,7 +143,7 @@ export async function mateAgentPOST(request: NextRequest, runId: string): Promis
   }
   return reviewStream(runId, 'route:observe/run/scorecard/mate-agent', async (send, onProgress) => {
     logInfo('route:observe/run/scorecard/mate-agent', 'Mate 评审开始', { runId, tool });
-    const got = await runScorecardWithMate(runId, prisma, tool, { onProgress });
+    const got = await runScorecardWithMate(runId, prisma, tool, { onProgress, framework });
     if (!got.card) {
       send({ type: 'error', message: got.reason === 'run-not-found' ? 'Run not found' : '这个 run 里没有可评的会话' });
       return;

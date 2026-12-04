@@ -20,6 +20,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { NextRequest } from 'next/server';
 
 const fakePrisma = {
   session: { findMany: vi.fn(), findFirst: vi.fn() },
@@ -366,7 +367,7 @@ describe('run 评分卡：Mate Agent 评审', () => {
     });
   });
 
-  const post = (runId: string, tool: string) => new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ tool }) }) as never;
+  const post = (runId: string, tool: string, framework?: string) => new NextRequest(`http://localhost/api${framework ? `?framework=${encodeURIComponent(framework)}` : ''}`, { method: 'POST', body: JSON.stringify({ tool }) });
 
   it('端点：逐维报进度 → done 带整卡；规则子项照旧、LLM 子项取 Mate 的结论；卡版本不变、落 runs/', async () => {
     const res = await handlers.mateAgentPOST(post(RUN_ID, 'claude'), RUN_ID);

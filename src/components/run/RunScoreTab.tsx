@@ -114,7 +114,7 @@ export function RunScoreTab({ runId, runName, members, onMemberChange, onOpenTur
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-muted/30" data-run-score-layer="run">
       <ScrollFade className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-2">
-        <RunScorecard runId={runId} members={members} onEvidence={e => void openEvidence(e)} actions={exportButton} />
+        <RunScorecard runId={runId} members={members} framework={isSoloRunId(runId) ? members[0]?.framework : undefined} onEvidence={e => void openEvidence(e)} actions={exportButton} />
       </ScrollFade>
     </div>
   );

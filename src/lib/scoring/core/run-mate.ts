@@ -33,6 +33,8 @@ export interface RunMateReviewOptions {
   concurrency?: number;
   /** 测试注入：材料根目录 */
   rootDir?: string;
+  /** 单会话 run：同一个 taskId 有两行（捕获 / 原生）时限定评哪一行 */
+  framework?: string;
 }
 
 export interface RunMateReviewResult extends ScorecardResult {
@@ -79,14 +81,15 @@ export async function runScorecardWithMate(
   options: RunMateReviewOptions = {},
 ): Promise<RunMateReviewResult> {
   const registry = await loadRegistry();
-  const assembled = await assembleRunInput(runId, prisma);
+  const assembled = await assembleRunInput(runId, prisma, undefined, options.framework);
   if ('reason' in assembled) return { card: null, reason: assembled.reason, failures: {} };
   const { input: run } = assembled;
 
   // 规则层是确定性的：盘上有现行口径的规则卡就直接用（评审失败时盘上的卡原样不动）
   const store = options.store ?? scorecardStore();
   const cached = await store.get({ kind: 'run', id: runId });
-  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review;
+  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review
+    && (options.framework == null || cached.meta?.framework == null || cached.meta?.framework === options.framework);
   const rule = reusable
     ? { card: cached, reason: null }
     : await runScorecard(runId, prisma, { store, registry, assembled: run });
