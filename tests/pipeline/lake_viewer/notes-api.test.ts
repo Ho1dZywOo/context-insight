@@ -18,7 +18,7 @@ import { execSync } from 'node:child_process';
 import { NextRequest } from 'next/server';
 import { PrismaClient } from '@prisma/client';
 import { makeBareLake } from '../../ut/lake_viewer/helpers/makeLake';
-import type { Scorecard } from '../../../src/lib/scoring';
+import { SCORER_VERSION, SCORECARD_SCHEMA, type Scorecard } from '../../../src/lib/scoring';
 import { seedLakeConfig, switchLakeConfig } from '../../helpers/lake-env';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-viewer-notes-'));
@@ -43,7 +43,7 @@ beforeAll(async () => {
 
   // 库内只有 ele-note0001（带 87 分卡）；ele-base0009 不在库 → 无评分卡 → 409 路径
   await prisma.session.deleteMany({ where: { taskId: { in: ['ele-note0001', 'ele-base0009'] } } });
-  const row = await prisma.session.create({
+  await prisma.session.create({
     data: {
       taskId: 'ele-note0001',
       framework: 'claude-code',
@@ -52,11 +52,12 @@ beforeAll(async () => {
       endTime: new Date('2026-09-01T10:25:00+08:00'),
       totalTokens: 60_000,
     },
-    select: { id: true },
   });
   const card: Scorecard = {
-    schemaVersion: 'workflow-scorecard@2',
-    sessionId: row.id,
+    schemaVersion: SCORECARD_SCHEMA,
+    // 卡按评分对象存：一个会话单独评 = 只有一个会话的 run（solo:<taskId>）
+    subject: { kind: 'run', id: 'solo:ele-note0001' },
+    meta: { semanticUsed: false, scorerVersion: SCORER_VERSION, rootTaskId: 'ele-note0001', sessionCount: 1 },
     taskType: 'operator',
     computedAt: '2026-09-16T09:00:00+08:00',
     status: 'completed',
@@ -146,9 +147,7 @@ describe('notes api（本地 bare 湖 + 真测试库评分卡）', () => {
     const POST = await lakePOST();
     // 第一次上传（上面用例已传过一份），改卡后再传 → scorecard 仍只 1 条且为新值
     const { scorecardStore } = await import('../../../src/lib/scoring');
-    const { prisma } = await import('../../../src/lib/db');
-    const session = await prisma.session.findFirst({ where: { taskId: 'ele-note0001' }, select: { id: true } });
-    const stored = await scorecardStore().get(session!.id);
+    const stored = await scorecardStore().get({ kind: 'run', id: 'solo:ele-note0001' });
     await scorecardStore().put({ ...stored!, framework: { ...stored!.framework, totalScore: 0.42 } });
     const res = await POST(notesReq('ele-note0001', { kind: 'scorecard' }));
     expect(res.status).toBe(200);

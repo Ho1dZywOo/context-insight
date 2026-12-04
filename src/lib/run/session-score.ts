@@ -7,17 +7,21 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 // 会话评分融合（第六刀）：joinSessionRefs 负责消歧定行（taskId → rowId），
-// 这里按 rowId 批量采集 turns+toolCalls、跑评分卡规则层（D4 效率/D5 冗余的
-// 确定性子项），把规则分与异常信号写回 SessionRef——服务端组装（API 路由），
+// 这里按 rowId 批量采集 turns+toolCalls、跑评分卡规则层（D2 行为可信/D4 效率/
+// D5 冗余的确定性子项），把规则分、行为统计、异常信号与会话痕迹（写入路径 /
+// 说明里的写入边界 / 自报偏差，run 评分第二阶段的事实源）写回 SessionRef——服务端组装（API 路由），
 // view-model 与前端组件保持纯消费。裁剪原则（wire 形状决策在此单点）：
 // ① findings 只留评分 <1 的异常项（满分零值不占版面），D4.parallel 除外——
 // 串行记 0.8 即「持平」，是工作习惯不是缺陷；② evidence 去掉原文引用
 // （quote 可能很长，轮次+标签已可定位回放）。
 
 import type { PrismaClient } from '@prisma/client';
-import { collectRuleInputs } from '@/lib/scoring/core/assembler/collect';
+import { collectRuleInputs, type RuleInputs } from '@/lib/scoring/core/assembler/collect';
 import { ruleScoresOf, type RuleScoreItem } from '@/lib/scoring/rules';
 import type { RuleFinding, SessionRef, SessionRuleScores } from './model';
+
+/** 向人提问的工具（run 评分卡「人工介入」维度的提问计数口径） */
+const QUESTION_TOOLS = new Set(['question', 'ask_user', 'AskUserQuestion', 'ask-question']);
 
 /** findings 白名单外的满分豁免：并行度串行 0.8 = 持平（只奖不罚的设计本身）。 */
 const NEUTRAL_ITEMS = new Set(['D4.parallel']);
@@ -44,28 +48,39 @@ function toFindings(items: RuleScoreItem[]): RuleFinding[] {
 }
 
 /** 就地填充 lookup 里全部 SessionRef 的 ruleScores（无 turns/toolCalls 的行
- *  记 null，消费方按「规则层不可评」处理）。 */
+ *  记 null，消费方按「规则层不可评」处理）。返回成员会话的规则层原料（按 rowId，
+ *  规则层不可评的行不在里面）——run 卡的装配从这里取成员的工具调用与轮次，不另查库。 */
 export async function attachSessionScores(
   lookup: Map<string, SessionRef>,
   prisma: PrismaClient,
-): Promise<void> {
+): Promise<Map<string, RuleInputs>> {
   const refs = [...lookup.values()];
   const rowIds = [...new Set(refs.map(r => r.rowId).filter(id => id.length > 0))];
-  if (rowIds.length === 0) return;
+  if (rowIds.length === 0) return new Map();
 
   const inputs = await collectRuleInputs(prisma, rowIds);
   for (const ref of refs) {
     const data = inputs.get(ref.rowId);
     if (!data || (data.turns.length === 0 && data.toolCalls.length === 0)) {
       ref.ruleScores = null;
+      ref.interaction = null;
       continue;
     }
     const raw = await ruleScoresOf(data.turns, data.toolCalls);
     const scores: SessionRuleScores = {
+      d2: raw.d2,
+      violations: raw.violations,
+      suspects: raw.suspects,
       d4: raw.d4,
       d5: raw.d5,
       findings: toFindings(raw.items),
     };
     ref.ruleScores = scores;
+    ref.interaction = {
+      toolCalls: data.toolCalls.length,
+      userTurns: data.turns.filter(t => t.role === 'user' && !t.isSubagent).length,
+      questionCalls: data.toolCalls.filter(tc => QUESTION_TOOLS.has(tc.toolName)).length,
+    };
   }
+  return inputs;
 }

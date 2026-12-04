@@ -7,14 +7,28 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 // 评分卡类型（角色④产出）：列表结构，不写死维度——新维度 = dimensions 多一个元素。
+// 评分对象（subject）是一等概念：会话卡与 run 卡同一张卡结构，差别只在对象种类、
+// 装配器备的料和维度定义集；聚合器 / 存储 / 呈现对两者一视同仁。
 
 import type { DimensionRole } from './schema';
 
-export const SCORECARD_SCHEMA = 'workflow-scorecard@2' as const;
+export const SCORECARD_SCHEMA = 'workflow-scorecard@3' as const;
+/** 上一代卡（只有 sessionId、隐含会话对象）：读时归一为 subject = session，盘上文件不动 */
+export const LEGACY_SCORECARD_SCHEMA = 'workflow-scorecard@2' as const;
+
+/** 评分对象：session 的 id 是 Prisma 行 id（不是 taskId），run 的 id 是 runId */
+export type ScoreSubject =
+  | { kind: 'session'; id: string }
+  | { kind: 'run'; id: string };
+
+export type ScoreSubjectKind = ScoreSubject['kind'];
 
 export interface Evidence {
+  /** 证据所在轮的序号：在该证据所属会话内的序号（run 卡上与 member 一起定位） */
   turnIndex: number | null;
   label: string;
+  /** 证据来自哪个会话（taskId）——run 里任何一个会话都可能是证据来源 */
+  member?: string;
   quote?: string;
   /** 疑似点人工复核结果：problem = 确认有问题（扣分），fine = 确认没问题（出疑似池） */
   adj?: 'problem' | 'fine';
@@ -46,8 +60,22 @@ export interface SubItemResult {
   adjState?: 'pending' | 'problem' | 'fine';
   /** 子项有效分（0-1，展示层「得分/满分」用）：数值分优先，判定型按三态口径折算，扣分制按费率算；聚合不读它 */
   effScore?: number | null;
-  /** 该子项在维度内的加权占比（仅加权维的计分子项有；展示层「维内 N%」用） */
+  /** 该子项在维度内的加权占比（仅加权维的计分子项有）；展示层据此算「这一项让总分少了几分」 */
   weightInDim?: number;
+  /** 这一分是默认分，不是评出来的（未设基线按 80 计 / 基准测试未填报按 80 计）——展示层标出来 */
+  defaulted?: boolean;
+  /** 逐条材料的结果（LLM 子项用：每条候选的结论与材料指纹），跨次评审据此比对结论
+   *  翻转——只比材料没变的候选，材料变了的结论不同不算模型不稳 */
+  cases?: Array<{ key: string; outcome: string; material: string }>;
+  /** 逐会话结果（run 卡）：同一个评分器在各个会话上单独算的结果——看这一项是哪几个
+   *  会话拉低的。只在各会话结果不一样时出现；数值型子项才有 */
+  sessions?: Array<{
+    taskId: string;
+    value?: number | string | boolean;
+    score?: number | null;
+    verdict?: string;
+    status: 'ok' | 'not-applicable';
+  }>;
 }
 
 export interface DimensionResult {
@@ -65,10 +93,13 @@ export interface DimensionResult {
 
 export interface Scorecard {
   schemaVersion: typeof SCORECARD_SCHEMA;
-  sessionId: string;
+  /** 评分对象。会话卡是存量（跃迁前每个会话各一张）；现在只产出 run 卡——只有一个会话的
+   *  run（solo）也是 run 卡 */
+  subject: ScoreSubject;
+  /** 任务分类：取发起会话的分类 */
   taskType: 'operator' | 'general' | 'unknown';
   computedAt: string;
-  /** 截断 → aborted：整卡出局，不写盘、不进基线语料 */
+  /** 发起会话被截断 → aborted：整卡出局，不写盘 */
   status: 'completed' | 'aborted';
   abortReason?: 'truncated';
   framework: {
@@ -92,7 +123,8 @@ export interface Scorecard {
     completedAt: string;
     durationMs?: number;
   } | null;
-  /** 概要：会话身份信息（模型/工具/版本等）——不参与任何评分，跨 session 对比时的参考上下文 */
+  /** 概要：对象身份信息（模型/工具/版本等）——不参与任何评分，跨对象对比时的参考上下文；
+   *  run 卡 = 全部会话的模型并集与全 run 合计（轮次/token） */
   context?: {
     models: string[];
     tools: string[];
@@ -100,5 +132,16 @@ export interface Scorecard {
     turns: number;
     totalTokens: number;
   };
-  meta?: { semanticUsed: boolean; scorerVersion: string; judgeLogFile?: string };
+  meta?: {
+    semanticUsed: boolean; scorerVersion: string; judgeLogFile?: string;
+    /** 发起会话的 taskId（用户最初的要求所在；完成度里「只看发起会话」的子项评的是它） */
+    rootTaskId?: string;
+    /** run 里的会话数 */
+    sessionCount?: number;
+    /** 装配本卡时用的会话 framework。solo run 同一 taskId 可能两行（原生 / -proxy 捕获），
+     *  `solo:<taskId>` 缓存键与 framework 无关——读缓存时凭它判本行是否被别行卡命中 */
+    framework?: string;
+    /** run 卡完整评审的盖章：提示词版本、缓存命中数 */
+    llmReview?: { promptVersion: string; cacheHits: number };
+  };
 }

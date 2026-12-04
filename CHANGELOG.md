@@ -2,14 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+- 评分统一为 **run 级**：一个 run 一张评分卡，run 里的全部会话一起参与计算；单独打开一个会话就是只含这个会话的 run。不再区分「会话卡」与「run 卡」，Score 板块只有一张评分卡（结论区 + 成绩单 + 对照面板 + 评审动作 + 导出），多会话的 run 在卡上标出每条证据来自哪个会话，点证据跳到那个会话的那一轮
+- run 卡的子项口径：完成度看最后读到的任务计数与末尾的汇报（有未通过或未执行的任务 → 整次运行否决），完成度分按 10% 计入总分；行为可信看全部会话的确凿违规；完成效率按全部会话合计并与基线比较；冗余度与自主性里的次数类子项改按比例计（每千次工具调用、每百条用户发言），会话多了不会因为次数多而必然低分；评审器的结论只进分数，不能触发否决
+- run 卡的「运行评审」二选一：**Mate Agent**（用本机的 claude / opencode 评审，不需要配置模型；材料以发起会话的完整记录为主，多会话的 run 另把其余会话的材料按维度一并提供）或直连模型接口
+- 新端点 `GET|POST /api/observe/run/<runId>/scorecard/mate-agent`（GET 探测本机可用的 agent 工具；POST 发起 Mate Agent 评审，NDJSON 流式回报进度）、`POST .../scorecard/semantic`（直连模型评审）、`POST .../scorecard/adjudicate`（人工复核）、`POST .../scorecard/baseline`（设为基线）、`GET|POST .../scorecard/bench-report`（基准测试填报）；会话级评分端点与 `run-scorecard` 端点已下线
+- 新端点 `GET|POST /api/observe/run/<runId>/scorecard`（GET 读缓存、无则现算规则层；POST 强制重算），评分卡落盘 `scorecards/runs/<runId>.json`
+- 评分导出 JSON 升到 `insight-score-export@2`：一个 run 一份（`run` 基本信息、`scorecard` 整卡、`dimensions` 维度定义快照），不再逐成员导出会话卡
+
 ### Changed
+- 运行评审失败时（例如本机模型的免费额度用完）不再把已有的规则评分卡换成「评分失败」，改为在卡上方说明评审没跑成、下面仍是规则评分；评审进程输出的模型服务错误（额度、认证、限流）改成人话提示，这类错误不再逐维度重试、后续维度不再起进程，各维度原因相同时只提示一次；`opencode` 评审进程显式带上模型（`INSIGHT_MATE_MODEL`，或 `opencode` 配置里的默认模型），不再回落到额度容易用完的免费模型
+- Score 页重新排版为三栏：左边是按评级着色的结论区（超大号总分、评级、一句话说明分数怎么折算、一条分段进度条）和重点提示（哪件事让总分少了几分、哪些项还没评审、哪些疑似操作等你确认）；中间是成绩单，六个维度按失分从大到小排，每行是名称、得分 / 满分、进度条和一句结论；右边是对照面板，鼠标扫过或点中成绩单的哪一维，就显示那一维的逐项明细（每项一句话说清看的是什么、结果多少、得几分，有问题的项排前面，证据和算式再点开才看）。窄屏时三栏上下排列；「评分怎么算的」改为弹窗。重算、基准测试填报、评分上传、设为基线、评分配置收进「更多」菜单。修复 Score 页内容超出面板后无法滚动、底部被裁掉的问题
 - 发布后校验 npm dist-tag 的等待上限从 300s 放宽到 900s（npm 各节点传播偶发超过 5 分钟，原上限会把正常传播误判为失败）；`release-publish` / `release-promote` 任务超时相应放宽
 - 删除界面未使用的 `GET /api/observe/run/[runId]/export-archive/plan`（Run 工作台导出不预览归档计划）；归档计划仍是导出端点的内核
 - 发布冒烟（`release:verify`）从只跑 `--version` 改为全新全局安装后真实启动到 HTTP 200 再停止，且宿主 npm 与 npm 12 各跑一遍
+- 评分卡 schema 仍为 `workflow-scorecard@3`，评分对象只剩 run（单独打开的会话记为 `solo:<taskId>`）。此前口径的评分卡与基线不再读取，打开时按现行口径重算；基线需要重新设置
 
 ### Fixed
+- 评分数据（评分卡、基线、评审日志、自定义维度、评分配置）与运行日志统一落在 `CONTEXT_INSIGHT_HOME` 指定的数据目录下（缺省仍是 `~/.context-insight`），与 run 清单同根；此前这些文件固定写在用户主目录，多数据目录或多实例会串到一起
+- Mate Agent 评审选 opencode 时每次都失败、留痕里只有帮助文本：拉起参数按版本号猜（1.x 有 `--dir`，2.x 时有时无），改为问 CLI 自己——`run --help` 的 flag 表里声明了才传；同时把工作目录对齐到 cwd、`$PWD` 与 `--dir` 三处（opencode 取工作区用的是 `$PWD`，Node 的 `spawn` 不会改它，之前会把 insight 自己的目录当成工作区）。CLI 拒绝启动参数时不再重试，失败原因直接说明是哪个参数不被认；缺 `--format` / `--auto` 的版本在导物料之前就判掉。
 - npm 安装的 insight 在启动器被 `kill -9` 后重启会报端口被占用、`ctxi --stop` / `-k` 停不掉后台进程：`--stop` 现在能认出并回收残留的自家实例。同一数据目录只允许一个实例，重复启动会被拒绝并给出可用的命令；端口被别的进程占用时会说明占用者是谁，不代杀
 - npm 12 及以上安装时不再运行安装脚本，首次启动需现场生成 Prisma client：启动器补齐时说明原因与失败的出路；README 说明 npm 的 `install scripts blocked` 提示可忽略、无需按提示加 `--allow-scripts` 重装（实测该参数对本包自己的脚本不生效）
+- run 名含中文等非 Latin-1 字符时「导出评分 JSON」端点返回 500：`content-disposition` 改为 ASCII 兜底文件名 + RFC 5987 `filename*` 原名
 
 ## [1.0.9] - 2026-11-28
 

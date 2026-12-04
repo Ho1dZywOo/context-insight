@@ -12,7 +12,7 @@
 import { promises as fs } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { CONTEXT_HOME } from '../store';
+import { insightDataHome } from '../../../ingest/import-paths';
 import { BUILTIN_DIMENSIONS } from '../../definitions';
 import { applyProfile } from './apply';
 import { findPreset, isPresetId } from './presets';
@@ -30,7 +30,7 @@ const CUSTOM_WEIGHT_REQUIRED = ['D4', 'D5'];
 export function profilesDir(): string {
   if (process.env.SCORING_PROFILE_DIR) return process.env.SCORING_PROFILE_DIR;
   if (process.env.SCORING_DATA_DIR) return path.join(process.env.SCORING_DATA_DIR, 'scoring-profiles');
-  return path.join(CONTEXT_HOME, 'scoring-profiles');
+  return path.join(insightDataHome(), 'scoring-profiles');
 }
 
 export interface SanitizeResult {

@@ -1,17 +1,18 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
-// This program is free software, you can redistribute it and/or modify it under the terms of
+// This program is free software: you can redistribute it and/or modify it under the terms and conditions of
 // CANN Open Software License Agreement Version 2.0 (the "License").
-// Please refer to the License for details. You should not use this file except in compliance with the License.
+// Please refer to the License for details. You may not use this file except in compliance with the License.
 // THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
-// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
-// run 成员视图（design: docs/design/run-first-architecture/design.md §3.4，刀I1）：scorecard/baseline
-// member 闸 + 委托既有 session 处理器（逻辑零复制）。
+// 把这个 run 的度量设为它的任务类型的基线。
+
+import type { NextRequest } from 'next/server';
+import { withRouteLog } from '@/lib/api-route';
+import { baseline } from '@/lib/observe/run-handlers/scorecard';
 
 export const maxDuration = 60;
 
-import { memberForwardPOST } from '@/lib/observe/run-member-forward';
-import { POST as sessionPOST } from '@/lib/observe/session-handlers/scorecard-baseline';
-
-export const POST = memberForwardPOST('scorecard/baseline', sessionPOST);
+export const POST = withRouteLog<{ params: Promise<{ runId: string }> }>('observe/run/scorecard/baseline', async (request: NextRequest, ctx: { params: Promise<{ runId: string }> }) =>
+  baseline(request, (await ctx.params).runId));

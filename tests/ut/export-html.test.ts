@@ -92,8 +92,10 @@ describe('run 工作台离线导出：gather（工作台同一 URL 构造器取�
     expect(calls).toContain('/api/observe/run/run%3Aexp/member-turns?includeContent=true&includeToolDetail=true&includeMeta=true&member=exp-t1');
     expect(calls).toContain('/api/observe/run/run%3Aexp/turn-digest?member=exp-t1');
     expect(calls).toContain('/api/observe/run/run%3Aexp/main-agent-workflow?member=exp-t1');
-    expect(calls).toContain('/api/observe/run/run%3Aexp/scorecard?taskId=exp-t1&framework=claude-code&member=exp-t1');
-    expect(calls).toContain('/api/observe/run/run%3Aexp/mate-agent?member=exp-t1');
+    // 评分卡一个 run 一张：run 级端点取一次，不逐成员取
+    expect(calls).toContain('/api/observe/run/run%3Aexp/scorecard');
+    expect(calls).toContain('/api/observe/run/run%3Aexp/scorecard/mate-agent');
+    expect(calls.some(u => u.includes('/scorecard?'))).toBe(false);
     expect(calls).toContain('/api/observe/run/run%3Aexp/skill-content?taskId=exp-t1&skillName=s1&member=exp-t1');
     expect(calls).toContain('/api/observe/run/run%3Aexp/agent-content?taskId=exp-t1&agentName=a1&framework=claude-code&member=exp-t1');
     // 不再触碰退役的 session 端点
@@ -101,7 +103,8 @@ describe('run 工作台离线导出：gather（工作台同一 URL 构造器取�
 
     // 静态档案：精确 URL 键（含 run 详情自身）
     expect(Object.keys(payload.archive)).toContain('/api/observe/run/run%3Aexp');
-    expect(Object.keys(payload.archive)).toContain(urlKeyOf('/api/observe/run/run%3Aexp/scorecard?taskId=exp-t1&framework=claude-code&member=exp-t1'));
+    expect(Object.keys(payload.archive)).toContain(urlKeyOf('/api/observe/run/run%3Aexp/scorecard'));
+    expect(Object.keys(payload.archive)).toContain(urlKeyOf('/api/observe/run/run%3Aexp/scorecard/mate-agent'));
     expect(Object.keys(payload.archive)).toContain(urlKeyOf('/api/observe/run/run%3Aexp/file-restore?filePath=%2Fa%2Fb.ts'));
 
     // 成员富轮仓：合成器的单一数据源（成员归因 + framework + items 原样）；

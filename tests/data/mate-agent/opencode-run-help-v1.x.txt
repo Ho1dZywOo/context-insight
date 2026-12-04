@@ -1,0 +1,20 @@
+  Description
+    Run opencode in non-interactive mode
+
+  Usage
+    opencode run [message..]
+
+  Options
+    --continue, -c      Continue the last session
+    --session, -s <id>  Session ID to continue
+    --fork              Fork the session when continuing
+    --model, -m <model> Model to use in the form of provider/model
+    --agent <agent>     Agent to use
+    --file, -f <file>   File(s) to attach to message
+    --format <format>   Format: default (formatted) or json (raw JSON events)
+    --title <title>     Title for the session
+    --dir <dir>         Directory to run in, or path on the remote server when attaching
+    --port <port>       Port for the local server
+    --variant <variant> Model variant
+    --thinking          Show thinking blocks
+    --auto              Auto-approve permissions that are not explicitly denied

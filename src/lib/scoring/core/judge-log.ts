@@ -22,7 +22,8 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { JudgeCallMeta } from './assembler/types';
-import { CONTEXT_HOME, migrateLegacyDir } from './store';
+import { migrateLegacyDir } from './store';
+import { insightDataHome } from '../../ingest/import-paths';
 import { envelopeFields } from '@/lib/shared/envelope';
 
 export const JUDGE_SCHEMA = 'cc-judge-round';
@@ -80,12 +81,12 @@ export function judgeLogsDir(): string {
   if (process.env.SCORING_DATA_DIR) return path.join(process.env.SCORING_DATA_DIR, JUDGE_LOGS_DIR_NAME);
   if (!legacyJudgeLogsMigrated) {
     legacyJudgeLogsMigrated = true;
-    const target = path.join(CONTEXT_HOME, JUDGE_LOGS_DIR_NAME);
+    const target = path.join(insightDataHome(), JUDGE_LOGS_DIR_NAME);
     // 两个旧位置都收：仓库 data/judge-logs（v2.07 前）与用户目录 judge-logs（v2.07~2.08 曾用名）
-    migrateLegacyDir(path.join(CONTEXT_HOME, 'judge-logs'), target);
+    migrateLegacyDir(path.join(insightDataHome(), 'judge-logs'), target);
     migrateLegacyDir(path.join(process.cwd(), 'data', 'judge-logs'), target);
   }
-  return path.join(CONTEXT_HOME, JUDGE_LOGS_DIR_NAME);
+  return path.join(insightDataHome(), JUDGE_LOGS_DIR_NAME);
 }
 
 /** native user 行（请求原文 / 弃权结果 / run 头尾摘要共用） */

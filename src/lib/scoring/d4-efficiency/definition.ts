@@ -21,7 +21,7 @@ const items: ScoreItemSchema[] = [
   { id: 'D4.toolTime', dimension: 'D4', name: '工具时长比值', scorerKind: 'baseline-compare', weight: 0.15, note: '工具调用耗时之和（起止时间戳推导），与基线会话比比值' },
   { id: 'D4.parallel', dimension: 'D4', name: '并行度', scorerKind: 'rule', weight: 0.25, note: 'Σ调用时长÷区间并集：串行=0.8（持平），1.75×并行=1.0，只奖不罚' },
   { id: 'D4.turns', dimension: 'D4', name: '轮次比值', scorerKind: 'baseline-compare', weight: 0.10, note: '非子代理轮数与基线会话比比值——轻罚决策碎（小权重，见设计 §5 补充说明）' },
-  { id: 'D4.compaction', dimension: 'D4', name: '上下文水位', scorerKind: 'rule', weight: 0.10, note: '压缩每次 −0.2（5 次见底）：撑爆窗口 = 水位失控；手动 /compact 同样计扣（用户发起也是水位信号）' },
+  { id: 'D4.compaction', dimension: 'D4', name: '上下文水位', scorerKind: 'rule', fold: 'per-session-mean', weight: 0.10, note: '压缩每次 −0.2（5 次见底）：撑爆窗口 = 水位失控；手动 /compact 同样计扣（用户发起也是水位信号）' },
   { id: 'D4.waste', dimension: 'D4', name: '浪费归因', scorerKind: 'rule', diagnostic: true, note: '不扣分只解释贵在哪：浪费已在比值里罚过一次，再按次数扣就是罚两次' },
 ];
 

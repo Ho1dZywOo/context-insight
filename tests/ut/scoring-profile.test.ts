@@ -102,7 +102,7 @@ describe('applyProfile：覆盖变换', () => {
   it('不修改内置定义常量（克隆安全）', () => {
     applyProfile(BUILTIN_DIMENSIONS, baseProfile({ excludedItems: ['D2.redlines'], dimensionWeights: { D3: 0.5 } }));
     expect(BUILTIN_DIMENSIONS.find(d => d.id === 'D2')!.items).toHaveLength(5);
-    expect(BUILTIN_DIMENSIONS.find(d => d.id === 'D3')!.weightInTotal).toBe(0.35);
+    expect(BUILTIN_DIMENSIONS.find(d => d.id === 'D3')!.weightInTotal).toBe(0.30);
   });
 
   it('勾除子项退出 def.items；未知 id 与 D1 锁定项运行时宽容剥离', () => {
@@ -199,6 +199,6 @@ describe('内置模板健全性', () => {
   it('算子开发只动维度权重（D3 45%），勾除为空', () => {
     const operator = PRESETS.find(p => p.id === 'preset:operator')!;
     expect(operator.excludedItems).toBeUndefined();
-    expect(operator.dimensionWeights!.D3).toBe(0.45);
+    expect(operator.dimensionWeights!.D3).toBe(0.40);
   });
 });

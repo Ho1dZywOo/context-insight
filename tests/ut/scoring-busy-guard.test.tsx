@@ -17,7 +17,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { createElement } from 'react';
-import { TrajectoryScoring } from '@/components/scoring/TrajectoryScoring';
+import { RunScorecard } from '@/components/scoring/RunScorecard';
 import type { Scorecard } from '@/lib/scoring';
 import { SCORECARD_SCHEMA } from '@/lib/scoring';
 
@@ -28,7 +28,7 @@ const TASKID = 'busy-guard-t1';
 function mkCard(): Scorecard {
   return {
     schemaVersion: SCORECARD_SCHEMA,
-    sessionId: 's-busy',
+    subject: { kind: 'session', id: 's-busy' },
     taskType: 'general',
     computedAt: '2026-10-05T10:00:00.000Z',
     status: 'completed',
@@ -40,7 +40,7 @@ function mkCard(): Scorecard {
   };
 }
 
-describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
+describe('RunScorecard 评审运行中的配置入口门控（入口在「更多」菜单里）', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
 
@@ -66,6 +66,12 @@ describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
     return null;
   };
 
+  /** 「评分配置」收在「更多」菜单里：先点开菜单再看这一项的禁用态 */
+  async function openMore(): Promise<void> {
+    if (container!.querySelector('[role="menu"]')) return;
+    await act(async () => { findBtn('更多')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  }
+
   async function flush(ticks = 8): Promise<void> {
     for (let i = 0; i < ticks; i++) {
       await act(async () => { await new Promise(r => setTimeout(r, 20)) });
@@ -77,7 +83,7 @@ describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
     const scorecardPosts: string[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes('/api/observe/session/mate-agent') && init?.method === 'POST') {
+      if (url.includes('/scorecard/mate-agent') && init?.method === 'POST') {
         // 挂起的评审流：一条 progress 后不 close——模拟长评审窗口
         const body = new ReadableStream<Uint8Array>({
           start(c) {
@@ -87,12 +93,12 @@ describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
         });
         return { ok: true, status: 200, body } as unknown as Response;
       }
-      if (url.includes('/api/observe/session/mate-agent')) {
+      if (url.includes('/scorecard/mate-agent')) {
         return { ok: true, status: 200, json: async () => ({ tools: ['opencode'] }) } as unknown as Response;
       }
-      if (url.includes('/api/observe/session/scorecard')) {
+      if (url.includes('/scorecard')) {
         if (init?.method === 'POST') scorecardPosts.push(url);
-        return { ok: true, status: 200, json: async () => mkCard() } as unknown as Response;
+        return { ok: true, status: 200, json: async () => ({ scorecard: mkCard() }) } as unknown as Response;
       }
       return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
     });
@@ -100,11 +106,12 @@ describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
 
     mount();
     await act(async () => {
-      root!.render(createElement(TrajectoryScoring, { taskId: TASKID, embedded: true }));
+      root!.render(createElement(RunScorecard, { runId: `solo:${TASKID}`, members: [{ taskId: TASKID, displayName: '主会话' }], onEvidence: () => {} }));
     });
     await flush();
 
     // 评审前：配置入口可用，无重算 POST
+    await openMore();
     expect(findBtn('评分配置')?.disabled).toBe(false);
 
     // 启动 Mate 评审（挂起流）→ busy='mate'
@@ -114,6 +121,7 @@ describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
     await flush();
 
     // ① 配置入口随 busy 禁用（修复前无 disabled）
+    await openMore();
     expect(findBtn('评分配置')?.disabled, '评审运行中评分配置应禁用').toBe(true);
     expect(findBtn('运行评审')?.disabled).toBe(true);
     // ② 运行期间零 scorecard 重算 POST（修复前 onChanged→fetchCard(true) 会发）
@@ -122,6 +130,48 @@ describe('TrajectoryScoring 评审运行中的配置入口门控', () => {
     // ③ 流收尾（评审结束）→ busy 回落，配置入口恢复
     streamController!.close();
     await flush();
+    await openMore();
     expect(findBtn('评分配置')?.disabled, '评审结束后评分配置应恢复可用').toBe(false);
+  }, 30_000);
+
+  it('评审流报错：已有的规则评分卡照常展示，只在上方说明评审没跑成；不进「评分失败」错误态', async () => {
+    const reason = 'Mate Agent 未产出任何子项评审（模型服务的额度已用完（provider.quota）：Free usage limit reached）';
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/scorecard/mate-agent') && init?.method === 'POST') {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode(`${JSON.stringify({ type: 'error', message: reason })}\n`));
+            c.close();
+          },
+        });
+        return { ok: true, status: 200, body } as unknown as Response;
+      }
+      if (url.includes('/scorecard/mate-agent')) {
+        return { ok: true, status: 200, json: async () => ({ tools: ['opencode'] }) } as unknown as Response;
+      }
+      if (url.includes('/scorecard')) {
+        return { ok: true, status: 200, json: async () => ({ scorecard: mkCard() }) } as unknown as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    mount();
+    await act(async () => {
+      root!.render(createElement(RunScorecard, { runId: `solo:${TASKID}`, members: [{ taskId: TASKID, displayName: '主会话' }], onEvidence: () => {} }));
+    });
+    await flush();
+    expect(container!.querySelector('[data-score-total]')!.textContent).toBe('60');
+
+    await act(async () => { findBtn('运行评审')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) });
+    await flush();
+
+    expect(container!.querySelector('[data-run-scorecard]')!.getAttribute('data-run-scorecard')).toBe('ok');
+    expect(container!.querySelector('[data-score-total]')!.textContent).toBe('60');
+    const banner = container!.querySelector('[data-scorecard-review-failure]')!;
+    expect(banner.textContent).toContain('评审没有跑成');
+    expect(banner.textContent).toContain('额度已用完');
+    expect(container!.textContent).not.toContain('评分失败');
   }, 30_000);
 });

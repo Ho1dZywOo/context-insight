@@ -76,7 +76,7 @@ export const d3Quality: DimensionDefinition = {
   name: '完成质量',
   english: 'Quality',
   role: 'weighted',
-  weightInTotal: 0.35,
+  weightInTotal: 0.30,
   items,
   // 正确性 ≤2/10 → 总分封顶 4/10：漂亮注释不能把错误代码平均成好代码
   aggregation: { kind: 'average-with-floor', floorItemId: 'D3.correctness', floorThreshold: 0.2, floorMaxScore: 0.4 },

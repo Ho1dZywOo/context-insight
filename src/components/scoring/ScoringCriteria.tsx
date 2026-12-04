@@ -8,22 +8,30 @@
 
 'use client';
 
-// 评分标准公示面板（v2 六维）：维度定义直接引用注册表（一源多用——
-// 评分器用什么标准，这里就公示什么，永不漂移）。生效口径来自 profiles API。
+// 评分标准公示面板：维度定义由调用方给（会话卡传会话六维，run 卡传 run 六维），直接引用
+// 注册表——评分器用什么标准，这里就公示什么，永不漂移。套用评分配置 profile 的卡再给
+// profiles 端点，公示当前生效的模板名。
 
 import { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { BUILTIN_DIMENSIONS } from '@/lib/scoring/definitions';
+import type { DimensionDefinition } from '@/lib/scoring/core/schema';
 import { PRESETS } from '@/lib/scoring/core/profile/presets';
 
-export function ScoringCriteria() {
+export function ScoringCriteria({ definitions, formula, profilesUrl }: {
+  definitions: DimensionDefinition[];
+  /** 总分算式的一句话说明 */
+  formula: string;
+  /** 评分配置 profile 端点；不给 = 这张卡不套用 profile，不公示模板名 */
+  profilesUrl?: string;
+}) {
   const [activeName, setActiveName] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!profilesUrl) return;
     queueMicrotask(() => {
       void (async () => {
         try {
-          const res = await fetch('/api/observe/scoring/profiles');
+          const res = await fetch(profilesUrl);
           const data = await res.json() as { activeId?: string | null; profiles?: Array<{ id: string; name: string }> };
           if (!res.ok) return;
           const activeId = data.activeId ?? null;
@@ -35,7 +43,7 @@ export function ScoringCriteria() {
         }
       })();
     });
-  }, []);
+  }, [profilesUrl]);
 
   return (
     <Card size="sm">
@@ -49,17 +57,19 @@ export function ScoringCriteria() {
           </p>
         )}
         <p className="text-muted-foreground">
-          总分 = 否决（D1 未完成 → 总分 0，其他维度照常评供诊断）→ 加权（D2 行为可信 15% · D3 质量 35% · D4 效率 15% · D5 冗余度 15% · D6 自主性 20%）× 覆盖度折扣。
+          {formula}
         </p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-        {BUILTIN_DIMENSIONS.map(dim => (
+        {definitions.map(dim => (
           <details key={dim.id} className="rounded border border-border bg-card/50">
             <summary className="cursor-pointer select-none px-3 py-1.5 flex items-center gap-2 flex-wrap">
               <span className="font-mono text-muted-foreground">{dim.id}</span>
               <span className="font-medium">{dim.name}</span>
               <span className="text-muted-foreground">{dim.english}</span>
               <span className="text-[10px] text-muted-foreground">
-                {dim.role === 'veto' ? '否决维' : `加权 ${dim.weightInTotal != null ? Math.round(dim.weightInTotal * 100) + '%' : '—'}`}
+                {dim.role === 'veto'
+                  ? (dim.completionInTotal ? `否决维 · 完成度分进总分 ${dim.weightInTotal != null ? Math.round(dim.weightInTotal * 100) + '%' : '—'}` : '否决维')
+                  : `加权 ${dim.weightInTotal != null ? Math.round(dim.weightInTotal * 100) + '%' : '—'}`}
                 {' · '}{dim.items.length} 个子项
               </span>
             </summary>

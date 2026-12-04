@@ -14,7 +14,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONTEXT_HOME } from './scoring/core/store';
+import { insightDataHome } from './ingest/import-paths';
 
 export type LoggerLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -43,7 +43,7 @@ export function normalizeLoggerLevel(v: unknown): LoggerLevel | null {
 
 export function loggerConfigPath(): string {
   // || + trim：显式空串回默认（?? 会得到路径 '' → dirname('.') + rename ENOENT 500）
-  return process.env.CONTEXT_LOG_CONFIG?.trim() || path.join(CONTEXT_HOME, 'logger-config.json');
+  return process.env.CONTEXT_LOG_CONFIG?.trim() || path.join(insightDataHome(), 'logger-config.json');
 }
 
 // 布尔/级别字段宽松回填默认（缺 stdout 的存量文件按开读，不整份判废）；

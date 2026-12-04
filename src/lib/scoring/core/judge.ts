@@ -258,7 +258,8 @@ export class MessageClassificationScorer extends Scorer {
   }
 
   async run(ctx: ScorerContext): Promise<SubItemResult> {
-    const msgs = ctx.input.userMessages.filter(m => m.text.trim().length > 0);
+    // run 里其他会话收到的派发提示（relay）不是用户发言，不进分类
+    const msgs = ctx.input.userMessages.filter(m => !m.relay && m.text.trim().length > 0);
     if (msgs.length === 0) return notApplicable(ctx.def, '缺少用户消息，无法评判');
     if (!ctx.llm) return notApplicable(ctx.def, NO_LLM_NOTE, { naKind: 'gap' });
 

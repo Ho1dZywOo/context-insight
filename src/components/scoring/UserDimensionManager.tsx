@@ -48,12 +48,14 @@ const slug = (name: string): string => {
 
 const emptyDim = (): UserDimensionFile => ({ id: '', name: '', kind: 'llm', bands: DEFAULT_BANDS.map(b => ({ ...b })), includeInTotal: false });
 
-export function UserDimensionManager({ open, onOpenChange, onChanged, taskId }: {
+export function UserDimensionManager({ open, onOpenChange, onChanged, taskId, framework }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChanged?: () => void;
   /** 有值时编辑器可用「在本会话试算」 */
   taskId?: string;
+  /** solo 双行（同 sid 原生 / -proxy 捕获）消歧，随试算传给服务端装配 */
+  framework?: string;
 }) {
   const [groups, setGroups] = useState<UserGroup[]>([]);
   const [loading, setLoading] = useState(false);
@@ -181,6 +183,7 @@ export function UserDimensionManager({ open, onOpenChange, onChanged, taskId }: 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           taskId,
+          ...(framework ? { framework } : {}),
           dimension: draft.id ? draft : { ...draft, id: slug(draft.name) },
           ...(draft.kind !== 'rule' && cfg?.apiKey && cfg?.baseUrl && cfg?.model ? { provider: cfg } : {}),
         }),
@@ -193,7 +196,7 @@ export function UserDimensionManager({ open, onOpenChange, onChanged, taskId }: 
       setError(e instanceof Error ? e.message : 'network error');
       return null;
     }
-  }, [taskId]);
+  }, [taskId, framework]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

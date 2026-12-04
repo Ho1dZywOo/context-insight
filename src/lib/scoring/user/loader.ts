@@ -15,7 +15,8 @@
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { CONTEXT_HOME, migrateLegacyDir } from '../core/store';
+import { migrateLegacyDir } from '../core/store';
+import { insightDataHome } from '../../ingest/import-paths';
 import type { Band, DimensionDefinition, ScoreItemSchema } from '../core/schema';
 import { Scorer } from '../core/scorer';
 import { BandJudgeScorer } from '../core/judge';
@@ -47,9 +48,9 @@ export function userDefinitionsDir(): string {
   if (process.env.SCORING_USER_DEF_DIR) return process.env.SCORING_USER_DEF_DIR;
   if (!legacyUserDefsMigrated) {
     legacyUserDefsMigrated = true;
-    migrateLegacyDir(path.join(process.cwd(), 'data', 'scoring', 'user-definitions'), path.join(CONTEXT_HOME, 'user-definitions'));
+    migrateLegacyDir(path.join(process.cwd(), 'data', 'scoring', 'user-definitions'), path.join(insightDataHome(), 'user-definitions'));
   }
-  return path.join(CONTEXT_HOME, 'user-definitions');
+  return path.join(insightDataHome(), 'user-definitions');
 }
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;

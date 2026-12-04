@@ -24,7 +24,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'scoring-store-llm-'));
 function mkCard(sessionId: string, computedAt: string): Scorecard {
   return {
     schemaVersion: SCORECARD_SCHEMA,
-    sessionId,
+    subject: { kind: 'session', id: sessionId },
     taskType: 'operator',
     computedAt,
     status: 'completed',
@@ -44,7 +44,7 @@ describe('scorecardStore 并发写串行化', () => {
       store.put(mkCard('ses-concurrent', `2026-10-05T10:00:0${i}:00.000Z`)));
     await Promise.all(puts);   // 修复前：并发读-归档-替换交错，第二个 rename ENOENT 上抛
 
-    const latest = await store.get('ses-concurrent');
+    const latest = await store.get({ kind: 'session', id: 'ses-concurrent' });
     expect(latest).toBeTruthy();
     const archiveDir = path.join(TMP, 'archive', 'ses-concurrent');
     const archived = fs.readdirSync(archiveDir).filter(f => f.endsWith('.json'));

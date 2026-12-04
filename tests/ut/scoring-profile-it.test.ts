@@ -129,7 +129,7 @@ describe('激活 quick → runScorecard 体现', () => {
     await prisma.session.deleteMany({ where: { taskId: SID } });
     await importSession(writeFixture(), SID, prisma, writeFixture(), 'claude-jsonl');
     await ACTIVATE(null);
-    const card = await runScorecard(SID, prisma, { store });
+    const card = await runScorecard(`solo:${SID}`, prisma, { store }).then(g => g.card!);
     expect(card!.framework.profile).toBeNull();
     expect(card!.dimensions.flatMap(d => d.items.map(i => i.itemId))).toContain('D3.correctness');
     (globalThis as Record<string, unknown>).__coverageDefault = card!.framework.coverage;
@@ -137,7 +137,7 @@ describe('激活 quick → runScorecard 体现', () => {
 
   it('quick：LLM 子项消失、覆盖度上升、卡上记口径快照', async () => {
     await ACTIVATE('preset:quick');
-    const card = await runScorecard(SID, prisma, { store });
+    const card = await runScorecard(`solo:${SID}`, prisma, { store }).then(g => g.card!);
     expect(card!.framework.profile).toEqual({ id: 'preset:quick', name: '快速免评审' });
     const ids = card!.dimensions.flatMap(d => d.items.map(i => i.itemId));
     expect(ids).not.toContain('D3.correctness');
@@ -147,16 +147,17 @@ describe('激活 quick → runScorecard 体现', () => {
     expect(card!.framework.coverage).toBeGreaterThan((globalThis as Record<string, unknown>).__coverageDefault as number);
   });
 
-  it('算子开发模板：weightsUsed 按覆盖值归一（D3 45%）', async () => {
+  it('算子开发模板：weightsUsed 即模板权重（D1 固定 10%，D2–D6 合计 90%，D3 40%）', async () => {
     await ACTIVATE('preset:operator');
-    const card = await runScorecard(SID, prisma, { store });
+    const card = await runScorecard(`solo:${SID}`, prisma, { store }).then(g => g.card!);
     expect(card!.framework.profile).toEqual({ id: 'preset:operator', name: '算子开发' });
-    expect(card!.framework.weightsUsed['D3']).toBeCloseTo(0.45, 2);
+    expect(card!.framework.weightsUsed['D3']).toBeCloseTo(0.40, 2);
+    expect(card!.framework.weightsUsed['D1']).toBeCloseTo(0.10, 2);
   });
 
   it('删激活的用户配置回落默认；删模板 400', async () => {
     await ACTIVATE('strict');
-    let card = await runScorecard(SID, prisma, { store });
+    let card = await runScorecard(`solo:${SID}`, prisma, { store }).then(g => g.card!);
     expect(card!.framework.profile).toEqual({ id: 'strict', name: '严格口径' });
 
     expect((await route.DELETE(new NextRequest('http://localhost/api/observe/scoring/profiles?id=preset:quick'))).status).toBe(400);
@@ -165,7 +166,7 @@ describe('激活 quick → runScorecard 体现', () => {
     const after = await removed.json() as { activeId: string | null };
     expect(after.activeId).toBeNull();
 
-    card = await runScorecard(SID, prisma, { store });
+    card = await runScorecard(`solo:${SID}`, prisma, { store }).then(g => g.card!);
     expect(card!.framework.profile).toBeNull();
   });
 });

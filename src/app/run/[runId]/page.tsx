@@ -691,7 +691,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
             members={memberRows}
             member={view.member}
             onMemberChange={m => navigate({ member: m })}
-            onOpenTurn={turnId => navigate({ tab: "turns", turnId })}
+            onOpenTurn={(turnId, member) => navigate({ tab: "turns", turnId, member: member ?? undefined })}
           />
         </div>
       ) : null}

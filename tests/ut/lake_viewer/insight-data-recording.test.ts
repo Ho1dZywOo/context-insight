@@ -17,7 +17,7 @@ vi.mock('@/lib/db', () => ({
   prisma: { session: { findFirst: (...a: unknown[]) => findFirst(...a) } },
 }));
 vi.mock('@/lib/scoring', () => ({
-  runScorecard: vi.fn(async () => null),
+  getDerivedScorecard: vi.fn(async () => ({ card: null, reason: null })),
   scorecardStore: () => ({ get: async () => null, put: async () => {}, listForBaseline: async () => [] }),
   loadRegistry: async () => ({ defs: [], profile: null }),
 }));

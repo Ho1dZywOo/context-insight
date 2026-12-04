@@ -29,7 +29,7 @@ function mkCard(opts: { benchScore?: Partial<SubItemResult>; profileId?: string;
   const items = d3Def.items.map(i => (i.id === 'D3.benchScore' ? item : { itemId: i.id, label: i.name, status: 'ok', score: 1, evidence: [] } as SubItemResult));
   return {
     schemaVersion: SCORECARD_SCHEMA,
-    sessionId: SID,
+    subject: { kind: 'session' as const, id: SID },
     taskType: 'operator',
     computedAt: '2026-09-29T00:00:00.000Z',
     status: 'completed',

@@ -35,6 +35,8 @@ import { WORKFLOW_SCHEMA_FILE, type RunWorkflowData, type RunMember } from '@/li
 import { createLogger } from '@/lib/logger';
 import type { PrismaClient } from '@prisma/client';
 import { BUNDLE_MANIFEST_FILE, BUNDLE_REPORT_FILE, BUNDLE_META_FILE } from './bundle-layout';
+import { getDerivedScorecard } from '@/lib/scoring';
+import type { Scorecard } from '@/lib/scoring/core/types';
 
 const bundleLog = createLogger('lake-bundle');
 
@@ -87,6 +89,7 @@ function synthesizeBundleMeta(
   sessionCount: number,
   description: string | null,
   opGen?: 'success' | 'failure',
+  scorecard?: Scorecard | null,
 ): void {
   const submit = parseSubmitInfo(description);
   const data: Record<string, unknown> = { runId, uploadedAt: new Date().toISOString() };
@@ -97,6 +100,18 @@ function synthesizeBundleMeta(
   if (sessionCount > 0) data.sessionCount = sessionCount;
   if (reportTotals?.members != null) data.memberCount = reportTotals.members;
   if (opGen) data.opGen = opGen;
+  const meta = scorecard?.meta;
+  if (scorecard && meta) {
+    data.scorecard = {
+      scorerVersion: meta.scorerVersion,
+      semanticUsed: meta.semanticUsed,
+      sessionCount: meta.sessionCount,
+      computedAt: scorecard.computedAt,
+      totalScore: scorecard.framework.totalScore,
+      veto: scorecard.framework.veto,
+      dimensions: scorecard.dimensions.map(d => ({ dimensionId: d.dimensionId, name: d.name, score: d.score })),
+    };
+  }
   fs.writeFileSync(
     path.join(stagingBundle, BUNDLE_META_FILE),
     JSON.stringify(envelopeFields(xLake('cc-bundle-meta', data)), null, 2) + '\n',
@@ -257,7 +272,11 @@ export async function uploadLakeBundle(
       sessionCount += 1;
     }
 
-    synthesizeBundleMeta(stagingBundle, runId, stored.manifest, reportTotals, sessionCount, description ?? null, opGen);
+    // 评分卡快照随包（总分 / 维度分 / 评审是否跑过）：读最新缓存卡，没有就现算规则层；算不出不带
+    const scorecard = await getDerivedScorecard(runId, { prisma })
+      .then(got => (got.card && got.card.status === 'completed' ? got.card : null))
+      .catch(() => null);
+    synthesizeBundleMeta(stagingBundle, runId, stored.manifest, reportTotals, sessionCount, description ?? null, opGen, scorecard);
     governStagedBundle(stagingBundle, runId);
     // 范式行由结构化字段注入（与会话上传同款；git %s 折叠 subject，须放空行后 body）
     const commitMessage = description!.trim() + (categoryValue ? `\n\n范式: ${categoryValue}` : '') + `\n\nbundle: ${runId}`;

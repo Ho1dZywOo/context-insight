@@ -1188,6 +1188,7 @@ describe('系统级观测：指标透镜 + Run Trace 时间轴', () => {
       startTime: '2026-10-13T02:00:12Z', endTime: '2026-10-13T02:01:00Z',
       cacheReadTokens: 60_000, contextPeakPct: 86.3,
       ruleScores: {
+        d2: 1, violations: 0, suspects: 0,
         d4: 0.86,
         d5: 0.52,
         findings: [
@@ -1217,7 +1218,7 @@ describe('系统级观测：指标透镜 + Run Trace 时间轴', () => {
       durationMs: 30_000, label: null,
       startTime: '2026-10-13T02:02:00Z', endTime: '2026-10-13T02:02:30Z',
       cacheReadTokens: 0, contextPeakPct: 30,
-      ruleScores: { d4: 1, d5: 1, findings: [] },
+      ruleScores: { d2: 1, violations: 0, suspects: 0, d4: 1, d5: 1, findings: [] },
     }],
   ]));
   // build g0 注入第 2 次失败尝试（同代重试样本）：尝试间等待 30s（02:03:00 →

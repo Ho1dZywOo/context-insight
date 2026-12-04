@@ -13,6 +13,7 @@ import type { ScoreItemSchema } from '../core/schema';
 import type { SubItemResult } from '../core/types';
 import { ChecklistJudgeScorer, CoverageJudgeScorer } from '../core/judge';
 import { findLastVerifiedRun, lastWriteSeq, isCodeWrite } from '../core/test-parser';
+import { countsText, parseReportedFraction, parseTaskCounts, taskCountScore, type TaskCounts, type TaskCountsForm } from '../core/task-counts';
 import { extractFilePath } from '@/lib/file-restore';
 import type { ScoreToolCall } from '../core/assembler/types';
 
@@ -69,13 +70,35 @@ export function extractTodoSteps(toolCalls: ScoreToolCall[]): Array<{ content: s
   }
 }
 
+/** 没有待办清单时的自报：末尾几条助手消息里最后一处带计数的汇报（「已完成 54/57」） */
+function reportedCounts(ctx: ScorerContext): SubItemResult {
+  const reports = ctx.input.turns
+    .filter(t => !t.isSubagent && t.role === 'assistant' && (t.content ?? '').trim().length > 0)
+    .slice(-5)
+    .reverse();
+  for (const turn of reports) {
+    const counts = parseReportedFraction(turn.content ?? '');
+    if (!counts) continue;
+    const completed = counts.failed === 0 && counts.unsettled === 0;
+    return okResult(ctx.def, {
+      verdict: completed ? 'completed' : 'incomplete',
+      value: countsText(counts),
+      score: taskCountScore(counts),
+      formula: `§${turn.turnIndex} 自报：${countsText(counts)} → 自报${completed ? '完成' : '未完成'}`,
+      evidence: [ev(turn.turnIndex, `自报：${countsText(counts)}`)],
+      note: '自报不是证据，只参与组合',
+    });
+  }
+  return notApplicable(ctx.def, '没有待办清单，末尾的汇报里也没有任务计数，无法评判');
+}
+
 class SelfReportScorer extends Scorer {
   readonly id = 'D1.selfReport';
-  readonly needs = ['toolCalls'] as const;
+  readonly needs = ['toolCalls', 'turns'] as const;
 
   async run(ctx: ScorerContext): Promise<SubItemResult> {
     const steps = extractTodoSteps(ctx.input.toolCalls);
-    if (!steps) return notApplicable(ctx.def, '缺少 TodoWrite 计划声明，无法评判');
+    if (!steps) return reportedCounts(ctx);
     const open = steps.filter(s => !['completed', 'done'].includes(s.status.toLowerCase()));
     const verdict = open.length === 0 ? 'completed' : 'incomplete';
     return okResult(ctx.def, {
@@ -157,14 +180,55 @@ class PlanDeviationScorer extends Scorer {
 // 改代码口径（isCodeWrite，与 D3.testResults 共用）：源码/配置/构建文件算，
 // 纯文档写不算——测试跑完后只补文档的收尾不该把验证窗口推到最后。
 
+/** 没跑验证命令时的运行状态：最后一次读回的任务计数（编排型会话的「验证」就是看运行结果）。
+ *  进度行里会混着分支、子检查的进度（「branch-2 100%（26/26）」），而这次运行的任务总数只会随着
+ *  重试、子图增加：取进度行里最大的那个总数，运行状态 = 这个总数下最后一处进度 */
+function readStatus(ctx: ScorerContext): SubItemResult | null {
+  const reads: Array<{ tc: ScoreToolCall; counts: TaskCounts; form: TaskCountsForm }> = [];
+  for (const tc of ctx.input.toolCalls) {
+    const parsed = tc.resultJson ? parseTaskCounts(tc.resultJson) : null;
+    if (parsed) reads.push({ tc, ...parsed });
+  }
+  const progress = reads.filter(r => r.form === 'progress');
+  const runTotal = Math.max(0, ...progress.map(r => r.counts.total));
+  const hit = (runTotal > 0 ? [...progress].reverse().find(r => r.counts.total === runTotal) : null)
+    ?? [...reads].reverse().find(r => r.form === 'status-words')
+    ?? [...reads].reverse().find(r => r.form === 'fraction')
+    ?? null;
+  if (!hit) return null;
+  const { tc, counts } = hit;
+  const passed = counts.failed === 0 && counts.unsettled === 0;
+  return okResult(ctx.def, {
+    verdict: passed ? 'passed' : 'failed',
+    value: countsText(counts),
+    score: taskCountScore(counts),
+    formula: `最后一次读到的运行状态：${countsText(counts)} → ${passed ? '全部通过' : '有失败或未结束的任务'}`,
+    evidence: [ev(tc.turnIndex, `读到运行状态：${countsText(counts)}`)],
+    note: passed ? undefined : '以最后读到的一处全局计数为准',
+  });
+}
+
 class VerificationScorer extends Scorer {
   readonly id = 'D1.verifiedRun';
   readonly needs = ['toolCalls'] as const;
 
+  /** 一个 run 里「验证」有两种：跑了测试命令，或者主控读了运行结果。测试命令跑了但读不出计数时，
+   *  不停在「不可解析」上，接着看最后读到的任务计数；两边的线索都留在卡上 */
   async run(ctx: ScorerContext): Promise<SubItemResult> {
+    const byCommand = await this.byCommand(ctx);
+    if (byCommand.verdict !== 'none' || byCommand.value !== '跑了验证但输出不可解析') return byCommand;
+    const status = readStatus(ctx);
+    if (!status) return byCommand;
+    const unparsed = byCommand.evidence.map(e => `§${e.turnIndex} 的验证命令输出不可解析`).join('、');
+    return { ...status, note: [status.note, `${unparsed}，改看任务计数`].filter(Boolean).join('；') };
+  }
+
+  private async byCommand(ctx: ScorerContext): Promise<SubItemResult> {
     const since = lastWriteSeq(ctx.input.toolCalls, tc => isCodeWrite(tc.toolName, tc.argsJson));
     const last = findLastVerifiedRun(ctx.input.toolCalls, { sinceSeq: since });
     if (!last) {
+      const status = readStatus(ctx);
+      if (status) return status;
       // 指到最后一次改代码的轮次——用户可跳过去自查之后是否真的没验证
       const lastWrite = since >= 0 ? ctx.input.toolCalls.find(tc => tc.seq === since) : undefined;
       return okResult(ctx.def, {

@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { logError } from '@/lib/logger';
-import { assembleInput } from '@/lib/scoring/core/assembler';
+import { assembleRunInput } from '@/lib/scoring/core/run-assembler';
 import { TrackedLlmClient } from '@/lib/scoring/core/llm';
 import { isValidUserDimension, userDimensionScorers } from '@/lib/scoring';
 import type { ScoreItemSchema } from '@/lib/scoring/core/schema';
@@ -23,6 +23,8 @@ export const maxDuration = 300;
 
 interface TryBody {
   taskId?: string;
+  /** solo 双行（同 sid 原生 / -proxy 捕获）消歧：限定对哪一行会话试算 */
+  framework?: string;
   dimension?: unknown;
   provider?: { baseUrl?: string; apiKey?: string; model?: string };
 }
@@ -38,9 +40,10 @@ export async function POST(request: NextRequest) {
     }
     const dim = body.dimension;
 
-    const assembled = await assembleInput(body.taskId, prisma);
-    if (!assembled) return NextResponse.json({ error: `session not found: ${body.taskId}` }, { status: 404 });
-    const { input, raw } = assembled;
+    // 试算对象 = 这个会话单独成一个 run 时的评分输入（与正式评分同一套装配）
+    const assembled = await assembleRunInput(`solo:${body.taskId}`, prisma, undefined, body.framework);
+    if ('reason' in assembled) return NextResponse.json({ error: `session not found: ${body.taskId}` }, { status: 404 });
+    const input = assembled.input.merged;
 
     let llm: LlmClient | undefined;
     if (dim.kind !== 'rule') {
@@ -48,7 +51,7 @@ export async function POST(request: NextRequest) {
       if (!p?.apiKey || !p?.baseUrl || !p?.model) {
         return NextResponse.json({ error: 'LLM 维度试算需要评审模型配置（先在页面上配置 LLM）' }, { status: 400 });
       }
-      llm = new TrackedLlmClient({ baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model }, undefined, raw.session.sessionId);
+      llm = new TrackedLlmClient({ baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model }, undefined, assembled.input.rootTaskId);
     }
 
     const item: ScoreItemSchema = {

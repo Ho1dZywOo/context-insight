@@ -11,13 +11,15 @@
 
 export type { DimensionDefinition, ScoreItemSchema, Band, DimensionRole, AggregationPolicy, ThreeStateRule } from './core/schema';
 export type { AssembledInput, Measures, WireSummary, WorkflowDeclaration, RedactionEvent, LlmClient, ScoreToolCall, ScoreTurn } from './core/assembler/types';
-export type { Scorecard, DimensionResult, SubItemResult, Evidence } from './core/types';
-export { SCORECARD_SCHEMA } from './core/types';
-export { runScorecard, SCORER_VERSION, type RunScorecardOptions } from './core/runner';
-export { getDerivedScorecard, deriveForUi, type DerivedScorecard } from './core/scorecard-read';
-export { buildScoreExport, SCORE_EXPORT_SCHEMA, type ScoreExportFile, type ScoreExportMember, type ScoreExportMemberInput, type ScoreExportRunMeta, type ScoreExportSource } from './core/score-export';
+export type { Scorecard, DimensionResult, SubItemResult, Evidence, ScoreSubject } from './core/types';
+export { SCORECARD_SCHEMA, LEGACY_SCORECARD_SCHEMA } from './core/types';
+export { normalizeCard, fileIdOfSubject } from './core/store';
+export { runScorecard, runScorecardWithLlm, SCORER_VERSION, type RunScorecardOptions, type ScorecardResult, type ScoreReason } from './core/runner';
+export { getDerivedScorecard, deriveForUi, cardMatchesFramework } from './core/scorecard-read';
+export { assembleRunInput, rootIndexOf, type RunInput, type RunSession, type RunAssembled } from './core/run-assembler';
+export { buildScoreExport, SCORE_EXPORT_SCHEMA, type ScoreExportFile } from './core/score-export';
 export { scorecardStore, FileScorecardStore, type ScorecardStore, type BaselineFilter } from './core/store';
-export { loadRegistry, type Registry } from './registry';
+export { loadRegistry, assertLlmCannotVeto, type Registry } from './registry';
 export { BUILTIN_DIMENSIONS } from './definitions';
 export { aggregateCard, aggregateDimension, deriveItemScores, itemEffScoreOf, isNaReviewGap, VETO_VERDICTS } from './core/aggregator';
 export { isValidBaseline, positionScore, gradeOf, lookupMetric, displayBaselineValue, type BaselineFile, type BaselineMetric, type BaselineGrade } from './core/baseline/service';

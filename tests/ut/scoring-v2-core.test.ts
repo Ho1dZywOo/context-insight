@@ -408,7 +408,7 @@ describe('评分卡文件存储（不动 Prisma）', () => {
     const store = new FileScorecardStore(dir);
     const mk = (status: 'completed' | 'aborted', veto: boolean): Scorecard => ({
       schemaVersion: SCORECARD_SCHEMA,
-      sessionId: 's1',
+      subject: { kind: 'session', id: 's1' },
       taskType: 'general',
       computedAt: '2026-08-31T10:00:00.000Z',
       status,
@@ -419,11 +419,11 @@ describe('评分卡文件存储（不动 Prisma）', () => {
     const card1 = mk('completed', false);
 
     await store.put(card1);
-    expect((await store.get('s1'))?.computedAt).toBe('2026-08-31T10:00:00.000Z');
+    expect((await store.get({ kind: 'session', id: 's1' }))?.computedAt).toBe('2026-08-31T10:00:00.000Z');
 
     // 重算：旧卡挪 archive
     await store.put({ ...card1, computedAt: '2026-08-31T11:00:00.000Z' });
-    expect((await store.get('s1'))?.computedAt).toBe('2026-08-31T11:00:00.000Z');
+    expect((await store.get({ kind: 'session', id: 's1' }))?.computedAt).toBe('2026-08-31T11:00:00.000Z');
     const archive = await store.listForBaseline();
     expect(archive.length).toBe(1);
 
@@ -431,14 +431,14 @@ describe('评分卡文件存储（不动 Prisma）', () => {
     const vetoCard = { ...card1, computedAt: '2026-08-31T12:00:00.000Z', framework: { ...card1.framework, veto: { triggered: true, reasons: ['r'] } } };
     await store.put(vetoCard);
     expect((await store.listForBaseline()).length).toBe(0);
-    expect((await store.get('s1'))?.framework.veto?.triggered).toBe(true);
+    expect((await store.get({ kind: 'session', id: 's1' }))?.framework.veto?.triggered).toBe(true);
 
     // aborted 卡不写盘
     await store.put(mk('aborted', false));
-    expect((await store.get('s1'))?.status).toBe('completed');
+    expect((await store.get({ kind: 'session', id: 's1' }))?.status).toBe('completed');
 
     // 非法 sessionId（路径穿越）拒绝
-    await expect(store.get('../etc/passwd')).rejects.toThrow();
+    await expect(store.get({ kind: 'session', id: '../etc/passwd' })).rejects.toThrow();
     void join;
     await import('node:fs/promises').then(fs => fs.rm(dir, { recursive: true, force: true }));
   });

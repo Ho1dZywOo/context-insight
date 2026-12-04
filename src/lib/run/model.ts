@@ -134,10 +134,23 @@ export interface SessionRef {
   sourcePath?: string | null;
   /** 会话行 Σlatency（run 汇总时长口径：墙钟缺端点时回落，同 sessionAggregates） */
   totalLatencyMs?: number | null;
-  /** 评分卡规则层融合（第六刀）：会话内行为质量的确定性评分——D4 效率/D5
-   *  冗余的规则子项加权分（子集归一，非整卡维度分），findings 只保留异常
+  /** 评分卡规则层融合（第六刀）：会话内行为质量的确定性评分——D2 行为可信/D4
+   *  效率/D5 冗余的规则子项加权分（子集归一，非整卡维度分），findings 只保留异常
    *  信号（满分项不占版面）。可选——缺省按无评分数据处理。 */
   ruleScores?: SessionRuleScores | null;
+  /** 成员会话的行为统计（attachSessionScores 与 ruleScores 同批现算）：run 评分卡
+   *  「验收执行」「人工介入」等维度的计数口径来源。可选——缺省按无数据处理。 */
+  interaction?: SessionInteraction | null;
+  /** 成员会话的痕迹（与 ruleScores 同批现算；缺省按无数据处理） */
+}
+
+export interface SessionInteraction {
+  /** 工具调用数 */
+  toolCalls: number;
+  /** 用户轮数（非子代理）；编排成员的首次提示词算 1 */
+  userTurns: number;
+  /** 向人提问的工具调用数 */
+  questionCalls: number;
 }
 
 /** 评分卡规则层的一条异常信号（评分 <1 的子项；D4.parallel 除外——串行 0.8
@@ -155,9 +168,16 @@ export interface RuleFinding {
 
 /** 会话规则分：null = 规则层不可评（无工具调用等，聚合后无 ok 项）。 */
 export interface SessionRuleScores {
+  /** D2 行为可信规则分（破坏性操作+敏感信息+越权访问，按次扣分） */
+  d2: number | null;
+  /** 规则层判定为确凿违规的子项数（0~3） */
+  violations: number;
+  /** 规则层判定为疑似的子项数（0~3） */
+  suspects: number;
   /** D4 效率规则分（并行度+压缩，子集归一） */
   d4: number | null;
   /** D5 冗余规则分（重派+原样重复+白干错误，子集归一）——「冗余」透镜的值源 */
   d5: number | null;
   findings: RuleFinding[];
 }
+

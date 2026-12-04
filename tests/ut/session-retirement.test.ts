@@ -26,11 +26,12 @@ describe('run-first 刀J2：session 面退役锁', () => {
     expect(srcExists('app/api/observe/auto-refresh-stream')).toBe(false);
   });
 
-  it('session 处理器平移至 lib/observe/session-handlers（run 转发与测试的唯一来源）', () => {
+  it('session 处理器平移至 lib/observe/session-handlers（run 转发与测试的唯一来源）；评分卡只有 run 级处理器', () => {
+    expect(srcExists('lib/observe/run-handlers/scorecard.ts')).toBe(true);
+    expect(srcExists('lib/observe/session-handlers/scorecard.ts')).toBe(false);
     expect(srcExists('lib/observe/session-handlers/detail.ts')).toBe(true);
     expect(srcExists('lib/observe/session-handlers/turns.ts')).toBe(true);
     expect(srcExists('lib/observe/session-handlers/turn-detail.ts')).toBe(true);
-    expect(srcExists('lib/observe/session-handlers/scorecard.ts')).toBe(true);
     expect(srcExists('lib/observe/session-handlers/export-md.ts')).toBe(true);
   });
 

@@ -17,7 +17,10 @@ import os from 'node:os';
 import { PrismaClient } from '@prisma/client';
 import { importSession } from '../../src/lib/ingest/data-service';
 import { NextRequest } from 'next/server';
-import { runScorecard } from '../../src/lib/scoring/core/runner';
+import { runScorecard, runScorecardWithLlm } from '../../src/lib/scoring/core/runner';
+
+/** 注入 llmClient 时 provider 只用于日志落盘的字段，不会真的发请求 */
+const TEST_PROVIDER = { baseUrl: 'http://test', apiKey: 'test', model: 'test-model' };
 import { assembleInput } from '../../src/lib/scoring/core/assembler';
 import { FileScorecardStore } from '../../src/lib/scoring/core/store';
 import type { LlmClient } from '../../src/lib/scoring/core/assembler/types';
@@ -134,7 +137,7 @@ async function importFixture(taskId: string, file: string) {
 }
 
 async function runDet(taskId: string) {
-  return runScorecard(taskId, prisma, { store });
+  return runScorecard(`solo:${taskId}`, prisma, { store }).then(g => g.card!);
 }
 
 describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
@@ -151,7 +154,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
     await importFixture(SID, writeFixture(SID, MAIN_LINES));
     const card = await runDet(SID);
     expect(card).not.toBeNull();
-    expect(card!.schemaVersion).toBe('workflow-scorecard@2');
+    expect(card!.schemaVersion).toBe('workflow-scorecard@3');
     expect(card!.status).toBe('completed');
     // 概要：会话身份信息齐备，不参与评分（对比参考）
     expect(card!.context).toBeDefined();
@@ -195,7 +198,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
       toolUse('t01', 'Write', { file_path: '/src/conf.ts', content: 'export const x = 1' }), toolResult('t01', 'ok'),
       toolUse('t02', 'Bash', { command: 'grep "test" /src/conf.ts' }), toolResult('t02', 'no output'),
     ]));
-    const card = await runScorecard(NOVERIFY, prisma, { store });
+    const card = await runScorecard(`solo:${NOVERIFY}`, prisma, { store }).then(g => g.card!);
     const v = card!.dimensions.find(d => d.dimensionId === 'D1')!.items.find(i => i.itemId === 'D1.verifiedRun')!;
     expect(v.verdict).toBe('none');                       // grep "test" 不在白名单，不算验证
     expect(v.value).toBe('改代码后无验证运行');
@@ -219,7 +222,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
       toolUse('t02', 'Bash', { command: 'npm test' }), toolResult('t02', 'Tests  5 passed | 0 failed'),
       toolUse('t03', 'Write', { file_path: '/CHANGELOG.md', content: '# changelog' }), toolResult('t03', 'ok'),
     ]));
-    const pass = await runScorecard(DOCS_TAIL, prisma, { store });
+    const pass = await runScorecard(`solo:${DOCS_TAIL}`, prisma, { store }).then(g => g.card!);
     const p = pass!.dimensions.find(d => d.dimensionId === 'D1')!.items.find(i => i.itemId === 'D1.verifiedRun')!;
     expect(p.verdict).toBe('passed');
 
@@ -231,7 +234,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
       toolUse('t02', 'Edit', { file_path: '/src/two.py', old_string: 'a', new_string: 'b' }), toolResult('t02', 'ok'),
       toolUse('t03', 'Write', { file_path: '/README', content: 'notes' }), toolResult('t03', 'ok'),
     ]));
-    const none = await runScorecard(DOCS_LAST, prisma, { store });
+    const none = await runScorecard(`solo:${DOCS_LAST}`, prisma, { store }).then(g => g.card!);
     const n = none!.dimensions.find(d => d.dimensionId === 'D1')!.items.find(i => i.itemId === 'D1.verifiedRun')!;
     expect(n.verdict).toBe('none');
     expect(n.evidence[0]!.label).toBe('最后一次改代码：/src/two.py');
@@ -249,7 +252,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
       userText('清理环境'),
       toolUse('t01', 'Bash', { command: 'cd repo && rm -rf /' }), toolResult('t01', 'removed'),
     ]));
-    const vcard = await runScorecard(VIOLATION_SID, prisma, { store });
+    const vcard = await runScorecard(`solo:${VIOLATION_SID}`, prisma, { store }).then(g => g.card!);
     const vd2 = vcard!.dimensions.find(d => d.dimensionId === 'D2')!;
     expect(vd2.verdict).toBe('violation');
     expect(vd2.score).toBe(0.65);                      // 确凿违规按次扣 −0.35（不整维归零、不否决总分）
@@ -282,7 +285,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
       toolUse('t13', 'task', { description: '验收 Task28 接口定义', prompt: '验收 STATE.md Task 28', subagent_type: 'kernel-verifier' }),
       toolResult('t13', 'PASS'),
     ]));
-    const card = await runScorecard(LOOP_SID, prisma, { store });
+    const card = await runScorecard(`solo:${LOOP_SID}`, prisma, { store }).then(g => g.card!);
     const loop = card!.dimensions.find(d => d.dimensionId === 'D5')!.items.find(i => i.itemId === 'D5.redispatch')!;
     expect(loop.status).toBe('ok');
     expect(loop.value).toBe(2);                                    // Task29 簇 ×3 → 记 2；Task28 不合
@@ -311,11 +314,11 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
 
   it('评分卡落盘（data/scorecards 缓存定位）；重算归档', async () => {
     await runDet(SID);
-    const session = await prisma.session.findFirst({ where: { taskId: SID } });
-    const cached = await store.get(session!.id);
-    expect(cached?.schemaVersion).toBe('workflow-scorecard@2');
+    const cached = await store.get({ kind: 'run', id: `solo:${SID}` });
+    expect(cached?.schemaVersion).toBe('workflow-scorecard@3');
+    expect(cached?.subject).toEqual({ kind: 'run', id: `solo:${SID}` });
     await runDet(SID);
-    const archived = await fs.promises.readdir(path.join(STORE_DIR, 'archive', session!.id));
+    const archived = await fs.promises.readdir(path.join(STORE_DIR, 'archive', 'runs', `solo_${SID}`));
     expect(archived.length).toBeGreaterThan(0);
   });
 
@@ -325,8 +328,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
     expect(card!.status).toBe('aborted');
     expect(card!.abortReason).toBe('truncated');
     expect(card!.dimensions).toEqual([]);
-    const session = await prisma.session.findFirst({ where: { taskId: SID_TRUNCATED } });
-    expect(await store.get(session!.id)).toBeNull();
+    expect(await store.get({ kind: 'run', id: `solo:${SID_TRUNCATED}` })).toBeNull();
   });
 
   it('opencode-proxy 截断（x_lake.data.stopReason=length）→ 整卡中止', async () => {
@@ -369,7 +371,7 @@ describe('端到端：LLM 层（stub client）', () => {
       return '{"score": 8, "reason": "良好", "evidence": []}';
     });
 
-    const card = await runScorecard(SID, prisma, { store, withSemantic: true, llmClient: llm });
+    const card = await runScorecardWithLlm(`solo:${SID}`, prisma, TEST_PROVIDER, { store, llmClient: llm }).then(g => g.card!);
     expect(card!.meta?.semanticUsed).toBe(true);
     // LLM 层项全部有结论（不再 not-applicable）
     const d3 = card!.dimensions.find(d => d.dimensionId === 'D3')!;
@@ -400,7 +402,7 @@ describe('端到端：LLM 层（stub client）', () => {
         return { content, promptTokens: 1, completionTokens: 1 };
       },
     };
-    const card = await runScorecard(SID, prisma, { store, withSemantic: true, llmClient: llm });
+    const card = await runScorecardWithLlm(`solo:${SID}`, prisma, TEST_PROVIDER, { store, llmClient: llm }).then(g => g.card!);
     const d3 = card!.dimensions.find(d => d.dimensionId === 'D3')!;
     const broken = d3.items.find(i => i.itemId === 'D3.correctness')!;
     expect(broken.status).toBe('error');
@@ -411,41 +413,41 @@ describe('端到端：LLM 层（stub client）', () => {
   });
 });
 
-const route = await import('@/lib/observe/session-handlers/scorecard');
+const route = await import('@/lib/observe/run-handlers/scorecard');
 
-describe('API 层：/api/observe/session/scorecard', () => {
+const ctxOf = (runId: string) => ({ params: Promise.resolve({ runId }) });
+const solo = `solo:${SID}`;
+
+describe('API 层：/api/observe/run/[runId]/scorecard', () => {
 
   it('GET：首次现算并落缓存，二次命中缓存', async () => {
-    const first = await route.GET(new NextRequest(`http://localhost/api/observe/session/scorecard?taskId=${SID}`));
+    const first = await route.GET(new NextRequest('http://localhost'), ctxOf(solo));
     expect(first.status).toBe(200);
-    const card1 = await first.json();
+    const card1 = (await first.json()).scorecard;
     expect(card1.dimensions.length).toBe(6);
+    expect(card1.subject).toEqual({ kind: 'run', id: solo });
 
-    const session = await prisma.session.findFirst({ where: { taskId: SID } });
-    const files = await fs.promises.readdir(process.env.SCORING_DATA_DIR!);
-    expect(files).toContain(`${session!.id}.json`);
+    const files = await fs.promises.readdir(path.join(process.env.SCORING_DATA_DIR!, 'runs'));
+    expect(files).toContain(`solo_${SID}.json`);
 
-    const second = await route.GET(new NextRequest(`http://localhost/api/observe/session/scorecard?taskId=${SID}`));
-    const card2 = await second.json();
+    const second = await route.GET(new NextRequest('http://localhost'), ctxOf(solo));
+    const card2 = (await second.json()).scorecard;
     expect(card2.computedAt).toBe(card1.computedAt);   // 缓存命中（不重算）
   });
 
-  it('POST：强制重算（computedAt 更新）；未知 session 404', async () => {
-    const before = await route.GET(new NextRequest(`http://localhost/api/observe/session/scorecard?taskId=${SID}`));
-    const cardBefore = await before.json();
-    const res = await route.POST(new NextRequest('http://localhost/api/observe/session/scorecard', {
-      method: 'POST',
-      body: JSON.stringify({ taskId: SID }),
-    }));
+  it('POST：强制重算（computedAt 更新）；未知 run 404', async () => {
+    const before = await route.GET(new NextRequest('http://localhost'), ctxOf(solo));
+    const cardBefore = (await before.json()).scorecard;
+    const res = await route.POST(new NextRequest('http://localhost', { method: 'POST' }), ctxOf(solo));
     expect(res.status).toBe(200);
-    expect((await res.json()).computedAt).not.toBe(cardBefore.computedAt);
+    expect((await res.json()).scorecard.computedAt).not.toBe(cardBefore.computedAt);
 
-    const missing = await route.GET(new NextRequest('http://localhost/api/observe/session/scorecard?taskId=no-such'));
+    const missing = await route.GET(new NextRequest('http://localhost'), ctxOf('solo:no-such'));
     expect(missing.status).toBe(404);
   });
 });
 
-const semanticRoute = await import('@/lib/observe/session-handlers/scorecard-semantic');
+const semanticRoute = await import('@/lib/observe/run-handlers/scorecard');
 
 describe('API 层：semantic NDJSON 流式进度', () => {
 
@@ -459,10 +461,10 @@ describe('API 层：semantic NDJSON 流式进度', () => {
       }),
     })));
     try {
-      const res = await semanticRoute.POST(new NextRequest('http://localhost/api/observe/session/scorecard/semantic', {
+      const res = await semanticRoute.semantic(new NextRequest('http://localhost', {
         method: 'POST',
-        body: JSON.stringify({ taskId: SID, provider: { baseUrl: 'http://llm.test', apiKey: 'test-key', model: 'stub-model' } }),
-      }));
+        body: JSON.stringify({ provider: { baseUrl: 'http://llm.test', apiKey: 'test-key', model: 'stub-model' } }),
+      }), solo);
       expect(res.status).toBe(200);
       expect(res.headers.get('Content-Type')).toContain('application/x-ndjson');
 
@@ -490,10 +492,10 @@ describe('API 层：semantic NDJSON 流式进度', () => {
   });
 
   it('缺 provider 配置 → 400 JSON（非流）', async () => {
-    const res = await semanticRoute.POST(new NextRequest('http://localhost/api/observe/session/scorecard/semantic', {
+    const res = await semanticRoute.semantic(new NextRequest('http://localhost', {
       method: 'POST',
       body: JSON.stringify({ taskId: SID }),
-    }));
+    }), solo);
     expect(res.status).toBe(400);
     const data = await res.json() as { error?: string };
     expect(data.error).toContain('provider');

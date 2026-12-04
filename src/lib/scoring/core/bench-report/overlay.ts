@@ -28,7 +28,7 @@ export async function applyBenchReport(
   const itemId = def.items.find(i => i.scorerKind === 'user-input')?.id;
   if (!itemId) return card;
 
-  const bench = await loadSessionBenchReport(card.sessionId);
+  const bench = await loadSessionBenchReport(card.subject.id);
   // 与 BenchReportScorer 同口径（子项构造单一来源在 scorer；此处是它的读时孪生）
   const item = card.taskType !== 'operator'
     ? { itemId, label: '基准测试评分', status: 'not-applicable' as const, evidence: [], note: '非算子类任务，无法评判' }
@@ -43,6 +43,7 @@ export async function applyBenchReport(
       : {
         itemId, label: '基准测试评分', status: 'ok' as const, evidence: [],
         value: 8, unit: 'score/10', score: 0.8,
+        defaulted: true,
         formula: '未填报 基准测试结果，按默认 80 计（与基线相当档）',
         note: '默认分（未填报）：在 Score 页「基准测试填报」填入 排行榜总分，保存即生效',
       };

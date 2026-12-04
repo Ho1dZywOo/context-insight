@@ -10,7 +10,7 @@
 // 评分卡直用 scoring store/runner、导入直调 lake 编排。对外保持旧 HTTP 层
 // 的形状（Map<taskId> 键 + 失败 null 降级），runs.ts 聚合逻辑零改动。
 import { prisma } from '@/lib/db';
-import { runScorecard, scorecardStore, loadRegistry, type Scorecard } from '@/lib/scoring';
+import { getDerivedScorecard, loadRegistry, type Scorecard } from '@/lib/scoring';
 import { applyOverlays } from '@/lib/scoring/core/overlays';
 import { importLakeSession } from '@/lib/lake';
 import { computeSessionActiveSplit } from '@/lib/active-time';
@@ -136,9 +136,9 @@ export async function getScorecard(taskId: string, framework?: string | null, re
   }
   if (!session) session = await prisma.session.findFirst({ where: { taskId }, select: { id: true, framework: true } });
   if (!session) return null;
-  let card: Scorecard | null = await scorecardStore().get(session.id);
-  // 回落重算钉到已消歧的行（framework 透传），避免裸 taskId 在双记录里写错行
-  if (!card) card = await runScorecard(taskId, prisma, session.framework ? { framework: session.framework } : {});
+  // 一个会话单独评 = 只有一个会话的 run（solo:<taskId>）。卡按这个 run 取；重算钉到已消歧的行
+  const got = await getDerivedScorecard(`solo:${taskId}`, { prisma, framework: session.framework ?? undefined });
+  const card = got.card;
   if (!card || card.status === 'aborted') return null;
   // 上报快照与 Score 页同口径：套读时覆盖层（人工复核确认 + 基准测试填报），
   // 不然上报的分和页面看到的可能不一致

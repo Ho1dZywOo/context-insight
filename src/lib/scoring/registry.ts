@@ -21,6 +21,7 @@ import { d5Scorers } from './d5-redundancy/scorers';
 import { d6Scorers } from './d6-autonomy/scorers';
 import { loadUserDefinitions, userDimensionToDef, userDimensionScorers } from './user/loader';
 import { applyProfile } from './core/profile/apply';
+import { VETO_VERDICTS } from './core/aggregator';
 import { loadActiveProfile } from './core/profile/store';
 
 function builtinScorers(): Scorer[] {
@@ -59,10 +60,31 @@ export async function loadRegistry(): Promise<Registry> {
     scorers.push(...userDimensionScorers(u));
   }
   const scorerOf = new Map(scorers.map(s => [s.id, s]));
+  assertLlmCannotVeto(defs);
   return {
     defs,
     scorerOf,
     profile: active ? { id: active.id, name: active.name } : null,
     warnings: applied.warnings,
   };
+}
+
+/** 会调 LLM 的子项类型 */
+const LLM_KINDS = new Set<string>(['llm', 'rule-with-llm']);
+
+/** 评分的底线：LLM 的结论只能进分数和披露，不能定罪——否决维里「判为否决」的组合规则不得
+ *  引用会调 LLM 的子项；否决维里有这类子项时否决规则也不得用通配（'*' 会让任何子项的
+ *  判定触发否决）。LLM 把「无法判定」救成正向结论的规则不受限。 */
+export function assertLlmCannotVeto(defs: DimensionDefinition[]): void {
+  for (const def of defs) {
+    if (def.role !== 'veto' || def.aggregation.kind !== 'three-state') continue;
+    const llmIds = new Set(def.items.filter(i => LLM_KINDS.has(i.scorerKind)).map(i => i.id));
+    for (const rule of def.aggregation.rules) {
+      if (!VETO_VERDICTS.includes(rule.then)) continue;
+      for (const key of Object.keys(rule.when)) {
+        if (llmIds.has(key)) throw new Error(`${def.id} 的否决规则引用了 LLM 子项 ${key}：LLM 只能提示疑似，不能触发否决`);
+        if (key === '*' && llmIds.size > 0) throw new Error(`${def.id} 有 LLM 子项，否决规则不得用通配 '*'`);
+      }
+    }
+  }
 }

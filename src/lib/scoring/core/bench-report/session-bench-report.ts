@@ -14,7 +14,7 @@
 import { promises as fs } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { CONTEXT_HOME } from '../store';
+import { insightDataHome } from '../../../ingest/import-paths';
 
 const BENCH_REPORT_SCHEMA = 'workflow-session-bench-report';
 const LEGACY_BENCH_REPORT_SCHEMA = 'workflow-session-op-bench';
@@ -32,12 +32,12 @@ export interface SessionBenchReportFile {
 export function benchReportDir(): string {
   if (process.env.SCORING_BENCH_REPORT_DIR) return process.env.SCORING_BENCH_REPORT_DIR;
   if (process.env.SCORING_DATA_DIR) return path.join(process.env.SCORING_DATA_DIR, 'bench-reports');
-  return path.join(CONTEXT_HOME, 'bench-reports');
+  return path.join(insightDataHome(), 'bench-reports');
 }
 
 function legacyBenchReportDir(): string {
   if (process.env.SCORING_DATA_DIR) return path.join(process.env.SCORING_DATA_DIR, 'op-benchmarks');
-  return path.join(CONTEXT_HOME, 'op-benchmarks');
+  return path.join(insightDataHome(), 'op-benchmarks');
 }
 
 function isValidBenchReportShape(v: unknown, schemas: readonly string[]): v is SessionBenchReportFile {
@@ -54,13 +54,15 @@ export function isValidSessionBenchReport(v: unknown): v is SessionBenchReportFi
 
 export async function loadSessionBenchReport(sessionId: string): Promise<SessionBenchReportFile | null> {
   // 读序：新目录（严格新 schema）→ 旧目录（新旧 schema 都认）。命中旧 schema
-  // 归一成新形态返回——消费方只见单一 schema，写侧永远落新目录
+  // 归一成新形态返回——消费方只见单一 schema，写侧永远落新目录。
+  // 文件名主体 = 对象 id，run 的 id 带冒号时换成下划线（与评分卡存储同一规则）
+  const fileId = sessionId.replace(/:/g, '_');
   for (const [dir, schemas] of [
     [benchReportDir(), [BENCH_REPORT_SCHEMA]],
     [legacyBenchReportDir(), [BENCH_REPORT_SCHEMA, LEGACY_BENCH_REPORT_SCHEMA]],
   ] as const) {
     try {
-      const raw = JSON.parse(await fs.readFile(path.join(dir, `${sessionId}.json`), 'utf-8')) as unknown;
+      const raw = JSON.parse(await fs.readFile(path.join(dir, `${fileId}.json`), 'utf-8')) as unknown;
       if (isValidBenchReportShape(raw, schemas)) {
         return { ...raw, schema: BENCH_REPORT_SCHEMA };
       }
@@ -72,7 +74,7 @@ export async function loadSessionBenchReport(sessionId: string): Promise<Session
 export async function writeSessionBenchReport(file: SessionBenchReportFile): Promise<string> {
   const dir = benchReportDir();
   mkdirSync(dir, { recursive: true });
-  const target = path.join(dir, `${file.sessionId}.json`);
+  const target = path.join(dir, `${file.sessionId.replace(/:/g, '_')}.json`);
   const tmp = `${target}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(file, null, 2), 'utf-8');
   await fs.rename(tmp, target);   // 原子替换

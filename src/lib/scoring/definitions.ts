@@ -28,6 +28,6 @@ export const BUILTIN_DIMENSIONS: DimensionDefinition[] = [
   d6Autonomy,
 ];
 
-export type { DimensionDefinition, ScoreItemSchema, Band, DimensionRole, AggregationPolicy, ThreeStateRule } from './core/schema';
-export type { Scorecard, DimensionResult, SubItemResult, Evidence } from './core/types';
+export type { DimensionDefinition, ScoreItemSchema, Band, DimensionRole, ItemFold, AggregationPolicy, ThreeStateRule } from './core/schema';
+export type { Scorecard, DimensionResult, SubItemResult, Evidence, ScoreSubject } from './core/types';
 export type { UserDimensionFile } from './user/loader';

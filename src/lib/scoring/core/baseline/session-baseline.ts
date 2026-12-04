@@ -13,7 +13,7 @@
 import { promises as fs } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { CONTEXT_HOME } from '../store';
+import { insightDataHome } from '../../../ingest/import-paths';
 
 export interface SessionBaselineMetric {
   value: number;
@@ -38,7 +38,7 @@ export interface SessionBaselineFile {
 export function sessionBaselinesDir(): string {
   if (process.env.SCORING_BASELINE_DIR) return process.env.SCORING_BASELINE_DIR;
   if (process.env.SCORING_DATA_DIR) return path.join(process.env.SCORING_DATA_DIR, 'baselines');
-  return path.join(CONTEXT_HOME, 'baselines');
+  return path.join(insightDataHome(), 'baselines');
 }
 
 const TASK_TYPES = ['operator', 'general', 'unknown'] as const;
