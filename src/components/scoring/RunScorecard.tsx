@@ -72,7 +72,9 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
   const { offline } = useRunHostCaps();
   const dataEpoch = useRunDataEpoch();
   const baseUrl = `/api/observe/run/${encodeURIComponent(runId)}/scorecard`;
-  const fw = framework ? `?framework=${encodeURIComponent(framework)}` : '';
+  // 离线档案的 scorecard 按导出时解析的那一行归档（键无 query）：离线取卡不拼
+  // framework 消歧参数，否则运行时带 query 的键对不上无 query 的档案键。
+  const fw = !offline && framework ? `?framework=${encodeURIComponent(framework)}` : '';
   const cardUrl = baseUrl + fw;
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [recomputing, setRecomputing] = useState(false);

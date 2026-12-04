@@ -115,6 +115,39 @@ describe('Score 评测数据导出（issue #116，RSI 演进语料）', () => {
     }
   });
 
+  it('solo run 双行消歧：?framework 透传——导出的卡与实际看的行同源（meta.framework 对齐）', async () => {
+    // 同 taskId 双行：原生 opencode + 捕获 opencode-proxy，各一条 assistant turn 带不同 model
+    const taskId = 'ses_scoreexp_dual';
+    const native = await prisma.session.create({ data: { taskId, framework: 'opencode' } });
+    const proxy = await prisma.session.create({ data: { taskId, framework: 'opencode-proxy' } });
+    await prisma.turn.create({ data: { sessionId: native.id, turnIndex: 0, role: 'assistant', totalTokens: 100, model: 'native-model' } });
+    await prisma.turn.create({ data: { sessionId: proxy.id, turnIndex: 0, role: 'assistant', totalTokens: 200, model: 'proxy-model' } });
+    try {
+      // 服务层：framework 透传给派生读取 → 出生捕获行的卡
+      const file = await buildScoreExport(
+        { runId: `solo:${taskId}`, name: null, kind: 'solo' },
+        prisma,
+        { framework: 'opencode-proxy' },
+      );
+      expect(file.scorecard!.meta!.framework).toBe('opencode-proxy');
+      expect(file.scorecard!.context!.models).toContain('proxy-model');
+      expect(file.scorecard!.context!.models).not.toContain('native-model');
+
+      // 端点：GET ?framework=opencode-proxy 同款（不传则回落原生行）
+      const res = await scoreExportGET(
+        new NextRequest(`http://localhost/api/observe/run/solo:${taskId}/score-export?framework=opencode-proxy`),
+        { params: Promise.resolve({ runId: `solo:${taskId}` }) },
+      );
+      expect(res.status).toBe(200);
+      const routed = await res.json();
+      expect(routed.scorecard.meta.framework).toBe('opencode-proxy');
+      expect(routed.scorecard.context.models).toContain('proxy-model');
+      expect(routed.scorecard.context.models).not.toContain('native-model');
+    } finally {
+      await prisma.session.deleteMany({ where: { taskId } }).catch(() => {});
+    }
+  });
+
   it('run 不存在：404（run-not-found）', async () => {
     const res = await scoreExportGET(
       new NextRequest('http://localhost/api/observe/run/no-such-run/score-export'),

@@ -56,13 +56,13 @@ export interface ScoreExportFile {
 export async function buildScoreExport(
   run: ScoreExportRunMeta,
   prisma: PrismaClient,
-  opts: { registry?: Registry } = {},
+  opts: { registry?: Registry; framework?: string } = {},
 ): Promise<ScoreExportFile> {
   const registry = opts.registry ?? (await loadRegistry());
   let scorecard: Scorecard | null = null;
   let scorecardError: string | undefined;
   try {
-    const got = await getDerivedScorecard(run.runId, { prisma, registry });
+    const got = await getDerivedScorecard(run.runId, { prisma, registry, framework: opts.framework });
     scorecard = got.card;
     if (!scorecard) scorecardError = got.reason ?? 'scorecard-failed';
   } catch (e) {
