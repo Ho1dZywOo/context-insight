@@ -705,7 +705,7 @@
   }
 }
 
-/* Score 成绩单：进度条从左长出来（一次性入场） */
+/* Score 指标卡：进度条从左长出来（一次性入场） */
 @keyframes score-bar-grow {
   from {
     transform: scaleX(0);

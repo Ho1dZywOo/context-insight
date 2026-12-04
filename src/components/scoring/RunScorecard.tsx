@@ -310,9 +310,6 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
         onRequestReview={() => { if (!locked) void review.start(); }}
         criteria={(
           <>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              规则子项由代码直接算出、可复算；语义子项由「运行评审」激活；基准测试评分按填报折算（未填默认 80）。
-            </p>
             <ScoringCriteria definitions={BUILTIN_DIMENSIONS} formula={formula()} profilesUrl="/api/observe/scoring/profiles" />
           </>
         )}

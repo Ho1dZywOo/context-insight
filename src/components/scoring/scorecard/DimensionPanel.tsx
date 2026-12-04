@@ -8,18 +8,17 @@
 
 'use client';
 
-// 对照面板：固定显示一个维度的逐项明细。成绩单上扫过 / 点中哪一维，这里就是哪一维。
+// 明细区：通栏一块，显示维度卡上点中的那一维的逐项结果，两列排布；有问题的项排在前面。
+// 每一项一句话说清看的是什么、结果多少、得几分；证据、各会话结果、算式再点开才看。
 
 import { useState } from 'react';
 import type { DimensionResult, Evidence, SubItemResult } from '@/lib/scoring';
-import { cn } from '@/lib/utils';
-import { TONE_TEXT, itemLossPoints, rowKind, scoreOf, type DimSummary } from './score-view';
+import { TONE_HEX, itemLossPoints, rowKind, scoreOf, type DimSummary } from './score-view';
 import { SubItemRow } from './SubItemRow';
 
 export function DimensionPanel({ dim, summary, weight, coverage, focusItem, memberLabel, onEvidence, onAdjudicate, adjBusy }: {
   dim: DimensionResult;
   summary: DimSummary;
-  /** 这一维在总分里的权重 */
   weight: number | undefined;
   /** 覆盖度：子项失分按它折算 */
   coverage: number;
@@ -30,32 +29,23 @@ export function DimensionPanel({ dim, summary, weight, coverage, focusItem, memb
   onAdjudicate?: (itemId: string, e: Evidence, confirmed: 'problem' | 'fine') => void;
   adjBusy?: boolean;
 }) {
+  const tone = summary.tone;
   return (
     <section
       key={dim.dimensionId}
       data-score-detail={dim.dimensionId}
-      className="animate-in fade-in slide-in-from-right-2 fill-mode-both duration-300 overflow-hidden rounded-3xl border border-foreground/[0.06] bg-card"
+      className="relative overflow-hidden rounded-3xl bg-card shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.04)] animate-in fade-in slide-in-from-bottom-2 fill-mode-backwards duration-300 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.08)]"
     >
-      <header className="flex items-start justify-between gap-4 border-b border-foreground/[0.06] px-5 py-4">
-        <div className="min-w-0">
-          <h2 className="truncate text-lg font-semibold text-foreground">{dim.name}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {weight != null ? `权重 ${Math.round(weight * 100)}% · ` : ''}{summary.headline}
-          </p>
+      <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ background: TONE_HEX[tone] }} />
+      <p className="px-5 pt-4 text-sm text-muted-foreground sm:px-6">{summary.headline}</p>
+      <div className="px-3 pb-3 sm:px-5" data-score-dim-items>
+        {dim.items.length === 0 && <p className="px-4 py-4 text-sm text-muted-foreground">这一维没有可评的项。</p>}
+        <div className="divide-y divide-foreground/[0.06] md:col-span-2 md:grid md:grid-cols-2 md:gap-x-8">
+          {orderedItems(dim).map(item => (
+            <PanelRow key={item.itemId} item={item} weight={weight} coverage={coverage} focus={focusItem === item.itemId}
+              memberLabel={memberLabel} onEvidence={onEvidence} onAdjudicate={onAdjudicate} adjBusy={adjBusy} />
+          ))}
         </div>
-        <p className="shrink-0 text-right tabular-nums">
-          <span className={cn('text-4xl font-semibold leading-none tracking-tight', TONE_TEXT[summary.tone])}>
-            {summary.score != null ? Math.round(summary.score * 100) : '—'}
-          </span>
-          <span className="ml-1 text-sm text-muted-foreground">分</span>
-        </p>
-      </header>
-      <div className="divide-y divide-foreground/[0.06] p-2" data-score-dim-items>
-        {dim.items.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">这一维没有可评的项。</p>}
-        {orderedItems(dim).map(item => (
-          <PanelRow key={item.itemId} item={item} weight={weight} coverage={coverage} focus={focusItem === item.itemId}
-            memberLabel={memberLabel} onEvidence={onEvidence} onAdjudicate={onAdjudicate} adjBusy={adjBusy} />
-        ))}
       </div>
     </section>
   );
@@ -80,15 +70,15 @@ function PanelRow({ item, weight, coverage, focus, memberLabel, onEvidence, onAd
   );
 }
 
-/** 面板里的行序：等你确认的、丢分的、没评审的排前面，合格的其次，无法评判的垫底；同档保持卡上的原序 */
+/** 面板里的行序：等你确认的、丢分的是一档，合格的其次，没评审的、无法评判的垫底；同档保持卡上的原序 */
 function orderedItems(dim: DimensionResult): SubItemResult[] {
   const rank = (item: SubItemResult): number => {
     const kind = rowKind(item);
     if (kind === 'pending') return 0;
-    if (kind === 'error' || kind === 'na') return 5;
+    if (kind === 'error' || kind === 'na') return 4;
     const s = scoreOf(item);
     if (kind === 'unreviewed' || s == null) return 3;
-    return s >= 0.85 ? 4 : 1;
+    return s >= 0.85 ? 2 : 1;
   };
   return dim.items.map((item, i) => ({ item, i, r: rank(item) })).sort((a, b) => a.r - b.r || a.i - b.i).map(x => x.item);
 }

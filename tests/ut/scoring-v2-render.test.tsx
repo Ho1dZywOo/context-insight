@@ -130,9 +130,8 @@ describe('RunScorecard v2 渲染', () => {
     const d7 = container!.querySelector('[data-score-dim="D7:doc-freshness"]')!;
     expect(d7.textContent).toContain('文档更新及时性');
     expect(d7.textContent).toContain('自定义');
-    // 加权维出百分制分数
-    // 加权维的得分按权重折成百分制：D3 得 82、权重 47% → 38.5 / 47
-    expect(container!.querySelector('[data-score-dim="D3"]')!.textContent).toContain('38.5 / 47');
+    // 分段控件上每个维度一格：名称 + 这一维的百分制分数（D3 得 82）
+    expect(container!.querySelector('[data-score-dim="D3"]')!.textContent).toContain('82');
     // 评审溯源：谁评的 + 评完时间（MM-DD HH:mm）；耗时在悬停里
     const hero = container!.querySelector('[data-scorecard-hero]')!;
     expect(hero.textContent).toContain('Mate Agent · claude 评审');

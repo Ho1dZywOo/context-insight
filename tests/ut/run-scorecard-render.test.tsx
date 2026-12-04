@@ -160,7 +160,7 @@ afterEach(() => {
 });
 
 describe('RunScorecard', () => {
-  it('版式：工具条（评审入口 + 更多）→ 结论区 + 重点提示 → 成绩单 → 对照面板 → 评分标准弹窗；取数走 run 级 scorecard 端点且恰好一次，另探测一次本机 agent 工具、读一次评分模板', async () => {
+  it('版式：工具条（评审入口 + 更多）→ 结论区（刻度盘 + 重点提示）→ 六张维度卡 → 明细区 → 评分标准弹窗；取数走 run 级 scorecard 端点且恰好一次，另探测一次本机 agent 工具、读一次评分模板', async () => {
     const { container } = await render();
     // 评分标准（口径）只在打开「评分怎么算的」弹窗时才取
     expect([...fetchCalls].sort()).toEqual([`GET /api/observe/run/${RUN_ID}/scorecard`, `GET /api/observe/run/${RUN_ID}/scorecard/mate-agent`].sort());
@@ -178,14 +178,14 @@ describe('RunScorecard', () => {
     expect([...menu.querySelectorAll('[role="menuitem"]')].map(b => b.textContent)).toEqual(['重算', '评分配置']);
     await act(async () => { more.click(); });
     expect(top.querySelector('[role="menu"]')).toBeNull();
-    // 左侧摘要：环形总分写 84、评级一句话、折算说明（满覆盖只说加权分）、基本事实
+    // 结论区：刻度环里总分写 84、评级一句话、折算说明（满覆盖只说加权分）、评审方式；运行的基本数字在 Overview，这里不放
     const hero = top.querySelector('[data-scorecard-hero]')!;
     expect(hero.querySelector('[data-score-total]')!.textContent).toBe('84');
     expect(hero.textContent).toContain('良好');
     expect(hero.textContent).toContain('各维度加权 84 分');
     expect(hero.textContent).not.toContain('折算');
-    expect(hero.textContent).toContain('未识别');
     expect(hero.textContent).toContain('规则评分 ·');
+    expect(hero.textContent).not.toContain('token');
     // 重点提示：按「让总分少了几分」从大到小排（D5 5.8 分 > D3 4.5 分 > D2 3.8 分 > D4 3.0 分；D1 1.1 分不足 0.5 不列）
     const findings = [...top.querySelectorAll('[data-score-finding]')].map(f => [f.getAttribute('data-score-finding'), f.textContent]);
     expect(findings.map(f => f[0])).toEqual(['loss:D5', 'loss:D3', 'loss:D2', 'loss:D4']);
@@ -197,16 +197,15 @@ describe('RunScorecard', () => {
     expect(findings[2][1]).toContain('让「行为可信」少得 3.8 分');
     expect(findings[3][1]).toContain('并行度 1.44×');
     // 成绩单按「让总分少了几分」从大到小排（D5 5.8 > D3 4.5 > D2 3.8 > D4 3.0 > D1 1.1；D6 无分垫底），
-    // 得分 / 满分按权重折成百分制（D3 权重 30%、得 85 → 25.5 / 30）
+    // 分段控件每一格是维度名 + 这一维自己的百分制分数（D3 得 85）；没有分数的维度写「—」
     const dims = [...top.querySelectorAll('[data-score-dim]')];
     expect(dims.map(d => d.getAttribute('data-score-dim'))).toEqual(['D5', 'D3', 'D2', 'D4', 'D1', 'D6']);
-    expect(dims[1].textContent).toContain('25.5 / 30');
-    expect(dims[0].textContent).toContain('没有可计分的项');
-    expect(dims[5].textContent).toContain('无法评判');
+    expect(dims[1].textContent).toContain('85');
+    expect(dims[5].textContent).toContain('—');
     // 对照面板默认显示最吃亏且能归因的那一维（D3）；成绩单上它标为选中
     const panel = () => top.querySelector('[data-score-detail]')!;
     expect(panel().getAttribute('data-score-detail')).toBe('D3');
-    expect(dims[1].getAttribute('aria-pressed')).toBe('true');
+    expect(dims[1].getAttribute('aria-selected')).toBe('true');
     // 翻开的一题逐项列出子项：名称、看的是什么、结果、得分；机器口径（子项编号）不在正文里
     const row = panel().querySelector('[data-score-item="D3.testResults"]')!;
     expect(row.textContent).toContain('改完代码后跑的测试');
@@ -246,7 +245,7 @@ describe('RunScorecard', () => {
     expect(panel()!.getAttribute('data-score-detail')).toBe('D3');
     await act(async () => { top.querySelector<HTMLElement>('[data-score-dim="D1"]')!.click(); });
     expect(panel()!.getAttribute('data-score-detail')).toBe('D1');
-    expect(top.querySelector('[data-score-dim="D1"]')!.getAttribute('aria-pressed')).toBe('true');
+    expect(top.querySelector('[data-score-dim="D1"]')!.getAttribute('aria-selected')).toBe('true');
     // 重点提示 → 面板切到 D2，并把「成员会话行为」那一行展开
     await act(async () => { top.querySelector<HTMLElement>('[data-score-finding="loss:D2"]')!.click(); });
     expect(panel()!.getAttribute('data-score-detail')).toBe('D2');
