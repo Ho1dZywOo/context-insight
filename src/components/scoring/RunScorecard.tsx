@@ -164,7 +164,7 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
   async function adjudicate(itemId: string, e: Evidence, confirmed: 'problem' | 'fine') {
     setAdjBusy(true);
     try {
-      const res = await fetch(`${baseUrl}/adjudicate`, {
+      const res = await fetch(`${baseUrl}/adjudicate${fw}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ itemId, member: e.member ?? null, turnIndex: e.turnIndex, label: e.label, confirmed }),
@@ -183,7 +183,7 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
   async function setBaseline() {
     setBusy(true);
     try {
-      const res = await fetch(`${baseUrl}/baseline`, { method: 'POST' });
+      const res = await fetch(`${baseUrl}/baseline${fw}`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) { setNotice(data.error ?? `HTTP ${res.status}`); return; }
       setNotice(`已设为 ${data.taskType} 类基线「${data.label}」（${data.metricsCount} 项度量）。重算后 D4/D5 按它评比值。`);
@@ -325,7 +325,7 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
           </>
         )}
       />
-      <UserDimensionManager open={showUserDefs} onOpenChange={setShowUserDefs} onChanged={() => { if (!locked) void recompute(); }} taskId={rootTaskId} />
+      <UserDimensionManager open={showUserDefs} onOpenChange={setShowUserDefs} onChanged={() => { if (!locked) void recompute(); }} taskId={rootTaskId} framework={framework} />
       <ProfileManager open={showProfile} onOpenChange={setShowProfile} onChanged={() => { if (!locked) void recompute(); }} onOpenD7={() => { setShowProfile(false); setShowUserDefs(true); }} />
       <Dialog open={reportConfirm != null} onOpenChange={o => { if (!o) setReportConfirm(null); }}>
         <DialogContent className="sm:max-w-md">

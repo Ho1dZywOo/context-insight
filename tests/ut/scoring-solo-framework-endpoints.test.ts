@@ -14,6 +14,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { NextRequest } from 'next/server';
 
 const TASK_ID = 'dual';
 
@@ -49,7 +50,7 @@ vi.mock('node:child_process', () => ({ spawn: (...a: unknown[]) => spawnMock(...
 
 const handlers = await import('@/lib/observe/run-handlers/scorecard');
 const { GET: runScoreGET, POST: runScorePOST } = handlers;
-const { runScorecardWithLlm, SCORER_VERSION } = await import('@/lib/scoring');
+const { runScorecardWithLlm, SCORER_VERSION, scorecardStore, SCORECARD_SCHEMA } = await import('@/lib/scoring');
 const { runScorecardWithMate } = await import('@/lib/scoring/core/run-mate');
 const { setMateToolCommand } = await import('@/lib/scoring/mate-agent/cli');
 
@@ -59,6 +60,9 @@ let scoreDir: string;
 beforeAll(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'insight-solo-endpoints-'));
   scoreDir = path.join(tmpDir, 'scorecards');
+  process.env.SCORING_DATA_DIR = scoreDir;
+  process.env.SCORING_BASELINE_DIR = path.join(tmpDir, 'baselines');
+  process.env.SCORING_ADJUDICATION_DIR = path.join(tmpDir, 'adjudications');
   setMateToolCommand('claude', 'fake-claude');
 
   fakePrisma.session.findMany.mockImplementation(async (args: { where: { taskId: { in: string[] }; framework?: string } }) =>
@@ -72,7 +76,18 @@ beforeAll(() => {
     }));
   fakePrisma.turn.findMany.mockImplementation(async (args: { where: { sessionId: string } }) =>
     turnsOf(ROWS.find(r => r.id === args.where.sessionId) ?? ROWS[0]));
-  fakePrisma.toolCall.findMany.mockResolvedValue([]);
+  // 装配走 collectForScoring：按 sessionId 回一条写文件工具调用，让 taskType 脱离 unknown（基线接口拒绝 unknown 任务）
+  fakePrisma.toolCall.findMany.mockImplementation(async (args: { where?: { turn?: { sessionId?: string } } }) => {
+    const sid = args.where?.turn?.sessionId;
+    if (typeof sid !== 'string') return [];
+    return [{
+      id: `${sid}_write`, toolName: 'write',
+      argsJson: JSON.stringify({ file_path: '/src/alpha.ts', content: 'export const alpha = 1' }),
+      resultJson: JSON.stringify({ ok: true }), state: 'completed', errorType: null,
+      durationMs: 0, startedAt: null, completedAt: null, errorMessage: null,
+      turn: { turnIndex: 0, isSubagent: false, agentName: null },
+    }];
+  });
   fakePrisma.skillEvent.findMany.mockResolvedValue([]);
   fakePrisma.skillEvent.findFirst.mockResolvedValue(null);
   fakePrisma.turn.findFirst.mockResolvedValue(null);
@@ -146,5 +161,66 @@ describe('solo 双行 run 级评分端点：framework 消歧', () => {
       store: { get: async () => null, put: async () => {}, list: async () => [], listForBaseline: async () => [], archive: async () => {} } as never,
     });
     expectProxy(card);
+  });
+
+  it('baseline：?framework=opencode-proxy 透传装配——基线度量取捕获行', async () => {
+    const { baseline } = await import('@/lib/observe/run-handlers/scorecard');
+    const res = await baseline(get('opencode-proxy'), `solo:${TASK_ID}`);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { ok: boolean; taskType: string };
+    expect(data.ok).toBe(true);
+    const file = JSON.parse(fs.readFileSync(path.join(process.env.SCORING_BASELINE_DIR!, `${data.taskType}.json`), 'utf-8'));
+    expect(file.context.models).toContain('proxy-model');
+    expect(file.context.models).not.toContain('native-model');
+  });
+
+  it('adjudicate：读槽后按 meta.framework 消歧——槽里是别行卡时按未出卡拒', async () => {
+    const { adjudicate } = await import('@/lib/observe/run-handlers/scorecard');
+    // 槽里放一张原生行现算的卡（meta.framework=opencode）
+    await scorecardStore().put({
+      schemaVersion: SCORECARD_SCHEMA,
+      subject: { kind: 'run', id: `solo:${TASK_ID}` },
+      taskType: 'general',
+      computedAt: new Date().toISOString(),
+      status: 'completed',
+      framework: { totalScore: 0.5, veto: null, coverage: 1, weightsUsed: {}, profile: null },
+      dimensions: [],
+      judgeCost: null,
+      meta: { semanticUsed: false, scorerVersion: SCORER_VERSION, framework: 'opencode' },
+    } as never);
+
+    const post = (fw: string) => adjudicate(
+      new NextRequest(`http://localhost/api${fw ? `?framework=${encodeURIComponent(fw)}` : ''}`, {
+        method: 'POST', body: JSON.stringify({ itemId: 'x', label: 'y', confirmed: 'fine' }),
+      }),
+      { params: Promise.resolve({ runId: `solo:${TASK_ID}` }) },
+    );
+
+    // 捕获行请求 vs 原生行卡 → framework 不符，按未出卡拒
+    const mismatch = await post('opencode-proxy');
+    expect(mismatch.status).toBe(404);
+    expect((await mismatch.json()).error).toContain('还没有评分卡');
+
+    // 原生行请求 vs 原生行卡 → 过了消歧守卫，进到疑似点查找（维度为空 → 找不到）
+    const match = await post('opencode');
+    expect(match.status).toBe(404);
+    expect((await match.json()).error).toContain('卡上找不到该疑似点');
+  });
+
+  it('自定义维度试算（user-definitions/try）：framework 随 body 传到装配', async () => {
+    const { POST } = await import('@/app/api/observe/scoring/user-definitions/try/route');
+    fakePrisma.session.findFirst.mockClear();
+    const res = await POST(new NextRequest('http://localhost/api/observe/scoring/user-definitions/try', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        taskId: TASK_ID,
+        framework: 'opencode-proxy',
+        dimension: { id: 'ran-tests', name: '跑了测试', kind: 'rule', rule: { signal: 'command', filter: 'npm test|vitest', compare: 'exists' } },
+      }),
+    }));
+    expect(res.status).toBe(200);
+    // framework 一路传到 collectForScoring 的 findFirst（裸 taskId 修复后不再走原生优先的缺省消歧）
+    expect(fakePrisma.session.findFirst.mock.calls.some(c => (c[0] as { where?: { framework?: string } })?.where?.framework === 'opencode-proxy')).toBe(true);
   });
 });

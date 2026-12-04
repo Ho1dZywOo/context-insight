@@ -25,6 +25,14 @@ export async function deriveForUi(card: Scorecard, registry: Registry): Promise<
   return deriveItemScores(await applyOverlays(card, registry.defs, registry.profile), registry.defs);
 }
 
+/** solo 双行消歧谓词：请求的 framework 与卡上记的装配 framework 是否相容。
+ *  未消歧（framework 缺省）或存量卡没记 framework（字段上线前现算的）无从判别，
+ *  一律放行维持旧行为。getDerivedScorecard 的缓存命中与 adjudicate 读槽共用——两处
+ *  必须同一判定，否则 solo 双行下会命中别行现算的卡。 */
+export function cardMatchesFramework(meta: Scorecard['meta'] | undefined, framework: string | undefined): boolean {
+  return framework == null || meta?.framework == null || meta.framework === framework;
+}
+
 /** runId → 派生评分卡；run 不存在时 card 为 null */
 export async function getDerivedScorecard(
   runId: string,
@@ -38,7 +46,7 @@ export async function getDerivedScorecard(
   // 与本行不符 = 命中的是别行现算的卡，须按本行重算。存量卡没记 framework（字段
   // 上线前现算的）无从消歧，原样放行，维持旧行为。
   const got = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted'
-    && (opts.framework == null || cached.meta?.framework == null || cached.meta?.framework === opts.framework)
+    && cardMatchesFramework(cached.meta, opts.framework)
     ? { card: cached, reason: null }
     : await runScorecard(runId, opts.prisma, { store, registry, framework: opts.framework });
   return got.card ? { card: await deriveForUi(got.card, registry), reason: got.reason } : got;
