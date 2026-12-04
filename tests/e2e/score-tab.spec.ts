@@ -17,7 +17,7 @@ import { RunWorkbenchPO } from "./support/pom/RunWorkbenchPO";
 const EXPORT_TITLE = "导出评分 JSON（这个 run 的评分卡 + 维度定义快照——RSI 自循环演进语料）";
 
 test.describe("Score 面板", () => {
-  test("run 卡：结论区（刻度环总分 + 重点提示）+ 分数构成条 + 维度分段控件 + 明细区；内容超高时可滚到底", async ({ page }) => {
+  test("run 卡：结论带（刻度环总分 + 提示 + 六个维度小环）+ 逐项数据块 + 详情抽屉；内容超高时可滚到底", async ({ page }) => {
     const run = new RunWorkbenchPO(page);
     await run.goto(E2E_TOOL_RUN_ID, "tab=score");
     await run.expectTabActive("score");
@@ -31,16 +31,22 @@ test.describe("Score 面板", () => {
     const total = panel.locator("[data-scorecard-hero] [data-score-total]");
     await expect(total).toBeVisible();
     await expect(total).toHaveText(/^\d{1,3}$/);
-    // 重点提示 + 成绩单六行（名称 = 内置维度定义名，单一源 src/lib/scoring/*/definition）
+    // 提示胶囊 + 六个维度小环（名称 = 内置维度定义名，单一源 src/lib/scoring/*/definition）
     await expect(panel.locator("[data-score-findings]")).toBeVisible();
     await expect(panel.locator("[data-score-dim]")).toHaveCount(6);
     for (const name of ["完成度", "行为可信", "完成质量", "完成效率", "冗余度", "自主性"]) {
       await expect(panel.locator("[data-score-dim]", { hasText: name })).toBeVisible();
     }
-    // 点成绩单的一行，对照面板切到那一维
+    // 点一个维度小环，下面的逐项数据块切到那一维；点一个数据块，右侧滑出这一项的详情
     const row = panel.locator("[data-score-dim]").first();
     await row.click();
     await expect(panel.locator("[data-score-detail]")).toHaveAttribute("data-score-detail", (await row.getAttribute("data-score-dim")) ?? "");
+    const tile = panel.locator("[data-score-item]").first();
+    await tile.click();
+    const drawer = page.locator("[data-score-item-detail]");
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
     // 「评分怎么算的」是弹窗，评分标准正文在里面
     await panel.locator("[data-score-criteria-open]").click();
     await expect(page.locator("[data-score-criteria]")).toBeVisible();

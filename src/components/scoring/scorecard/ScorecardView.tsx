@@ -8,23 +8,22 @@
 
 'use client';
 
-// 评分卡的版式（只有这一份），铺满面板，左右两栏：
-//   左：结论区（表圈刻度环里的总分和评级 + 最该先看的一句 + 其余重点提示）
-//   右：「分数是怎么丢的」构成条 → 维度分段控件 → 选中那一维的逐项明细（两列）
-// 窄屏时左右两栏上下排列；「评分怎么算的」是居中弹窗。
+// 评分卡的版式（只有这一份），铺满面板，自上而下两段：
+//   结论带（通栏）：表圈刻度环里的总分和评级 · 一句话结论与几条可点的提示 · 六个维度的小环
+//   逐项结果：上面点中那一维的每一项各一个数据块，点了从右侧滑出这一项的详情
+// 「评分怎么算的」是居中弹窗。
 // 骨架不认识评分对象：卡上的数据照实摆，证据往哪跳、评审怎么发起、评分标准公示什么都由调用方传进来。
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangleIcon, LoaderIcon } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import type { Evidence, Scorecard } from '@/lib/scoring/definitions';
-import { ScoreHero, gradeOf } from './ScoreHero';
-import { DimensionSwitcher, rowsOf } from './DimensionSwitcher';
-import { ScoreBreakdown, breakdownSegments } from './ScoreBreakdown';
-import { DimensionPanel } from './DimensionPanel';
-import {
-  TONE_HEX, findingsOf, summarizeDimension, totalFormulaOf, weightedOf, type DimSummary, type Finding,
-} from './score-view';
+import { ScoreHero } from './ScoreHero';
+import { rowsOf, type DimRow } from './DimensionRings';
+import { cn } from '@/lib/utils';
+import { ItemTiles } from './ItemTiles';
+import { ItemDrawer } from './ItemDrawer';
+import { TONE_TEXT, findingsOf, itemLossPoints, summarizeDimension, totalFormulaOf, type DimSummary, type Finding } from './score-view';
 
 export type ScorecardState = 'loading' | 'ok' | 'error';
 
@@ -78,34 +77,31 @@ export function ScorecardView(props: ScorecardViewProps) {
       .sort((a, b) => b.loss - a.loss)[0]?.id;
     return worst ?? card.dimensions[0]?.dimensionId ?? null;
   }, [card, summaries]);
-  // 用户点过的选择、从重点提示跳过来要高亮的子项：按卡记住，换卡即作废
-  const [view, setView] = useState<{ key: string; picked: string | null; focus: { dimId: string; item: string | null } | null } | null>(null);
+  // 用户点过的维度、打开的子项详情：按卡记住，换卡后维度选择作废，详情只要那一项还在就继续开着
+  const [view, setView] = useState<{ key: string; picked: string | null; open: { dimId: string; item: string } | null } | null>(null);
   const cur = view && view.key === cardKey ? view : null;
   const selected = cur?.picked ?? defaultSelected;
-  // 构成条的分段：没有否决、有总分时才画
-  const segments = useMemo(() => {
-    if (!card || card.framework.veto?.triggered || card.framework.totalScore == null) return [];
-    return breakdownSegments(rows, weightedOf(card) ?? 0, card.framework.totalScore);
-  }, [card, rows]);
+  const shownRow: DimRow | null = rows.find(r => r.dim.dimensionId === selected) ?? rows[0] ?? null;
+  const openDim = view?.open ? card?.dimensions.find(d => d.dimensionId === view.open!.dimId) : undefined;
+  const openItem = openDim?.items.find(i => i.itemId === view!.open!.item) ?? null;
+
   function pick(dimId: string) {
-    setView({ key: cardKey, picked: dimId, focus: null });
+    setView({ key: cardKey, picked: dimId, open: view?.open ?? null });
   }
-  const shownRow = rows.find(r => r.dim.dimensionId === selected) ?? rows[0] ?? null;
-  const focus = cur?.focus ?? null;
-  useEffect(() => {
-    if (!focus) return;
-    const t = setTimeout(() => {
-      document.querySelector(`[data-score-detail="${focus.dimId}"] [data-score-item="${focus.item}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 350);
-    return () => clearTimeout(t);
-  }, [focus]);
+  function openDetail(dimId: string, item: string) {
+    setView({ key: cardKey, picked: dimId, open: { dimId, item } });
+  }
+  function closeDetail() {
+    setView({ key: cardKey, picked: selected, open: null });
+  }
 
   const [criteriaOpen, setCriteriaOpen] = useState(false);
 
   function selectFinding(f: Finding) {
     if (f.action === 'review') { props.onRequestReview?.(); return; }
     if (!f.dimId) return;
-    setView({ key: cardKey, picked: f.dimId, focus: { dimId: f.dimId, item: f.itemId } });
+    if (f.itemId) openDetail(f.dimId, f.itemId);
+    else pick(f.dimId);
   }
 
   return (
@@ -153,43 +149,50 @@ export function ScorecardView(props: ScorecardViewProps) {
         )}
         {state === 'ok' && card?.status === 'aborted' && props.aborted}
         {showCard && card && (
-          <div className="grid gap-4 lg:grid-cols-[minmax(340px,2fr)_minmax(0,3fr)]">
-            <div className="lg:sticky lg:top-0 lg:self-start">
-              <ScoreHero
-                card={card} dims={summaries} findings={findings}
-                onOpenCriteria={() => setCriteriaOpen(true)}
-                onFinding={selectFinding}
-                onRequestReview={props.onRequestReview}
-              />
-            </div>
-            <div className="min-w-0 space-y-4">
-              {segments.length > 0 && (
-                <section className="rounded-3xl bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.04)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.08)]">
-                  <h2 className="mb-4 text-sm font-semibold text-foreground">分数是怎么丢的</h2>
-                  <ScoreBreakdown
-                    segments={segments} toneHex={TONE_HEX[gradeOf(card.framework.totalScore, false).tone]}
-                    selected={selected} onSelect={pick}
+          <div className="space-y-6">
+            <ScoreHero
+              card={card} dims={summaries} rows={rows} findings={findings} selected={selected}
+              onPick={pick}
+              onOpenCriteria={() => setCriteriaOpen(true)}
+              onFinding={selectFinding}
+              onRequestReview={props.onRequestReview}
+            />
+            {shownRow && (
+              <section key={shownRow.dim.dimensionId} data-score-detail={shownRow.dim.dimensionId} className="animate-in fade-in slide-in-from-bottom-2 fill-mode-backwards duration-300">
+                <header className="mb-3 flex items-baseline justify-between gap-4 px-1">
+                  <div className="flex min-w-0 items-baseline gap-3">
+                    <h2 className="shrink-0 text-xl font-semibold tracking-tight text-foreground">{shownRow.dim.name}</h2>
+                    <p className="truncate text-sm text-muted-foreground">{shownRow.summary.headline}</p>
+                  </div>
+                  <p className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                    {card.framework.weightsUsed[shownRow.dim.dimensionId] != null && `权重 ${Math.round(card.framework.weightsUsed[shownRow.dim.dimensionId]! * 100)}%`}
+                    {shownRow.loss != null && shownRow.loss >= 0.5 && (
+                      <span className={cn('ml-2 font-semibold', TONE_TEXT[shownRow.summary.tone])}>让总分少 {shownRow.loss.toFixed(1)} 分</span>
+                    )}
+                  </p>
+                </header>
+                {shownRow.dim.items.length > 0 ? (
+                  <ItemTiles
+                    items={shownRow.dim.items}
+                    weight={card.framework.weightsUsed[shownRow.dim.dimensionId]}
+                    coverage={card.framework.coverage ?? 1}
+                    onOpen={item => openDetail(shownRow.dim.dimensionId, item.itemId)}
                   />
-                </section>
-              )}
-              <DimensionSwitcher rows={rows} selected={selected} onSelect={pick} />
-              {shownRow && (
-                <DimensionPanel
-                  dim={shownRow.dim}
-                  summary={shownRow.summary}
-                  weight={card.framework.weightsUsed[shownRow.dim.dimensionId]}
-                  coverage={card.framework.coverage ?? 1}
-                  focusItem={focus && focus.dimId === shownRow.dim.dimensionId ? focus.item : null}
-                  memberLabel={props.memberLabel}
-                  onEvidence={props.onEvidence}
-                  onAdjudicate={props.onAdjudicate}
-                  adjBusy={props.adjBusy}
-                />
-              )}
-            </div>
+                ) : (
+                  <p className="rounded-2xl bg-card px-4 py-6 text-center text-sm text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.04)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.08)]">这一维没有可评的项</p>
+                )}
+              </section>
+            )}
           </div>
         )}
       </div>
+
+      <ItemDrawer
+        item={openItem} dimName={openDim?.name ?? ''} memberLabel={props.memberLabel}
+        loss={openItem && openDim ? itemLossPoints(openItem, card?.framework.weightsUsed[openDim.dimensionId], card?.framework.coverage ?? 1) : null}
+        onEvidence={props.onEvidence} onAdjudicate={props.onAdjudicate} adjBusy={props.adjBusy}
+        onClose={closeDetail}
+      />
 
       <Dialog open={criteriaOpen} onOpenChange={setCriteriaOpen}>
         <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-xl" data-score-criteria>

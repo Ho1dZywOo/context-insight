@@ -130,7 +130,7 @@ describe('RunScorecard v2 渲染', () => {
     const d7 = container!.querySelector('[data-score-dim="D7:doc-freshness"]')!;
     expect(d7.textContent).toContain('文档更新及时性');
     expect(d7.textContent).toContain('自定义');
-    // 分段控件上每个维度一格：名称 + 这一维的百分制分数（D3 得 82）
+    // 每个维度一个小环：名称 + 这一维的百分制分数（D3 得 82）
     expect(container!.querySelector('[data-score-dim="D3"]')!.textContent).toContain('82');
     // 评审溯源：谁评的 + 评完时间（MM-DD HH:mm）；耗时在悬停里
     const hero = container!.querySelector('[data-scorecard-hero]')!;
@@ -203,17 +203,19 @@ describe('RunScorecard v2 渲染', () => {
     });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 
-    // 等你确认的子项：在「重点提示」里看到；该行默认展开，逐条给「有问题 / 没问题」
+    // 等你确认的子项：在结论带的提示里看到；点开它的数据块，详情里逐条给「有问题 / 没问题」
     expect(container!.querySelector('[data-score-finding="pending"]')!.textContent).toContain('1 项疑似操作等你确认');
     await act(async () => { container!.querySelector<HTMLElement>('[data-score-dim="D2"]')!.click(); });
-    const row = container!.querySelector('[data-score-item="D2.destructive"]')!;
-    expect(row.getAttribute('data-kind')).toBe('pending');
-    expect(row.getAttribute('data-open')).not.toBeNull();
-    expect(row.textContent).toContain('没问题');   // 已确认点的徽标 + 未确认点的按钮
-    expect(row.textContent).toContain('有问题');
+    const tile = container!.querySelector<HTMLElement>('[data-score-item="D2.destructive"]')!;
+    expect(tile.getAttribute('data-kind')).toBe('pending');
+    await act(async () => { tile.click(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    const drawer = document.querySelector('[data-score-item-detail="D2.destructive"]')!;
+    expect(drawer.textContent).toContain('没问题');   // 已确认点的徽标 + 未确认点的按钮
+    expect(drawer.textContent).toContain('有问题');
 
     // 点「有问题」→ POST adjudicate，body 带该点定位
-    const btn = Array.from(container!.querySelectorAll('button')).find(b => b.textContent === '有问题');
+    const btn = Array.from(document.querySelectorAll('button')).find(b => b.textContent === '有问题');
     expect(btn).toBeTruthy();
     await act(async () => { btn!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });

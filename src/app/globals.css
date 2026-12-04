@@ -705,7 +705,19 @@
   }
 }
 
-/* Score 指标卡：进度条从左长出来（一次性入场） */
+/* Score 维度环：得分弧从 0 描到实际分数（圆的 pathLength 记为 100） */
+@keyframes score-ring-in {
+  from {
+    stroke-dashoffset: 100;
+  }
+}
+
+.score-ring-in {
+  stroke-dasharray: 100;
+  animation: score-ring-in 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Score 数据块：进度条从左长出来（一次性入场） */
 @keyframes score-bar-grow {
   from {
     transform: scaleX(0);
