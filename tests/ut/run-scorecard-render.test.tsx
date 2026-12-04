@@ -17,6 +17,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { createElement } from 'react';
+import type { ScoreGraph } from '@/lib/run/score-graph';
 import { RunScorecard } from '@/components/scoring/RunScorecard';
 import type { Scorecard, SubItemResult } from '@/lib/scoring';
 import { SCORECARD_SCHEMA } from '@/lib/scoring';
@@ -281,6 +282,90 @@ describe('RunScorecard', () => {
     expect(turnChip.textContent).toContain('第 9 轮');
     expect(memberChip.textContent).toContain('节点 b');
     expect(onEvidence.mock.calls.map(c => [c[0].member, c[0].turnIndex])).toEqual([['ses_main', 9], ['ses_b_e2', null]]);
+  });
+
+  const DAG: ScoreGraph = {
+    nodes: [
+      { key: 'n-a-g0', label: '节点 a', generation: 0, status: 'passed', parentKey: null, sessions: [{ taskId: 'ses_main', role: 'execute' }] },
+      { key: 'n-b-g0', label: '节点 b', generation: 0, status: 'passed', parentKey: null, sessions: [{ taskId: 'ses_b_e2', role: 'verify' }] },
+    ],
+    edges: [{ from: 'n-a-g0', to: 'n-b-g0', generated: false }],
+  };
+
+  it('问题落在哪些节点：run 的 DAG 画成分层的卡片，有证据的会话所属的节点被框出来并标条数，点它打开那一项的详情', async () => {
+    const base = mkCard();
+    payload = {
+      scorecard: {
+        ...base,
+        meta: { semanticUsed: false, scorerVersion: 'v3.0', rootTaskId: 'ses_root' },
+        dimensions: base.dimensions.map(d => d.dimensionId !== 'D1' ? d : {
+          ...d,
+          items: d.items.map(it => it.itemId !== 'D1.verifiedRun' ? it : {
+            ...it,
+            evidence: [
+              { turnIndex: 9, label: 'a', member: 'ses_main' },
+              { turnIndex: 9, label: 'b', member: 'ses_main' },
+              { turnIndex: 20, label: 'c', member: 'ses_b_e2' },
+              { turnIndex: 30, label: '确认没问题', member: 'ses_b_e2', adj: 'fine' as const },
+              { turnIndex: 31, label: '不知道来源', member: 'ses_x' },
+              { turnIndex: 32, label: '发起会话', member: 'ses_root' },
+            ],
+          }),
+        }),
+      },
+      reason: null,
+    };
+    const { container } = await render({ graph: DAG });
+    const top = container.querySelector('[data-run-scorecard]')!;
+    await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+    const dag = top.querySelector<HTMLElement>('[data-score-dag]')!;
+    expect(dag).toBeTruthy();
+    // 发起会话单独一格；两个节点各一格
+    expect([...dag.querySelectorAll('[data-score-node]')].map(n => n.getAttribute('data-score-node'))).toEqual(['root', 'n-a-g0', 'n-b-g0']);
+    expect(dag.textContent).toContain('2 个节点 · 3 个有证据');
+    // 同一会话同一轮的两条证据各算一条；确认没问题的不算；不知道来源的摆不上
+    expect(dag.querySelector('[data-score-node="n-a-g0"]')!.getAttribute('data-problem')).toBe('2');
+    expect(dag.querySelector('[data-score-node="n-b-g0"]')!.getAttribute('data-problem')).toBe('1');
+    expect(dag.querySelector('[data-score-node="root"]')!.getAttribute('data-problem')).toBe('1');
+    expect(dag.querySelector('[data-score-node="root"]')!.textContent).toContain('发起会话');
+    // 图下面按条数从多到少列出有问题的节点，写明是执行还是验收
+    const chips = [...dag.querySelectorAll<HTMLElement>('[data-score-dag-chip]')];
+    expect(chips.map(c => c.getAttribute('data-score-dag-chip'))).toEqual(['n-a-g0', 'root', 'n-b-g0']);
+    expect(chips[0].textContent).toContain('节点 a');
+    expect(chips[0].textContent).toContain('执行');
+    expect(chips[0].textContent).toContain('2 处');
+    expect(chips[1].textContent).toContain('发起会话');
+    expect(chips[2].textContent).toContain('验收');
+    // 点一个被框住的节点 → 打开这个会话证据最多的那一项的详情
+    await act(async () => { dag.querySelector<HTMLElement>('[data-score-node="n-a-g0"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    expect(document.querySelector('[data-score-item-detail="D1.verifiedRun"]')).toBeTruthy();
+    act(() => document.querySelector<HTMLElement>('[data-score-item-close]')!.click());
+  });
+
+  it('宿主不给 DAG 时不画 DAG 图；没有依赖边的节点也各占一张卡片', async () => {
+    const { container } = await render();
+    await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+    expect(container.querySelector('[data-score-dag]')).toBeNull();
+
+    payload = { scorecard: mkCard(), reason: null };
+    const second = document.createElement('div');
+    document.body.appendChild(second);
+    const root2 = createRoot(second);
+    await act(async () => {
+      root2.render(createElement(RunScorecard, {
+        runId: RUN_ID, members: [{ taskId: 'ses_main', displayName: '主控' }],
+        graph: { nodes: [{ ...DAG.nodes[1], sessions: [] }], edges: [] },
+        onEvidence: vi.fn(),
+      }));
+    });
+    await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+    // 这张卡的发起会话是 ses_main：它单独一格，没有证据不被框
+    const cells = [...second.querySelectorAll('[data-score-node]')];
+    expect(cells.map(c => c.getAttribute('data-score-node'))).toEqual(['root', 'n-b-g0']);
+    expect(cells.every(c => !c.hasAttribute('data-problem'))).toBe(true);
+    expect(second.querySelector('[data-score-dag-legend]')).toBeNull();
+    act(() => root2.unmount());
   });
 
   it('不适用（scorecard null）整层不渲染；加载态不闪内容', async () => {

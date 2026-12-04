@@ -18,9 +18,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import type { Evidence, SubItemResult } from '@/lib/scoring';
-import { mainOf } from './ItemTiles';
 import {
-  TONE_SOFT, TONE_TEXT, evidenceMark, formatCount, formatValue, isDefaulted, plainOf, rowKind, scoreOf, toneOf, verdictText,
+  TONE_SOFT, TONE_TEXT, evidenceMark, formatCount, formatValue, isDefaulted, mainOf, plainOf, rowKind, scoreOf, toneOf, verdictText,
 } from './score-view';
 
 const EVIDENCE_SHOWN = 6;

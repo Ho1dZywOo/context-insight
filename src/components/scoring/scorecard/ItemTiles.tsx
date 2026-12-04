@@ -11,28 +11,15 @@
 // 某一维的逐项结果：每一项一个数据块，写名称、这一项的分数（或「待评审」「无法评判」）、
 // 实测值和一条进度条。只放数字和图形，解释性的内容点了在右侧详情面板里看。有问题的项排在前面。
 
+import { useState } from 'react';
 import type { SubItemResult } from '@/lib/scoring';
 import { cn } from '@/lib/utils';
+import { ProblemDag } from './ProblemDag';
+import type { ScoreGraph } from '@/lib/run/score-graph';
 import type { DimRow } from './DimensionRings';
 import {
-  TONE_HEX, TONE_TEXT, formatValue, isDefaulted, rowKind, scoreOf, toneOf, verdictText, itemLossPoints, type Tone,
+  TONE_HEX, TONE_TEXT, formatValue, isDefaulted, rowKind, scoreOf, mainOf, itemLossPoints,
 } from './score-view';
-
-/** 没有分数的几类，数据块中间直接写原因 */
-const KIND_TEXT: Record<ReturnType<typeof rowKind>, string | null> = {
-  scored: null, unreviewed: '待评审', na: '无法评判', pending: '待确认', error: '出错',
-};
-
-/** 数据块中间那个大字：有分数写分数，没有分数写原因或判定 */
-export function mainOf(item: SubItemResult): { text: string; tone: Tone; isScore: boolean } {
-  const kind = rowKind(item);
-  const score = scoreOf(item);
-  if (kind !== 'scored' && KIND_TEXT[kind]) return { text: KIND_TEXT[kind]!, tone: kind === 'na' ? 'none' : kind === 'error' ? 'bad' : 'warn', isScore: false };
-  if (score != null) return { text: String(Math.round(score * 100)), tone: toneOf(score, item.verdict), isScore: true };
-  const v = verdictText(item.verdict);
-  if (v) return { text: v, tone: toneOf(null, item.verdict), isScore: false };
-  return { text: formatValue(item) || '—', tone: 'none', isScore: false };
-}
 
 /** 块的排法：等你确认的、丢分的是一档，合格的其次，没评审的、无法评判的垫底；同档保持卡上的原序 */
 export function orderedItems(items: SubItemResult[]): SubItemResult[] {
@@ -60,8 +47,10 @@ function colsOf(count: number): string {
   }
 }
 
-export function ItemTiles({ items, weight, coverage, onOpen }: {
+export function ItemTiles({ items, weight, coverage, focus, onFocus, onOpen }: {
   items: SubItemResult[];
+  focus: readonly string[];
+  onFocus: (itemIds: readonly string[]) => void;
   /** 这一维在总分里的权重：子项失分按它拆 */
   weight: number | undefined;
   coverage: number;
@@ -70,7 +59,7 @@ export function ItemTiles({ items, weight, coverage, onOpen }: {
   return (
     <div className={cn('grid gap-3', colsOf(items.length))} data-score-dim-items>
       {orderedItems(items).map((item, i) => (
-        <ItemTile key={item.itemId} item={item} loss={itemLossPoints(item, weight, coverage)} index={i} onOpen={onOpen} />
+        <ItemTile key={item.itemId} item={item} loss={itemLossPoints(item, weight, coverage)} index={i} dimmed={focus.length > 0 && !focus.includes(item.itemId)} onFocus={onFocus} onOpen={onOpen} />
       ))}
     </div>
   );
@@ -78,14 +67,20 @@ export function ItemTiles({ items, weight, coverage, onOpen }: {
 
 const CARD_SHADOW = 'shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.04)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.08)]';
 
-/** 一个维度的逐项结果：标题行（维度名、这一维的结论、权重和失分）+ 数据块 */
-export function DimensionSection({ row, weight, coverage, onOpen }: {
+/** 一个维度的逐项结果：标题行（维度名、这一维的结论、权重和失分）+ 数据块 + 问题落在哪些节点 */
+export function DimensionSection({ row, weight, coverage, graph, rootTaskId, onOpen }: {
   row: DimRow;
   weight: number | undefined;
   coverage: number;
+  /** run 的 DAG（「问题落在哪些节点」用）；不给 = 不画 */
+  graph?: ScoreGraph;
+  /** 发起会话的 taskId */
+  rootTaskId?: string | null;
   onOpen: (item: SubItemResult) => void;
 }) {
   const { dim, summary, loss } = row;
+  // 悬停的子项：数据块和 DAG 图里的节点互相呼应
+  const [focus, setFocus] = useState<readonly string[]>([]);
   return (
     <section data-score-detail={dim.dimensionId} className="animate-in fade-in fill-mode-backwards duration-300">
       <header className="mb-3 flex items-baseline justify-between gap-4 px-1">
@@ -103,15 +98,29 @@ export function DimensionSection({ row, weight, coverage, onOpen }: {
         </p>
       </header>
       {dim.items.length > 0 ? (
-        <ItemTiles items={dim.items} weight={weight} coverage={coverage} onOpen={onOpen} />
+        <ItemTiles items={dim.items} weight={weight} coverage={coverage} focus={focus} onFocus={setFocus} onOpen={onOpen} />
       ) : (
         <p className={cn('rounded-2xl bg-card px-4 py-6 text-center text-sm text-muted-foreground', CARD_SHADOW)}>这一维没有可评的项</p>
+      )}
+      {graph && (
+        <ProblemDag
+          graph={graph} rootTaskId={rootTaskId} items={dim.items}
+          focus={focus} onFocus={setFocus} onOpen={onOpen}
+        />
       )}
     </section>
   );
 }
 
-function ItemTile({ item, loss, index, onOpen }: { item: SubItemResult; loss: number | null; index: number; onOpen: (item: SubItemResult) => void }) {
+function ItemTile({ item, loss, index, dimmed, onFocus, onOpen }: {
+  item: SubItemResult;
+  loss: number | null;
+  index: number;
+  /** 有别的子项正被呼应，这一块退到后面 */
+  dimmed: boolean;
+  onFocus: (itemIds: readonly string[]) => void;
+  onOpen: (item: SubItemResult) => void;
+}) {
   const kind = rowKind(item);
   const main = mainOf(item);
   const score = scoreOf(item);
@@ -125,11 +134,16 @@ function ItemTile({ item, loss, index, onOpen }: { item: SubItemResult; loss: nu
       data-score-item={item.itemId}
       data-kind={kind}
       onClick={() => onOpen(item)}
+      onMouseEnter={() => onFocus([item.itemId])}
+      onMouseLeave={() => onFocus([])}
+      onFocus={() => onFocus([item.itemId])}
+      onBlur={() => onFocus([])}
       style={{ animationDelay: `${index * 40}ms` }}
       className={cn(
         'group flex cursor-pointer flex-col rounded-2xl bg-card p-4 text-left transition-all duration-200 animate-in fade-in fill-mode-backwards', CARD_SHADOW,
         'hover:-translate-y-0.5 hover:shadow-[0_10px_28px_rgba(0,0,0,0.08),0_0_0_1px_rgba(0,0,0,0.04)] dark:hover:shadow-[0_10px_28px_rgba(0,0,0,0.45),0_0_0_1px_rgba(255,255,255,0.1)]',
         kind === 'pending' && 'ring-1 ring-amber-500/50',
+        dimmed && 'opacity-40',
       )}
     >
       <span className="flex w-full items-center gap-2">

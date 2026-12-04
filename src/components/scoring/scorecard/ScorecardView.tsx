@@ -21,6 +21,7 @@ import type { Evidence, Scorecard } from '@/lib/scoring/definitions';
 import { ScoreHero } from './ScoreHero';
 import { rowsOf } from './DimensionRings';
 import { DimensionSection } from './ItemTiles';
+import type { ScoreGraph } from '@/lib/run/score-graph';
 import { ItemDrawer } from './ItemDrawer';
 import { findingsOf, itemLossPoints, summarizeDimension, totalFormulaOf, type DimSummary, type Finding } from './score-view';
 
@@ -45,6 +46,10 @@ export interface ScorecardViewProps {
   aborted?: ReactNode;
   /** 证据来源会话 → 显示名 */
   memberLabel?: (taskId: string) => string;
+  /** run 的 DAG（「问题落在哪些节点」用）；不给 = 不画 */
+  graph?: ScoreGraph;
+  /** 发起会话的 taskId：有就和 DAG 第 0 层放在一起 */
+  rootTaskId?: string | null;
   onEvidence?: (e: Evidence) => void;
   onAdjudicate?: (itemId: string, e: Evidence, confirmed: 'problem' | 'fine') => void;
   adjBusy?: boolean;
@@ -153,6 +158,8 @@ export function ScorecardView(props: ScorecardViewProps) {
                 row={shownRow}
                 weight={card.framework.weightsUsed[shownRow.dim.dimensionId]}
                 coverage={card.framework.coverage ?? 1}
+                graph={props.graph}
+                rootTaskId={props.rootTaskId}
                 onOpen={item => openDetail(shownRow.dim.dimensionId, item.itemId)}
               />
             )}

@@ -35,6 +35,7 @@ import { RunWireTab } from "@/components/run/RunWireTab";
 import { RunScoreTab } from "@/components/run/RunScoreTab";
 import { RunReplayTab } from "@/components/run/RunReplayTab";
 import { runMemberRowsOf, type RunMemberRow } from "@/lib/run/member-rows";
+import { scoreGraphOf } from "@/lib/run/score-graph";
 import { normalizeRunIdParam } from "@/lib/run/identity";
 import { prefetchRunOverview } from "@/lib/run/overview-data";
 import { RunDataEpochContext } from "@/lib/run/data-epoch";
@@ -254,6 +255,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
   const mainView = data?.viewModel.views[0] ?? null;
   // 成员维度单点（Overview 成员表 / Turns/Trace 过滤 chips 同源）
   const memberRows = useMemo(() => (data ? runMemberRowsOf(data.viewModel) : []), [data]);
+  const scoreGraph = useMemo(() => scoreGraphOf(data?.viewModel), [data]);
   const selectedNode = selectedKey ? nodesByKey.get(selectedKey) ?? null : null;
 
   // ── 刷新（session 页刷新能力在 run 工作台的对偶，刀J2 后补全）────────────
@@ -689,6 +691,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
             runId={run.runId}
             runName={run.name}
             members={memberRows}
+            graph={scoreGraph}
             member={view.member}
             onMemberChange={m => navigate({ member: m })}
             onOpenTurn={(turnId, member) => navigate({ tab: "turns", turnId, member: member ?? undefined })}

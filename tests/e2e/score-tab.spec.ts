@@ -43,6 +43,8 @@ test.describe("Score 面板", () => {
     const ring = panel.locator("[data-score-dim]").nth(2);
     await ring.click();
     await expect(panel.locator("[data-score-detail]")).toHaveAttribute("data-score-detail", (await ring.getAttribute("data-score-dim")) ?? "");
+    // run 的 DAG 画成分层的卡片，每个节点一张（哪些节点有问题见单测）
+    await expect(panel.locator("[data-score-dag] [data-score-node]").first()).toBeVisible();
     const tile = panel.locator("[data-score-item]").first();
     await tile.click();
     const drawer = page.locator("[data-score-item-detail]");
