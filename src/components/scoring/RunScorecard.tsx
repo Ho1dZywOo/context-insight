@@ -23,7 +23,6 @@ import { useRunDataEpoch } from '@/lib/run/data-epoch';
 import { useRunHostCaps } from '@/lib/run/host-caps';
 import { loadProviderConfig } from '@/lib/ai-provider-config';
 import type { Evidence, Scorecard } from '@/lib/scoring/definitions';
-import type { ScoreGraph } from '@/lib/run/score-graph';
 import { BUILTIN_DIMENSIONS } from '@/lib/scoring/definitions';
 import { ScoringCriteria } from '@/components/scoring/ScoringCriteria';
 import { UserDimensionManager } from '@/components/scoring/UserDimensionManager';
@@ -55,24 +54,12 @@ interface Snapshot {
   card: Scorecard | null;
 }
 
-/** 评分卡认识的会话：名字必有；节点归属、角色和代次有就带上 */
-export interface ScoreMemberRow {
-  taskId: string;
-  displayName: string;
-  nodeId?: string | null;
-  role?: string | null;
-  generation?: number | null;
-  attempt?: number | null;
-}
-
-export function RunScorecard({ runId, members, graph, onEvidence, actions }: {
+export function RunScorecard({ runId, members, onEvidence, actions }: {
   runId: string;
   /** run 的会话清单（证据芯片、逐会话结果用它们的名字） */
-  members: ScoreMemberRow[];
+  members: Array<{ taskId: string; displayName: string }>;
   /** 证据去哪由宿主决定：跳到来源会话的那一轮 */
   onEvidence: (e: Evidence) => void;
-  /** run 的 DAG（「问题落在哪些节点」用）；不给 = 不画 */
-  graph?: ScoreGraph;
   /** 宿主的动作（导出评分 JSON），挂在吸顶工具条尾部 */
   actions?: ReactNode;
 }) {
@@ -245,11 +232,9 @@ export function RunScorecard({ runId, members, graph, onEvidence, actions }: {
     }
   }, [lakeNotes, uploadToLake]);
 
-  // 发起会话 = 用户最初提需求的主控会话（meta.rootTaskId），不属于任何节点
-  const rootTaskId = card?.meta?.rootTaskId;
-
   if (fresh && snap.state === 'none') return null;
 
+  const rootTaskId = card?.meta?.rootTaskId;
   const memberLabel = (taskId: string): string => {
     if (taskId === rootTaskId && members.length > 1) return '发起会话';
     return members.find(m => m.taskId === taskId)?.displayName ?? taskId;
@@ -319,14 +304,15 @@ export function RunScorecard({ runId, members, graph, onEvidence, actions }: {
           </div>
         )}
         memberLabel={memberLabel}
-        graph={graph}
-        rootTaskId={rootTaskId}
         onEvidence={e => onEvidence(e.member ? e : { ...e, member: rootTaskId ?? runId })}
         onAdjudicate={(iid, e, c) => void adjudicate(iid, e, c)}
         adjBusy={adjBusy}
         onRequestReview={() => { if (!locked) void review.start(); }}
         criteria={(
           <>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              规则子项由代码直接算出、可复算；语义子项由「运行评审」激活；基准测试评分按填报折算（未填默认 80）。
+            </p>
             <ScoringCriteria definitions={BUILTIN_DIMENSIONS} formula={formula()} profilesUrl="/api/observe/scoring/profiles" />
           </>
         )}

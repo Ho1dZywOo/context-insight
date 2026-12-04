@@ -8,22 +8,24 @@
 
 'use client';
 
-// 评分卡的版式（只有这一份），铺满面板，自上而下两段：
-//   结论带（通栏）：表圈刻度环里的总分和评级 · 一句话结论与几条可点的提示 · 六个维度的小环
-//   逐项结果：一次只显示点中的那一维，每项一个数据块，点了从右侧滑出这一项的详情；点小环换成那一维；项数少的维度占半宽
-// 「评分怎么算的」是居中弹窗。
+// 评分卡的版式（只有这一份），做成「结论 → 成绩单 → 对照」三栏：
+//   工具条 → 提示 / 评审进度
+//   左：结论区（超大号总分 + 评级 + 折算说明 + 分段进度条）和重点提示
+//   中：成绩单（六个维度按失分排序，每行一条进度条）
+//   右：对照面板（成绩单上扫过 / 点中的那一维的逐项明细）
+// 窄屏时三栏自上而下排成单列；左、中两栏在面板内吸顶。「评分怎么算的」是居中弹窗。
 // 骨架不认识评分对象：卡上的数据照实摆，证据往哪跳、评审怎么发起、评分标准公示什么都由调用方传进来。
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangleIcon, LoaderIcon } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import type { Evidence, Scorecard } from '@/lib/scoring/definitions';
-import { ScoreHero } from './ScoreHero';
-import { rowsOf } from './DimensionRings';
-import { DimensionSection } from './ItemTiles';
-import type { ScoreGraph } from '@/lib/run/score-graph';
-import { ItemDrawer } from './ItemDrawer';
-import { findingsOf, itemLossPoints, summarizeDimension, totalFormulaOf, type DimSummary, type Finding } from './score-view';
+import { ScoreHero, KeyFindings } from './ScoreHero';
+import { DimensionList, rowsOf } from './DimensionList';
+import { DimensionPanel } from './DimensionPanel';
+import {
+  findingsOf, ringSegmentsOf, summarizeDimension, totalFormulaOf, type DimSummary, type Finding,
+} from './score-view';
 
 export type ScorecardState = 'loading' | 'ok' | 'error';
 
@@ -46,10 +48,6 @@ export interface ScorecardViewProps {
   aborted?: ReactNode;
   /** 证据来源会话 → 显示名 */
   memberLabel?: (taskId: string) => string;
-  /** run 的 DAG（「问题落在哪些节点」用）；不给 = 不画 */
-  graph?: ScoreGraph;
-  /** 发起会话的 taskId：有就和 DAG 第 0 层放在一起 */
-  rootTaskId?: string | null;
   onEvidence?: (e: Evidence) => void;
   onAdjudicate?: (itemId: string, e: Evidence, confirmed: 'problem' | 'fine') => void;
   adjBusy?: boolean;
@@ -68,35 +66,45 @@ export function ScorecardView(props: ScorecardViewProps) {
     const cov = card.framework.coverage ?? 1;
     return card.dimensions.map(d => summarizeDimension(d, card.framework.weightsUsed[d.dimensionId], cov));
   }, [card]);
+  const segments = useMemo(() => (card ? ringSegmentsOf(card, summaries) : []), [card, summaries]);
   const rows = useMemo(() => (card ? rowsOf(card, summaries) : []), [card, summaries]);
   const findings = useMemo(() => (card ? findingsOf(card, summaries) : []), [card, summaries]);
+  const cardKey = card ? `${card.subject.id}:${card.computedAt}` : '';
 
-  // 正在看的那一维（小环上高亮，下面显示它的逐项结果）：默认是第一维
-  const [selected, setSelected] = useState<string | null>(null);
-  // 打开的子项详情：只要那一项还在卡上就继续开着
-  const [open, setOpen] = useState<{ dimId: string; item: string } | null>(null);
-  const openDim = open ? card?.dimensions.find(d => d.dimensionId === open.dimId) : undefined;
-  const openItem = openDim?.items.find(i => i.itemId === open?.item) ?? null;
-  const shownRow = rows.find(r => r.dim.dimensionId === selected) ?? rows[0] ?? null;
+  // 固定选中的那一维：默认是最吃亏且能归因的（没有就成绩单第一行）；换了一张卡按新卡重算
+  const defaultSelected = useMemo(() => {
+    if (!card) return null;
+    const worst = summaries
+      .map((sm, i) => ({ id: card.dimensions[i].dimensionId, loss: sm.loss ?? -1, cause: sm.cause }))
+      .filter(x => x.loss >= 0.5 && x.cause)
+      .sort((a, b) => b.loss - a.loss)[0]?.id;
+    return worst ?? card.dimensions[0]?.dimensionId ?? null;
+  }, [card, summaries]);
+  // 用户点过的选择、从重点提示跳过来要高亮的子项：按卡记住，换卡即作废
+  const [view, setView] = useState<{ key: string; picked: string | null; focus: { dimId: string; item: string | null } | null } | null>(null);
+  const cur = view && view.key === cardKey ? view : null;
+  const selected = cur?.picked ?? defaultSelected;
+  // 鼠标扫过成绩单时，对照面板先显示扫过的那一维；移开就回到固定的那一维
+  const [hovered, setHovered] = useState<string | null>(null);
+  const shownId = hovered ?? selected;
+  const shownRow = rows.find(r => r.dim.dimensionId === shownId) ?? rows[0] ?? null;
 
-  function pick(dimId: string) {
-    setSelected(dimId);
-  }
-  function openDetail(dimId: string, item: string) {
-    setSelected(dimId);
-    setOpen({ dimId, item });
-  }
+  const focus = cur?.focus ?? null;
+  useEffect(() => {
+    if (!focus) return;
+    const t = setTimeout(() => {
+      document.querySelector(`[data-score-detail="${focus.dimId}"] [data-score-item="${focus.item}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [focus]);
 
   const [criteriaOpen, setCriteriaOpen] = useState(false);
 
   function selectFinding(f: Finding) {
     if (f.action === 'review') { props.onRequestReview?.(); return; }
     if (!f.dimId) return;
-    if (f.itemId) openDetail(f.dimId, f.itemId);
-    else pick(f.dimId);
-  }
-  function closeDetail() {
-    setOpen(null);
+    setHovered(null);
+    setView({ key: cardKey, picked: f.dimId, focus: { dimId: f.dimId, item: f.itemId } });
   }
 
   return (
@@ -144,42 +152,47 @@ export function ScorecardView(props: ScorecardViewProps) {
         )}
         {state === 'ok' && card?.status === 'aborted' && props.aborted}
         {showCard && card && (
-          <div className="space-y-6">
-            <ScoreHero
-              card={card} dims={summaries} rows={rows} findings={findings} selected={selected ?? rows[0]?.dim.dimensionId ?? null}
-              onPick={pick}
-              onOpenCriteria={() => setCriteriaOpen(true)}
-              onFinding={selectFinding}
-              onRequestReview={props.onRequestReview}
-            />
+          <div className="grid gap-4 xl:grid-cols-[minmax(320px,390px)_minmax(270px,330px)_minmax(0,1fr)]">
+            <div className="space-y-4 xl:sticky xl:top-0 xl:self-start">
+              <ScoreHero card={card} dims={summaries} segments={segments} onOpenCriteria={() => setCriteriaOpen(true)} />
+              <KeyFindings items={findings} onSelect={selectFinding} onRequestReview={props.onRequestReview} />
+            </div>
+            <div className="xl:sticky xl:top-0 xl:self-start">
+              <DimensionList
+                rows={rows}
+                weights={card.framework.weightsUsed}
+                shown={shownId}
+                selected={selected}
+                onHover={setHovered}
+                onSelect={dimId => { setHovered(null); setView({ key: cardKey, picked: dimId, focus: null }); }}
+              />
+            </div>
             {shownRow && (
-              <DimensionSection
-                key={shownRow.dim.dimensionId}
-                row={shownRow}
+              <DimensionPanel
+                dim={shownRow.dim}
+                summary={shownRow.summary}
                 weight={card.framework.weightsUsed[shownRow.dim.dimensionId]}
                 coverage={card.framework.coverage ?? 1}
-                graph={props.graph}
-                rootTaskId={props.rootTaskId}
-                onOpen={item => openDetail(shownRow.dim.dimensionId, item.itemId)}
+                focusItem={focus && focus.dimId === shownRow.dim.dimensionId ? focus.item : null}
+                memberLabel={props.memberLabel}
+                onEvidence={props.onEvidence}
+                onAdjudicate={props.onAdjudicate}
+                adjBusy={props.adjBusy}
               />
             )}
           </div>
         )}
       </div>
 
-      <ItemDrawer
-        item={openItem} dimName={openDim?.name ?? ''} memberLabel={props.memberLabel}
-        loss={openItem && openDim ? itemLossPoints(openItem, card?.framework.weightsUsed[openDim.dimensionId], card?.framework.coverage ?? 1) : null}
-        onEvidence={props.onEvidence} onAdjudicate={props.onAdjudicate} adjBusy={props.adjBusy}
-        onClose={closeDetail}
-      />
-
       <Dialog open={criteriaOpen} onOpenChange={setCriteriaOpen}>
-        <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-xl" data-score-criteria>
+        <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-lg" data-score-criteria>
           <DialogTitle>评分怎么算的</DialogTitle>
           {showCard && card && (
             <div className="space-y-3">
-              <p className="rounded-xl bg-foreground/[0.03] px-3 py-2 font-mono text-xs leading-relaxed text-muted-foreground" data-score-formula-detail>{totalFormulaOf(card)}</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                总分 = 各维度得分 × 权重，加总后乘以覆盖度（没评审的项会拉低覆盖度）。
+              </p>
+              <p className="font-mono text-xs text-muted-foreground" data-score-formula-detail>{totalFormulaOf(card)}</p>
               {props.criteria}
             </div>
           )}

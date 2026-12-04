@@ -194,12 +194,11 @@ describe('run-first 刀I3：能力闸挂载（Wire/Replay/Score + solo Audit）'
     // 只有一层：run 卡直接在面板上，没有总览 / 会话视图之分
     expect(score!.querySelector('[data-run-score-layer="run"]')).toBeTruthy()
     expect(score!.querySelector('[data-run-scorecard]')?.textContent).toContain('84')
-    // DAG 图只用页面上已有的 DAG，面板打开时不需要取任何会话的 turn-digest
+    // 证据芯片点击后才去换轮次 id（按来源会话取 turn-digest），面板打开时不预取
     expect(fetchedUrls.some(u => u.includes('/turn-digest'))).toBe(false)
-    // 证据芯片不占版面：点开「自报完成态」的数据块，右侧详情里才有
-    await act(async () => { score!.querySelector<HTMLElement>('[data-score-item="D1.selfReport"]')!.click() })
-    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-    const chip = [...document.querySelectorAll<HTMLElement>('[data-score-item-detail] [role="button"]')].find(c => c.textContent?.includes('自报：57/57'))!
+    // 子项行默认收起：点开「自报完成态」那一行才出现证据芯片
+    await act(async () => { score!.querySelector<HTMLElement>('[data-score-item="D1.selfReport"] > [role="button"]')!.click() })
+    const chip = [...score!.querySelectorAll<HTMLElement>('[role="button"]')].find(c => c.textContent?.includes('自报：57/57'))!
     expect(chip).toBeTruthy()
     await act(async () => { chip.click() })
     await act(async () => { await new Promise(r => setTimeout(r, 0)) })
@@ -271,9 +270,8 @@ describe('run-first 刀I3：能力闸挂载（Wire/Replay/Score + solo Audit）'
     // 维度色块：卡上的每个维度一块（夹具只有 D1）
     expect(score.querySelectorAll('[data-score-dim]')).toHaveLength(1)
     // 证据属于哪个会话，就取那个会话的 turn-digest
-    await act(async () => { score.querySelector<HTMLElement>('[data-score-item="D1.selfReport"]')!.click() })
-    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-    const chip = [...document.querySelectorAll<HTMLElement>('[data-score-item-detail] [role="button"]')].find(c => c.textContent?.includes('自报：57/57'))!
+    await act(async () => { score.querySelector<HTMLElement>('[data-score-item="D1.selfReport"] > [role="button"]')!.click() })
+    const chip = [...score.querySelectorAll<HTMLElement>('[role="button"]')].find(c => c.textContent?.includes('自报：57/57'))!
     await act(async () => { chip.click() })
     await act(async () => { await new Promise(r => setTimeout(r, 0)) })
     expect(fetchedUrls).toContain(`/api/observe/run/${encodeURIComponent(MULTI_RUN_ID)}/turn-digest?member=${SID}`)

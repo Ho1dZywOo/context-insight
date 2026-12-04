@@ -180,22 +180,6 @@ export function rowKind(item: SubItemResult): RowKind {
 }
 
 /** 这一项让总分少了几分（百分制）：只在能精确拆到子项时给数（有维度内占比的计分子项），按覆盖度折算后算 */
-/** 没有分数的几类：数据块中间直接写原因 */
-const KIND_TEXT: Record<ReturnType<typeof rowKind>, string | null> = {
-  scored: null, unreviewed: '待评审', na: '无法评判', pending: '待确认', error: '出错',
-};
-
-/** 一项的主展示：有分数写分数，没有分数写原因或判定；颜色是这一项的档位（数据块和 DAG 图里的框共用） */
-export function mainOf(item: SubItemResult): { text: string; tone: Tone; isScore: boolean } {
-  const kind = rowKind(item);
-  const score = scoreOf(item);
-  if (kind !== 'scored' && KIND_TEXT[kind]) return { text: KIND_TEXT[kind]!, tone: kind === 'na' ? 'none' : kind === 'error' ? 'bad' : 'warn', isScore: false };
-  if (score != null) return { text: String(Math.round(score * 100)), tone: toneOf(score, item.verdict), isScore: true };
-  const v = verdictText(item.verdict);
-  if (v) return { text: v, tone: toneOf(null, item.verdict), isScore: false };
-  return { text: formatValue(item) || '—', tone: 'none', isScore: false };
-}
-
 export function itemLossPoints(item: SubItemResult, dimWeight: number | undefined, coverage: number): number | null {
   const s = scoreOf(item);
   if (s == null || item.weightInDim == null || !dimWeight) return null;

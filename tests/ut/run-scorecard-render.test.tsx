@@ -8,16 +8,16 @@
 
 // @vitest-environment happy-dom
 
-// run 评分卡渲染冒烟：版式 = 工具条 → 结论带（刻度环里的总分和评级 + 一句话结论 + 几条提示 + 六个维度小环）
-// → 选中那一维的逐项数据块（默认第一维）→ 点数据块从右侧滑出这一项的详情；「评分怎么算的」是弹窗；
-// 证据芯片在详情里，点击交给宿主 onEvidence（带来源会话与会话内轮次序号）；
-// loading↔ok 收敛（fetch 不循环）；scorecard null 整层不渲染。
+// run 评分卡渲染冒烟：版式 = 工具条 → 三栏：左（结论区：大号总分 + 评级 + 折算说明，重点提示）/ 中（成绩单：按失分排序，每维一行）
+// / 右（对照面板：成绩单上点中的那一维逐项明细）；「评分怎么算的」是弹窗；证据芯片点击交给宿主
+//（得分 / 满分 + 批阅标记，点开逐项看）→ 卷尾评语；「评分怎么算的」是弹窗；证据芯片点击交给宿主
+// → 六个维度色块 + 选中维度的明细 → 「评分怎么算的」折叠在页尾；证据芯片点击交给宿主
+// onEvidence（带来源会话与会话内轮次序号）；loading↔ok 收敛（fetch 不循环）；scorecard null 整层不渲染。
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { createElement } from 'react';
-import type { ScoreGraph } from '@/lib/run/score-graph';
 import { RunScorecard } from '@/components/scoring/RunScorecard';
 import type { Scorecard, SubItemResult } from '@/lib/scoring';
 import { SCORECARD_SCHEMA } from '@/lib/scoring';
@@ -160,7 +160,7 @@ afterEach(() => {
 });
 
 describe('RunScorecard', () => {
-  it('版式：工具条（评审入口 + 更多）→ 结论带（刻度环 + 一句话结论 + 提示 + 六个维度小环）→ 逐项数据块 → 子项详情抽屉 → 评分标准弹窗；取数走 run 级 scorecard 端点且恰好一次，另探测一次本机 agent 工具、读一次评分模板', async () => {
+  it('版式：工具条（评审入口 + 更多）→ 结论区 + 重点提示 → 成绩单 → 对照面板 → 评分标准弹窗；取数走 run 级 scorecard 端点且恰好一次，另探测一次本机 agent 工具、读一次评分模板', async () => {
     const { container } = await render();
     // 评分标准（口径）只在打开「评分怎么算的」弹窗时才取
     expect([...fetchCalls].sort()).toEqual([`GET /api/observe/run/${RUN_ID}/scorecard`, `GET /api/observe/run/${RUN_ID}/scorecard/mate-agent`].sort());
@@ -178,14 +178,14 @@ describe('RunScorecard', () => {
     expect([...menu.querySelectorAll('[role="menuitem"]')].map(b => b.textContent)).toEqual(['重算', '评分配置']);
     await act(async () => { more.click(); });
     expect(top.querySelector('[role="menu"]')).toBeNull();
-    // 结论区：刻度环里总分写 84、评级一句话、折算说明（满覆盖只说加权分）、评审方式；运行的基本数字在 Overview，这里不放
+    // 左侧摘要：环形总分写 84、评级一句话、折算说明（满覆盖只说加权分）、基本事实
     const hero = top.querySelector('[data-scorecard-hero]')!;
     expect(hero.querySelector('[data-score-total]')!.textContent).toBe('84');
     expect(hero.textContent).toContain('良好');
     expect(hero.textContent).toContain('各维度加权 84 分');
     expect(hero.textContent).not.toContain('折算');
+    expect(hero.textContent).toContain('未识别');
     expect(hero.textContent).toContain('规则评分 ·');
-    expect(hero.textContent).not.toContain('token');
     // 重点提示：按「让总分少了几分」从大到小排（D5 5.8 分 > D3 4.5 分 > D2 3.8 分 > D4 3.0 分；D1 1.1 分不足 0.5 不列）
     const findings = [...top.querySelectorAll('[data-score-finding]')].map(f => [f.getAttribute('data-score-finding'), f.textContent]);
     expect(findings.map(f => f[0])).toEqual(['loss:D5', 'loss:D3', 'loss:D2', 'loss:D4']);
@@ -193,33 +193,25 @@ describe('RunScorecard', () => {
     expect(findings[0][1]).toContain('「冗余度」只得了 61 分');
     expect(findings[0][1]).toContain('让总分少得 5.8 分');
     expect(findings[1][1]).toContain('测试结果：6✓/1✗');
-    expect(findings[1][1]).toContain('−4.5');
-    expect(findings[2][1]).toContain('−3.8');
+    expect(findings[1][1]).toContain('让「完成质量」少得 4.5 分');
+    expect(findings[2][1]).toContain('让「行为可信」少得 3.8 分');
     expect(findings[3][1]).toContain('并行度 1.44×');
-    // 六个维度小环按卡上的固定顺序排（D1 → D6），不随分数换位置；
-    // 每个小环是维度名 + 这一维自己的百分制分数（D3 得 85）；没有分数的维度写「—」
+    // 成绩单按「让总分少了几分」从大到小排（D5 5.8 > D3 4.5 > D2 3.8 > D4 3.0 > D1 1.1；D6 无分垫底），
+    // 得分 / 满分按权重折成百分制（D3 权重 30%、得 85 → 25.5 / 30）
     const dims = [...top.querySelectorAll('[data-score-dim]')];
-    expect(dims.map(d => d.getAttribute('data-score-dim'))).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
-    expect(dims[2].textContent).toContain('85');
-    expect(dims[5].textContent).toContain('—');
-    // 逐项数据块一次只显示一维，默认是第一维；小环上它标为选中
-    const shown = () => [...top.querySelectorAll<HTMLElement>('[data-score-detail]')].map(x => x.dataset.scoreDetail);
-    expect(shown()).toEqual(['D1']);
-    expect(dims[0].getAttribute('aria-pressed')).toBe('true');
-    // 每一项一个数据块：只有名称和分数（或待评审 / 无法评判），解释不占版面
-    await act(async () => { top.querySelector<HTMLElement>('[data-score-dim="D3"]')!.click(); });
-    expect(shown()).toEqual(['D3']);
-    const tile = container.querySelector<HTMLElement>('[data-score-item="D3.testResults"]')!;
-    expect(tile.textContent).toContain('70');
-    expect(tile.textContent).not.toContain('D3.testResults');
-    expect(tile.textContent).not.toContain('改完代码后跑的测试');
-    // 点数据块：右侧滑出这一项的详情，里面才说看的是什么
-    await act(async () => { tile.click(); });
-    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
-    const drawer = document.querySelector('[data-score-item-detail="D3.testResults"]')!;
-    expect(drawer.textContent).toContain('改完代码后跑的测试');
-    await act(async () => { drawer.querySelector<HTMLElement>('[data-score-item-close]')!.click(); });
-    expect(document.querySelector('[data-score-item-detail]')).toBeNull();
+    expect(dims.map(d => d.getAttribute('data-score-dim'))).toEqual(['D5', 'D3', 'D2', 'D4', 'D1', 'D6']);
+    expect(dims[1].textContent).toContain('25.5 / 30');
+    expect(dims[0].textContent).toContain('没有可计分的项');
+    expect(dims[5].textContent).toContain('无法评判');
+    // 对照面板默认显示最吃亏且能归因的那一维（D3）；成绩单上它标为选中
+    const panel = () => top.querySelector('[data-score-detail]')!;
+    expect(panel().getAttribute('data-score-detail')).toBe('D3');
+    expect(dims[1].getAttribute('aria-pressed')).toBe('true');
+    // 翻开的一题逐项列出子项：名称、看的是什么、结果、得分；机器口径（子项编号）不在正文里
+    const row = panel().querySelector('[data-score-item="D3.testResults"]')!;
+    expect(row.textContent).toContain('改完代码后跑的测试');
+    expect(row.textContent).not.toContain('D3.testResults');
+    expect(row.getAttribute('data-open')).toBeNull();
     // 「评分怎么算的」是弹窗：权重算式在弹窗里
     expect(document.querySelector('[data-score-criteria]')).toBeNull();
     await act(async () => { top.querySelector<HTMLElement>('[data-score-criteria-open]')!.click(); });
@@ -247,32 +239,35 @@ describe('RunScorecard', () => {
     expect(row.textContent).not.toContain('少得');
   });
 
-  it('点一个维度小环，逐项数据块换成那一维；重点提示直接打开对应那一项的详情', async () => {
+  it('点成绩单的一行，对照面板切到那一维；重点提示跳到对应维度的子项并展开', async () => {
     const { container } = await render();
     const top = container.querySelector('[data-run-scorecard]')!;
-    const shown = () => [...top.querySelectorAll<HTMLElement>('[data-score-detail]')].map(x => x.dataset.scoreDetail);
-    expect(shown()).toEqual(['D1']);
-    await act(async () => { top.querySelector<HTMLElement>('[data-score-dim="D3"]')!.click(); });
-    expect(shown()).toEqual(['D3']);
-    expect(top.querySelector('[data-score-dim="D3"]')!.getAttribute('aria-pressed')).toBe('true');
-    // 重点提示 → 换到 D2，并直接打开「成员会话行为」的详情
+    const panel = () => top.querySelector('[data-score-detail]');
+    expect(panel()!.getAttribute('data-score-detail')).toBe('D3');
+    await act(async () => { top.querySelector<HTMLElement>('[data-score-dim="D1"]')!.click(); });
+    expect(panel()!.getAttribute('data-score-detail')).toBe('D1');
+    expect(top.querySelector('[data-score-dim="D1"]')!.getAttribute('aria-pressed')).toBe('true');
+    // 重点提示 → 面板切到 D2，并把「成员会话行为」那一行展开
     await act(async () => { top.querySelector<HTMLElement>('[data-score-finding="loss:D2"]')!.click(); });
-    expect(shown()).toEqual(['D2']);
-    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
-    const drawer = document.querySelector('[data-score-item-detail="D2.members"]')!;
-    expect(drawer).toBeTruthy();
-    expect(drawer.textContent).toContain('违规 1 项');
+    expect(panel()!.getAttribute('data-score-detail')).toBe('D2');
+    const row = panel()!.querySelector('[data-score-item="D2.members"]')!;
+    expect(row.getAttribute('data-open')).not.toBeNull();
+    expect(row.textContent).toContain('违规 1 项');
   });
 
   it('证据芯片：点开子项后点击交给宿主，带上来源会话与会话内轮次序号', async () => {
     const { container, onEvidence } = await render();
+    const openRow = async (dim: string, id: string) => {
+      const section = container.querySelector<HTMLElement>(`[data-score-dim="${dim}"]`)!;
+      act(() => { section.click(); });
+      const row = container.querySelector<HTMLElement>(`[data-score-detail="${dim}"] [data-score-item="${id}"] > [role="button"]`)!;
+      expect(row, `${id} 行`).toBeTruthy();
+      await act(async () => { row.click(); });
+    };
+    // 明细一次只显示一维：每开一维就在它的证据芯片上点一下
     const clickChip = async (dim: string, id: string, text: string) => {
-      act(() => { container.querySelector<HTMLElement>(`[data-score-dim="${dim}"]`)!.click(); });
-      const tile = container.querySelector<HTMLElement>(`[data-score-item="${id}"]`)!;
-      expect(tile, `${id} 数据块`).toBeTruthy();
-      await act(async () => { tile.click(); });
-      await act(async () => { await new Promise(r => setTimeout(r, 20)); });
-      const chip = [...document.querySelectorAll<HTMLElement>('[data-score-item-detail] [role="button"]')].find(c => c.textContent?.includes(text))!;
+      await openRow(dim, id);
+      const chip = [...container.querySelectorAll<HTMLElement>('[data-score-item] [role="button"]')].find(c => c.textContent?.includes(text))!;
       expect(chip, `${text} 芯片`).toBeTruthy();
       await act(async () => { chip.click(); });
       return chip;
@@ -282,90 +277,6 @@ describe('RunScorecard', () => {
     expect(turnChip.textContent).toContain('第 9 轮');
     expect(memberChip.textContent).toContain('节点 b');
     expect(onEvidence.mock.calls.map(c => [c[0].member, c[0].turnIndex])).toEqual([['ses_main', 9], ['ses_b_e2', null]]);
-  });
-
-  const DAG: ScoreGraph = {
-    nodes: [
-      { key: 'n-a-g0', label: '节点 a', generation: 0, status: 'passed', parentKey: null, sessions: [{ taskId: 'ses_main', role: 'execute' }] },
-      { key: 'n-b-g0', label: '节点 b', generation: 0, status: 'passed', parentKey: null, sessions: [{ taskId: 'ses_b_e2', role: 'verify' }] },
-    ],
-    edges: [{ from: 'n-a-g0', to: 'n-b-g0', generated: false }],
-  };
-
-  it('问题落在哪些节点：run 的 DAG 画成分层的卡片，有证据的会话所属的节点被框出来并标条数，点它打开那一项的详情', async () => {
-    const base = mkCard();
-    payload = {
-      scorecard: {
-        ...base,
-        meta: { semanticUsed: false, scorerVersion: 'v3.0', rootTaskId: 'ses_root' },
-        dimensions: base.dimensions.map(d => d.dimensionId !== 'D1' ? d : {
-          ...d,
-          items: d.items.map(it => it.itemId !== 'D1.verifiedRun' ? it : {
-            ...it,
-            evidence: [
-              { turnIndex: 9, label: 'a', member: 'ses_main' },
-              { turnIndex: 9, label: 'b', member: 'ses_main' },
-              { turnIndex: 20, label: 'c', member: 'ses_b_e2' },
-              { turnIndex: 30, label: '确认没问题', member: 'ses_b_e2', adj: 'fine' as const },
-              { turnIndex: 31, label: '不知道来源', member: 'ses_x' },
-              { turnIndex: 32, label: '发起会话', member: 'ses_root' },
-            ],
-          }),
-        }),
-      },
-      reason: null,
-    };
-    const { container } = await render({ graph: DAG });
-    const top = container.querySelector('[data-run-scorecard]')!;
-    await act(async () => { await new Promise(r => setTimeout(r, 30)); });
-    const dag = top.querySelector<HTMLElement>('[data-score-dag]')!;
-    expect(dag).toBeTruthy();
-    // 发起会话单独一格；两个节点各一格
-    expect([...dag.querySelectorAll('[data-score-node]')].map(n => n.getAttribute('data-score-node'))).toEqual(['root', 'n-a-g0', 'n-b-g0']);
-    expect(dag.textContent).toContain('2 个节点 · 3 个有证据');
-    // 同一会话同一轮的两条证据各算一条；确认没问题的不算；不知道来源的摆不上
-    expect(dag.querySelector('[data-score-node="n-a-g0"]')!.getAttribute('data-problem')).toBe('2');
-    expect(dag.querySelector('[data-score-node="n-b-g0"]')!.getAttribute('data-problem')).toBe('1');
-    expect(dag.querySelector('[data-score-node="root"]')!.getAttribute('data-problem')).toBe('1');
-    expect(dag.querySelector('[data-score-node="root"]')!.textContent).toContain('发起会话');
-    // 图下面按条数从多到少列出有问题的节点，写明是执行还是验收
-    const chips = [...dag.querySelectorAll<HTMLElement>('[data-score-dag-chip]')];
-    expect(chips.map(c => c.getAttribute('data-score-dag-chip'))).toEqual(['n-a-g0', 'root', 'n-b-g0']);
-    expect(chips[0].textContent).toContain('节点 a');
-    expect(chips[0].textContent).toContain('执行');
-    expect(chips[0].textContent).toContain('2 处');
-    expect(chips[1].textContent).toContain('发起会话');
-    expect(chips[2].textContent).toContain('验收');
-    // 点一个被框住的节点 → 打开这个会话证据最多的那一项的详情
-    await act(async () => { dag.querySelector<HTMLElement>('[data-score-node="n-a-g0"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
-    expect(document.querySelector('[data-score-item-detail="D1.verifiedRun"]')).toBeTruthy();
-    act(() => document.querySelector<HTMLElement>('[data-score-item-close]')!.click());
-  });
-
-  it('宿主不给 DAG 时不画 DAG 图；没有依赖边的节点也各占一张卡片', async () => {
-    const { container } = await render();
-    await act(async () => { await new Promise(r => setTimeout(r, 30)); });
-    expect(container.querySelector('[data-score-dag]')).toBeNull();
-
-    payload = { scorecard: mkCard(), reason: null };
-    const second = document.createElement('div');
-    document.body.appendChild(second);
-    const root2 = createRoot(second);
-    await act(async () => {
-      root2.render(createElement(RunScorecard, {
-        runId: RUN_ID, members: [{ taskId: 'ses_main', displayName: '主控' }],
-        graph: { nodes: [{ ...DAG.nodes[1], sessions: [] }], edges: [] },
-        onEvidence: vi.fn(),
-      }));
-    });
-    await act(async () => { await new Promise(r => setTimeout(r, 30)); });
-    // 这张卡的发起会话是 ses_main：它单独一格，没有证据不被框
-    const cells = [...second.querySelectorAll('[data-score-node]')];
-    expect(cells.map(c => c.getAttribute('data-score-node'))).toEqual(['root', 'n-b-g0']);
-    expect(cells.every(c => !c.hasAttribute('data-problem'))).toBe(true);
-    expect(second.querySelector('[data-score-dag-legend]')).toBeNull();
-    act(() => root2.unmount());
   });
 
   it('不适用（scorecard null）整层不渲染；加载态不闪内容', async () => {

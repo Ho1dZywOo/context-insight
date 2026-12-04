@@ -12,7 +12,7 @@
 // 导出评分 JSON（issue #116，RSI 自循环演进语料）：这个 run 的评分卡 + 维度定义快照，
 // 页面按钮与 score-export 端点同款载荷。
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileJsonIcon, Loader2Icon } from "lucide-react";
 import { ScrollFade } from "@/components/ui/scroll-fade";
 import { toast } from "sonner";
@@ -24,7 +24,6 @@ import { runMemberUrlFor } from "@/lib/observe/member-url";
 import { isSoloRunId, soloTaskIdOf } from "@/lib/run/identity";
 import { useRunDataEpoch } from "@/lib/run/data-epoch";
 import type { RunMemberRow } from "@/lib/run/member-rows";
-import type { ScoreGraph } from "@/lib/run/score-graph";
 import { buildMainAgentTurnMap, type TurnDigest } from "@/lib/shared/turn-digest";
 import type { Evidence } from "@/lib/scoring";
 
@@ -33,36 +32,22 @@ export interface RunScoreTabProps {
   /** run 显示名（bundle 导出文件名用；solo 用成员 taskId） */
   runName?: string | null;
   members: RunMemberRow[];
-  /** run 的 DAG（评分卡「问题落在哪些节点」用） */
-  graph?: ScoreGraph;
   member: string | null;
   onMemberChange: (member: string | null) => void;
   /** 打开某个会话的某一轮（member 缺省 = 当前选中的会话） */
   onOpenTurn: (turnId: string, member?: string) => void;
 }
 
-export function RunScoreTab({ runId, runName, members, graph, onMemberChange, onOpenTurn }: RunScoreTabProps) {
+export function RunScoreTab({ runId, runName, members, onMemberChange, onOpenTurn }: RunScoreTabProps) {
   const dataEpoch = useRunDataEpoch();
   const [exporting, setExporting] = useState(false);
-  /** 各会话的轮次清单（按数据纪元取，取不到只损失跳转） */
-  const digests = useRef(new Map<string, Promise<TurnDigest | null>>());
+  /** 各会话的 轮次序号 → turnId 映射（按数据纪元取，取不到只损失跳转） */
+  const turnMaps = useRef(new Map<string, Map<number, string>>());
 
   useEffect(() => {
-    digests.current.clear();
+    turnMaps.current.clear();
   }, [dataEpoch]);
 
-  const digestOf = useCallback((taskId: string): Promise<TurnDigest | null> => {
-    let pending = digests.current.get(taskId);
-    if (!pending) {
-      pending = fetch(runMemberUrlFor(runId, taskId)("turn-digest"))
-        .then(async res => (res.ok ? (await res.json()) as TurnDigest | null : null))
-        .catch(() => null);
-      digests.current.set(taskId, pending);
-    }
-    return pending;
-  }, [runId]);
-
-  /** 一个会话的主 agent 轮数和开始时间：子代理的轮次有自己的局部序号，和证据用的序号不在一套 */
   async function openEvidence(e: Evidence) {
     const taskId = e.member ?? members[0]?.taskId;
     if (!taskId) return;
@@ -70,8 +55,18 @@ export function RunScoreTab({ runId, runName, members, graph, onMemberChange, on
       onMemberChange(taskId);
       return;
     }
-    const digest = await digestOf(taskId);
-    const turnId = digest && Array.isArray(digest.turns) ? buildMainAgentTurnMap(digest.turns).get(e.turnIndex) : undefined;
+    let map = turnMaps.current.get(taskId);
+    if (!map) {
+      try {
+        const res = await fetch(runMemberUrlFor(runId, taskId)("turn-digest"));
+        const digest = res.ok ? (await res.json()) as TurnDigest | null : null;
+        map = buildMainAgentTurnMap(digest?.turns ?? []);
+      } catch {
+        map = new Map();
+      }
+      turnMaps.current.set(taskId, map);
+    }
+    const turnId = map.get(e.turnIndex);
     if (turnId) onOpenTurn(turnId, taskId);
     else onMemberChange(taskId);
   }
@@ -119,7 +114,7 @@ export function RunScoreTab({ runId, runName, members, graph, onMemberChange, on
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-muted/30" data-run-score-layer="run">
       <ScrollFade className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-2">
-        <RunScorecard runId={runId} members={members} graph={graph} onEvidence={e => void openEvidence(e)} actions={exportButton} />
+        <RunScorecard runId={runId} members={members} onEvidence={e => void openEvidence(e)} actions={exportButton} />
       </ScrollFade>
     </div>
   );
