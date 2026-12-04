@@ -9,7 +9,7 @@
 'use client';
 
 // 六个维度各一个小环：环上的弧是这一维的分数，环心写分数，下面是名称和这一维让总分少了几分。
-// 顺序固定。点哪个环，页面就滚到哪个维度的逐项结果，同时高亮这一维的标题。
+// 顺序固定。点哪个环，下面就换成哪个维度的逐项结果。
 
 import type { DimensionResult, Scorecard } from '@/lib/scoring';
 import { cn } from '@/lib/utils';

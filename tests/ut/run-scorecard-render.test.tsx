@@ -9,7 +9,7 @@
 // @vitest-environment happy-dom
 
 // run 评分卡渲染冒烟：版式 = 工具条 → 结论带（刻度环里的总分和评级 + 一句话结论 + 几条提示 + 六个维度小环）
-// → 选中那一维的逐项数据块 → 点数据块从右侧滑出这一项的详情；「评分怎么算的」是弹窗；
+// → 选中那一维的逐项数据块（默认第一维）→ 点数据块从右侧滑出这一项的详情；「评分怎么算的」是弹窗；
 // 证据芯片在详情里，点击交给宿主 onEvidence（带来源会话与会话内轮次序号）；
 // loading↔ok 收敛（fetch 不循环）；scorecard null 整层不渲染。
 
@@ -201,13 +201,14 @@ describe('RunScorecard', () => {
     expect(dims.map(d => d.getAttribute('data-score-dim'))).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
     expect(dims[2].textContent).toContain('85');
     expect(dims[5].textContent).toContain('—');
-    // 逐项数据块六个维度全部铺开，顺序同上；页面上没有滚动容器时第一维算作当前读到的
-    const sections = () => [...top.querySelectorAll<HTMLElement>('[data-score-detail]')];
-    expect(sections().map(x => x.dataset.scoreDetail)).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
-    expect(sections().filter(x => x.hasAttribute('data-score-active')).map(x => x.dataset.scoreDetail)).toEqual(['D1']);
+    // 逐项数据块一次只显示一维，默认是第一维；小环上它标为选中
+    const shown = () => [...top.querySelectorAll<HTMLElement>('[data-score-detail]')].map(x => x.dataset.scoreDetail);
+    expect(shown()).toEqual(['D1']);
     expect(dims[0].getAttribute('aria-pressed')).toBe('true');
     // 每一项一个数据块：只有名称和分数（或待评审 / 无法评判），解释不占版面
-    const tile = top.querySelector<HTMLElement>('[data-score-item="D3.testResults"]')!;
+    await act(async () => { top.querySelector<HTMLElement>('[data-score-dim="D3"]')!.click(); });
+    expect(shown()).toEqual(['D3']);
+    const tile = container.querySelector<HTMLElement>('[data-score-item="D3.testResults"]')!;
     expect(tile.textContent).toContain('70');
     expect(tile.textContent).not.toContain('D3.testResults');
     expect(tile.textContent).not.toContain('改完代码后跑的测试');
@@ -245,17 +246,17 @@ describe('RunScorecard', () => {
     expect(row.textContent).not.toContain('少得');
   });
 
-  it('点一个维度小环，这一维标为当前读到的那一维；重点提示直接打开对应那一项的详情', async () => {
+  it('点一个维度小环，逐项数据块换成那一维；重点提示直接打开对应那一项的详情', async () => {
     const { container } = await render();
     const top = container.querySelector('[data-run-scorecard]')!;
-    const sections = () => [...top.querySelectorAll<HTMLElement>('[data-score-detail]')];
-    const active = () => sections().filter(x => x.hasAttribute('data-score-active')).map(x => x.dataset.scoreDetail);
-    await act(async () => { top.querySelector<HTMLElement>('[data-score-dim="D1"]')!.click(); });
-    expect(active()).toEqual(['D1']);
-    expect(top.querySelector('[data-score-dim="D1"]')!.getAttribute('aria-pressed')).toBe('true');
-    // 重点提示 → 直接打开「成员会话行为」的详情，同时 D2 标为当前
+    const shown = () => [...top.querySelectorAll<HTMLElement>('[data-score-detail]')].map(x => x.dataset.scoreDetail);
+    expect(shown()).toEqual(['D1']);
+    await act(async () => { top.querySelector<HTMLElement>('[data-score-dim="D3"]')!.click(); });
+    expect(shown()).toEqual(['D3']);
+    expect(top.querySelector('[data-score-dim="D3"]')!.getAttribute('aria-pressed')).toBe('true');
+    // 重点提示 → 换到 D2，并直接打开「成员会话行为」的详情
     await act(async () => { top.querySelector<HTMLElement>('[data-score-finding="loss:D2"]')!.click(); });
-    expect(active()).toEqual(['D2']);
+    expect(shown()).toEqual(['D2']);
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
     const drawer = document.querySelector('[data-score-item-detail="D2.members"]')!;
     expect(drawer).toBeTruthy();
@@ -264,7 +265,8 @@ describe('RunScorecard', () => {
 
   it('证据芯片：点开子项后点击交给宿主，带上来源会话与会话内轮次序号', async () => {
     const { container, onEvidence } = await render();
-    const clickChip = async (_dim: string, id: string, text: string) => {
+    const clickChip = async (dim: string, id: string, text: string) => {
+      act(() => { container.querySelector<HTMLElement>(`[data-score-dim="${dim}"]`)!.click(); });
       const tile = container.querySelector<HTMLElement>(`[data-score-item="${id}"]`)!;
       expect(tile, `${id} 数据块`).toBeTruthy();
       await act(async () => { tile.click(); });

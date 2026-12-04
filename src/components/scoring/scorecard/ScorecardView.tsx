@@ -10,11 +10,11 @@
 
 // 评分卡的版式（只有这一份），铺满面板，自上而下两段：
 //   结论带（通栏）：表圈刻度环里的总分和评级 · 一句话结论与几条可点的提示 · 六个维度的小环
-//   逐项结果：六个维度各一段、全部铺开（项数不超过 3 的并排），每项一个数据块，点了从右侧滑出这一项的详情；点小环滚到对应的那一维
+//   逐项结果：一次只显示点中的那一维，每项一个数据块，点了从右侧滑出这一项的详情；点小环换成那一维；项数少的维度占半宽
 // 「评分怎么算的」是居中弹窗。
 // 骨架不认识评分对象：卡上的数据照实摆，证据往哪跳、评审怎么发起、评分标准公示什么都由调用方传进来。
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangleIcon, LoaderIcon } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import type { Evidence, Scorecard } from '@/lib/scoring/definitions';
@@ -66,64 +66,21 @@ export function ScorecardView(props: ScorecardViewProps) {
   const rows = useMemo(() => (card ? rowsOf(card, summaries) : []), [card, summaries]);
   const findings = useMemo(() => (card ? findingsOf(card, summaries) : []), [card, summaries]);
 
-  // 点中的那一维（小环上高亮，页面滚过去）；页面滚动时跟着当前读到的那一维走
+  // 正在看的那一维（小环上高亮，下面显示它的逐项结果）：默认是第一维
   const [selected, setSelected] = useState<string | null>(null);
   // 打开的子项详情：只要那一项还在卡上就继续开着
   const [open, setOpen] = useState<{ dimId: string; item: string } | null>(null);
   const openDim = open ? card?.dimensions.find(d => d.dimensionId === open.dimId) : undefined;
   const openItem = openDim?.items.find(i => i.itemId === open?.item) ?? null;
-  const listRef = useRef<HTMLDivElement>(null);
-  // 还没点过、也没滚动过时，第一维算作当前读到的
-  const current = selected ?? rows[0]?.dim.dimensionId ?? null;
-
-  function sectionOf(dimId: string) {
-    return listRef.current?.querySelector<HTMLElement>(`[data-score-detail="${CSS.escape(dimId)}"]`) ?? null;
-  }
+  const shownRow = rows.find(r => r.dim.dimensionId === selected) ?? rows[0] ?? null;
 
   function pick(dimId: string) {
     setSelected(dimId);
-    const el = sectionOf(dimId);
-    const scroller = listRef.current?.closest<HTMLElement>('.overflow-y-auto');
-    if (!el || !scroller) return;
-    scroller.scrollTo({
-      top: scroller.scrollTop + el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12,
-      behavior: 'smooth',
-    });
   }
   function openDetail(dimId: string, item: string) {
     setSelected(dimId);
     setOpen({ dimId, item });
   }
-
-  // 滚动时把小环的高亮换到现在读到的那一维
-  useEffect(() => {
-    const list = listRef.current;
-    const scroller = list?.closest<HTMLElement>('.overflow-y-auto');
-    if (!list || !scroller) return;
-    const sync = () => {
-      const sections = Array.from(list.querySelectorAll<HTMLElement>('[data-score-detail]'));
-      if (sections.length === 0) return;
-      const line = scroller.getBoundingClientRect().top + 140;
-      let current = sections[0].dataset.scoreDetail ?? null;
-      for (const sec of sections) {
-        if (sec.getBoundingClientRect().top <= line) current = sec.dataset.scoreDetail ?? current;
-      }
-      setSelected(current);
-    };
-    const first = requestAnimationFrame(sync);
-    scroller.addEventListener('scroll', sync, { passive: true });
-    return () => {
-      cancelAnimationFrame(first);
-      scroller.removeEventListener('scroll', sync);
-    };
-  }, [showCard]);
-
-  // 哪些维度并排：项数不超过 3 的占半宽；半宽的个数是单数时，最后一个改占整行，右边不留空
-  const halves = useMemo(() => {
-    const halfIdx = rows.map((r, i) => (r.dim.items.length <= 3 ? i : -1)).filter(i => i >= 0);
-    const last = halfIdx.length % 2 === 1 ? halfIdx[halfIdx.length - 1] : -1;
-    return new Set(halfIdx.filter(i => i !== last));
-  }, [rows]);
 
   const [criteriaOpen, setCriteriaOpen] = useState(false);
 
@@ -184,28 +141,21 @@ export function ScorecardView(props: ScorecardViewProps) {
         {showCard && card && (
           <div className="space-y-6">
             <ScoreHero
-              card={card} dims={summaries} rows={rows} findings={findings} selected={current}
+              card={card} dims={summaries} rows={rows} findings={findings} selected={selected ?? rows[0]?.dim.dimensionId ?? null}
               onPick={pick}
               onOpenCriteria={() => setCriteriaOpen(true)}
               onFinding={selectFinding}
               onRequestReview={props.onRequestReview}
             />
-            <div ref={listRef} className="grid grid-cols-12 gap-x-3 gap-y-8" data-score-sections>
-              {rows.map(row => {
-                const dimId = row.dim.dimensionId;
-                return (
-                  <DimensionSection
-                    key={dimId}
-                    row={row}
-                    active={current === dimId}
-                    half={halves.has(rows.indexOf(row))}
-                    weight={card.framework.weightsUsed[dimId]}
-                    coverage={card.framework.coverage ?? 1}
-                    onOpen={item => openDetail(dimId, item.itemId)}
-                  />
-                );
-              })}
-            </div>
+            {shownRow && (
+              <DimensionSection
+                key={shownRow.dim.dimensionId}
+                row={shownRow}
+                weight={card.framework.weightsUsed[shownRow.dim.dimensionId]}
+                coverage={card.framework.coverage ?? 1}
+                onOpen={item => openDetail(shownRow.dim.dimensionId, item.itemId)}
+              />
+            )}
           </div>
         )}
       </div>

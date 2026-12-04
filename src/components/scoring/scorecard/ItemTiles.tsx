@@ -8,7 +8,7 @@
 
 'use client';
 
-// 各维度的逐项结果：每个维度一段，每一项一个数据块，写名称、这一项的分数（或「待评审」「无法评判」）、
+// 某一维的逐项结果：每一项一个数据块，写名称、这一项的分数（或「待评审」「无法评判」）、
 // 实测值和一条进度条。只放数字和图形，解释性的内容点了在右侧详情面板里看。有问题的项排在前面。
 
 import type { SubItemResult } from '@/lib/scoring';
@@ -47,27 +47,28 @@ export function orderedItems(items: SubItemResult[]): SubItemResult[] {
   return items.map((item, i) => ({ item, i, r: rank(item) })).sort((a, b) => a.r - b.r || a.i - b.i).map(x => x.item);
 }
 
-/** 一段数据块有几列：按项数定，一行刚好放完，右边不留空；窄屏先收成 2–3 列 */
-const COLS = ['grid-cols-1', 'grid-cols-2', 'grid-cols-3', 'grid-cols-4', 'grid-cols-5', 'grid-cols-6'];
-function colsOf(count: number, half: boolean): string {
-  if (half) return count <= 2 ? COLS[2] : 'grid-cols-2 sm:grid-cols-3';
-  if (count <= 4) return `grid-cols-2 sm:${COLS[Math.max(count, 2)]}`;
-  if (count === 5) return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
-  if (count === 6) return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6';
-  return 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-4';
+/** 这一段数据块有几列：按项数定，尽量一行放完或行行对齐，右边少留空；窄屏先收成 2 列 */
+function colsOf(count: number): string {
+  switch (count) {
+    case 1: return 'grid-cols-1';
+    case 2: return 'grid-cols-2';
+    case 3: return 'grid-cols-2 sm:grid-cols-3';
+    case 4: return 'grid-cols-2 sm:grid-cols-4';
+    case 5: return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
+    case 6: return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6';
+    default: return 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-4';
+  }
 }
 
-export function ItemTiles({ items, half, weight, coverage, onOpen }: {
+export function ItemTiles({ items, weight, coverage, onOpen }: {
   items: SubItemResult[];
-  /** 这一维是否与其他维度并排（半宽；项数不超过 3 的才是） */
-  half: boolean;
   /** 这一维在总分里的权重：子项失分按它拆 */
   weight: number | undefined;
   coverage: number;
   onOpen: (item: SubItemResult) => void;
 }) {
   return (
-    <div className={cn('grid gap-3', colsOf(items.length, half))} data-score-dim-items>
+    <div className={cn('grid gap-3', colsOf(items.length))} data-score-dim-items>
       {orderedItems(items).map((item, i) => (
         <ItemTile key={item.itemId} item={item} loss={itemLossPoints(item, weight, coverage)} index={i} onOpen={onOpen} />
       ))}
@@ -78,27 +79,18 @@ export function ItemTiles({ items, half, weight, coverage, onOpen }: {
 const CARD_SHADOW = 'shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.04)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.08)]';
 
 /** 一个维度的逐项结果：标题行（维度名、这一维的结论、权重和失分）+ 数据块 */
-export function DimensionSection({ row, active, half, weight, coverage, onOpen, sectionRef }: {
+export function DimensionSection({ row, weight, coverage, onOpen }: {
   row: DimRow;
-  /** 是否是点中的那一维（小环上高亮的那一个） */
-  active: boolean;
-  half: boolean;
   weight: number | undefined;
   coverage: number;
   onOpen: (item: SubItemResult) => void;
-  sectionRef?: (el: HTMLElement | null) => void;
 }) {
   const { dim, summary, loss } = row;
   return (
-    <section
-      ref={sectionRef}
-      data-score-detail={dim.dimensionId}
-      data-score-active={active ? '' : undefined}
-      className={cn('animate-in fade-in fill-mode-backwards duration-500', half ? 'md:col-span-6' : 'md:col-span-12')}
-    >
+    <section data-score-detail={dim.dimensionId} className="animate-in fade-in fill-mode-backwards duration-300">
       <header className="mb-3 flex items-baseline justify-between gap-4 px-1">
         <div className="flex min-w-0 items-baseline gap-3">
-          <h2 className={cn('shrink-0 text-xl font-semibold tracking-tight transition-colors duration-300', active ? TONE_TEXT[summary.tone] : 'text-foreground')}>
+          <h2 className="shrink-0 text-xl font-semibold tracking-tight text-foreground">
             {dim.name}
           </h2>
           <p className="truncate text-sm text-muted-foreground">{summary.headline}</p>
@@ -111,7 +103,7 @@ export function DimensionSection({ row, active, half, weight, coverage, onOpen, 
         </p>
       </header>
       {dim.items.length > 0 ? (
-        <ItemTiles items={dim.items} half={half} weight={weight} coverage={coverage} onOpen={onOpen} />
+        <ItemTiles items={dim.items} weight={weight} coverage={coverage} onOpen={onOpen} />
       ) : (
         <p className={cn('rounded-2xl bg-card px-4 py-6 text-center text-sm text-muted-foreground', CARD_SHADOW)}>这一维没有可评的项</p>
       )}
