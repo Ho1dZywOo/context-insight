@@ -18,7 +18,7 @@ import type { Scorecard } from '@/lib/scoring/definitions';
 import { cn } from '@/lib/utils';
 import { ScoreTickRing } from './ScoreTickRing';
 import {
-  TONE_HEX, TONE_TEXT, fmtLoss, itemCountsOf, reviewLine, weightedOf, type DimSummary, type Finding, type RingSegment, type Tone,
+  TONE_HEX, TONE_TEXT, fmtLoss, itemCountsOf, reviewLine, ruleRefreshLine, weightedOf, type DimSummary, type Finding, type RingSegment, type Tone,
 } from './score-view';
 
 export function toneOfTotal(total: number | null, vetoed: boolean): Tone {
@@ -128,6 +128,7 @@ export function ScoreHero({ card, dims, segments, onOpenCriteria }: {
           )}
           <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <span title={card.review?.durationMs != null ? `评审耗时 ${Math.round(card.review.durationMs / 1000)} 秒` : undefined}>{reviewLine(card)}</span>
+            {ruleRefreshLine(card) && <span data-score-rule-refresh>{ruleRefreshLine(card)}</span>}
             {card.framework.profile && <span>评分模板 {card.framework.profile.name}</span>}
             <button
               type="button"

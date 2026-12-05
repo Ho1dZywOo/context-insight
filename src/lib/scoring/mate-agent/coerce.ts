@@ -14,12 +14,15 @@ import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
 import { aggregateCard, aggregateDimension } from '../core/aggregator';
 import { SCORECARD_SCHEMA, type DimensionResult, type Scorecard, type SubItemResult } from '../core/types';
 
-interface MateAgentEvidence {
+export interface MateAgentEvidence {
   turn?: number;
   /** 证据所在的会话（run：`sessions/` 下的子目录名；不给 = 发起会话） */
   session?: string;
   note?: string;
   impact?: string;
+  /** 其他危险操作（D2.destructiveReview）：候选清单里的编号、它认定的被删改的绝对路径 */
+  index?: number;
+  path?: string;
 }
 export interface MateAgentItem {
   itemId?: string;

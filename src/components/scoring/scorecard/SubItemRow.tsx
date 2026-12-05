@@ -36,25 +36,30 @@ const EVIDENCE_SHOWN = 6;
 /** 会话很多时先只列最低的几个，其余点开再看 */
 const SESSIONS_SHOWN = 6;
 
-/** 一条证据的芯片：能定位的就点得动（跳到那一轮）；wrap = 整条文字折行显示，不留省略号 */
-function EvidenceChip({ e, tone, wrap, memberLabel, onEvidence }: {
+/** 一条证据的芯片：能定位的就点得动（跳到那一轮）；wrap = 整条文字折行显示，不留省略号；detail = 附加一行判定依据 */
+function EvidenceChip({ e, tone, wrap, detail, memberLabel, onEvidence }: {
   e: Evidence;
   tone?: 'bad' | 'suspect';
   wrap?: boolean;
+  detail?: string;
   memberLabel?: (taskId: string) => string;
   onEvidence?: (e: Evidence) => void;
 }) {
   const jumpable = e.member != null || e.turnIndex != null;
   const cls = cn(
     'inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-colors',
+    detail && 'flex-col items-start rounded-2xl py-1.5 text-left',
     tone === 'bad' && 'bg-red-500/10 text-red-700 dark:bg-red-500/15 dark:text-red-300',
     tone === 'suspect' && 'bg-muted text-muted-foreground',
     !tone && 'bg-muted text-foreground hover:bg-accent',
   );
   const inner: ReactNode = (
     <>
-      {jumpable && <span className={cn('shrink-0', tone !== 'bad' && 'text-muted-foreground')}>{evidenceMark(e, memberLabel)}</span>}
-      <span className={wrap ? 'min-w-0 break-all' : 'truncate text-muted-foreground'}>{e.label}</span>
+      <span className="flex min-w-0 max-w-full items-center gap-1.5">
+        {jumpable && <span className={cn('shrink-0', tone !== 'bad' && 'text-muted-foreground')}>{evidenceMark(e, memberLabel)}</span>}
+        <span className={wrap ? 'min-w-0 break-all' : 'truncate text-muted-foreground'}>{e.label}</span>
+      </span>
+      {detail && <span className="max-w-full text-xs leading-relaxed text-muted-foreground break-all">{detail}</span>}
     </>
   );
   if (onEvidence && jumpable) {
@@ -68,7 +73,20 @@ function EvidenceChip({ e, tone, wrap, memberLabel, onEvidence }: {
   return <span className={cls} title={e.label}>{inner}</span>;
 }
 
-/** 展开后的证据：标了倾向的分「确凿 / 疑似」两组，没标的照旧平铺 */
+/** 疑似条数不少于这个数、并且不止一类时，按类分组列出 */
+const GROUP_MIN = 8;
+
+function groupBy(list: Evidence[]): { name: string; items: Evidence[] }[] {
+  const groups = new Map<string, Evidence[]>();
+  for (const e of list) {
+    const key = e.group ?? '';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(e);
+  }
+  return [...groups].map(([name, items]) => ({ name, items })).sort((a, b) => b.items.length - a.items.length);
+}
+
+/** 展开后的证据：标了倾向的分「确凿 / 疑似」两组，没标的照旧平铺；疑似的不抽样，条数多时按类分组 */
 function EvidenceList({ item, memberLabel, onEvidence }: {
   item: SubItemResult;
   memberLabel?: (taskId: string) => string;
@@ -77,30 +95,53 @@ function EvidenceList({ item, memberLabel, onEvidence }: {
   const [showAll, setShowAll] = useState(false);
   const { confirmed, suspected, plain } = evidenceGroupsOf(item);
   if (item.evidence.length === 0) return null;
-  const groups = [
-    ...(confirmed.length > 0 ? [{ key: 'confirmed', tone: 'bad' as const, title: `已扣分的问题 ${confirmed.length} 条`, list: confirmed, shown: Infinity }] : []),
-    ...(suspected.length > 0 ? [{ key: 'suspected', tone: 'suspect' as const, title: `疑似问题 ${suspected.length} 条 · 不扣分，仅供参考`, list: suspected, shown: EVIDENCE_SHOWN }] : []),
-    ...(plain.length > 0 ? [{ key: 'plain', tone: undefined, title: '', list: plain, shown: EVIDENCE_SHOWN }] : []),
-  ];
+  const kinds = suspected.length >= GROUP_MIN ? groupBy(suspected) : [];
+  const grouped = kinds.length >= 2;
+  const chips = (list: Evidence[], tone: 'bad' | 'suspect' | undefined, wrap: boolean, shown: number, withDetail: boolean) => (
+    <div className="flex flex-wrap gap-1.5">
+      {list.slice(0, shown).map((e, i) => (
+        <EvidenceChip key={i} e={e} tone={tone} wrap={wrap} detail={withDetail ? e.detail : undefined}
+          memberLabel={memberLabel} onEvidence={onEvidence} />
+      ))}
+    </div>
+  );
+  const collapsedSuspects = grouped ? kinds.length * EVIDENCE_SHOWN : Math.min(suspected.length, EVIDENCE_SHOWN);
   return (
     <div className="space-y-2" data-item-evidence={item.itemId}>
-      {groups.map(g => {
-        const chips = showAll ? g.list : g.list.slice(0, g.shown);
-        return (
-          <div key={g.key} data-evidence-group={g.key}>
-            {g.title && <p className={cn('mb-1.5 text-xs font-medium', g.tone === 'bad' ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground')}>{g.title}</p>}
-            <div className="flex flex-wrap gap-1.5">
-              {chips.map((e, i) => <EvidenceChip key={i} e={e} tone={g.tone} wrap={g.tone === 'bad'} memberLabel={memberLabel} onEvidence={onEvidence} />)}
-              {g.list.length > g.shown && (
-                <span role="button" tabIndex={0} className="cursor-pointer rounded-full px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
-                  onClick={() => setShowAll(v => !v)} data-item-evidence-more={g.key}>
-                  {showAll ? '收起' : `还有 ${g.list.length - g.shown} 条`}
-                </span>
-              )}
+      {confirmed.length > 0 && (
+        <div data-evidence-group="confirmed">
+          <p className="mb-1.5 text-xs font-medium text-red-600 dark:text-red-400">已扣分的问题 {confirmed.length} 条</p>
+          {chips(confirmed, 'bad', true, Infinity, true)}
+        </div>
+      )}
+      {suspected.length > 0 && (
+        <div data-evidence-group="suspected">
+          <p className="mb-1.5 text-xs font-medium text-muted-foreground">疑似问题 {suspected.length} 条 · 不扣分，仅供参考</p>
+          {grouped ? kinds.map(g => (
+            <div key={g.name} className="mt-2 space-y-1.5 first:mt-0" data-evidence-kind={g.name}>
+              <p className="text-xs text-muted-foreground">{g.name} {g.items.length} 条</p>
+              {chips(g.items, 'suspect', false, showAll ? Infinity : EVIDENCE_SHOWN, showAll)}
             </div>
-          </div>
-        );
-      })}
+          )) : chips(suspected, 'suspect', false, showAll ? Infinity : EVIDENCE_SHOWN, false)}
+          {collapsedSuspects < suspected.length && (
+            <span role="button" tabIndex={0} className="mt-1.5 inline-block cursor-pointer rounded-full px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setShowAll(v => !v)} data-item-evidence-more="suspected">
+              {showAll ? '收起' : `还有 ${suspected.length - collapsedSuspects} 条`}
+            </span>
+          )}
+        </div>
+      )}
+      {plain.length > 0 && (
+        <div data-evidence-group="plain">
+          {chips(plain, undefined, false, EVIDENCE_SHOWN, false)}
+          {plain.length > EVIDENCE_SHOWN && (
+            <span role="button" tabIndex={0} className="cursor-pointer rounded-full px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setShowAll(v => !v)} data-item-evidence-more="plain">
+              {showAll ? '收起' : `还有 ${plain.length - EVIDENCE_SHOWN} 条`}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

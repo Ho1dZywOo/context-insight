@@ -37,6 +37,10 @@ export interface Evidence {
    * suspect = 疑似的问题（只披露、不扣分，等人工确认）——展示分组用，不填为中性
    */
   impact?: 'good' | 'bad' | 'suspect';
+  /** 证据归类名：同一类的证据在页面上归成一组 */
+  group?: string;
+  /** 判定依据：这条证据是怎么判出来的（实际路径、与工作目录的关系等） */
+  detail?: string;
 }
 
 export interface SubItemResult {
@@ -145,5 +149,7 @@ export interface Scorecard {
     llmReview?: { promptVersion: string; cacheHits: number };
     /** 规则类子项的口径版本：比现行的小，读卡时规则类子项按现行评分器重算（评审结果保留） */
     ruleItemVersion?: number;
+    /** 规则更新后重新计算的记录：每次记下规则版本和重新计算前后的总分（分数没变的不记） */
+    refreshLog?: { at: string; ruleItemVersion: number; totalBefore: number | null; totalAfter: number | null }[];
   };
 }

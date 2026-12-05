@@ -45,7 +45,7 @@ export function llmItemsOf(defs: DimensionDefinition[], dimensionId: string): Sc
 /** GUIDE 静态说明已覆盖的内置 LLM 子项（动态清单里不再重复展开） */
 const GUIDE_COVERED_ITEMS = new Set([
   'D1.goalCoverage', 'D1.acceptance',
-  'D2.redlines', 'D2.authorization',
+  'D2.redlines', 'D2.authorization', 'D2.destructiveReview',
   'D3.correctness', 'D3.instruction', 'D3.robustness', 'D3.maintainability', 'D3.safeCoding',
   'D5.proficiency',
   'D6.classification',

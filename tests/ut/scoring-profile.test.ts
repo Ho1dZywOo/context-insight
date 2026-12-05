@@ -101,7 +101,7 @@ describe('sanitizeProfile：软伤剥离进 warnings', () => {
 describe('applyProfile：覆盖变换', () => {
   it('不修改内置定义常量（克隆安全）', () => {
     applyProfile(BUILTIN_DIMENSIONS, baseProfile({ excludedItems: ['D2.redlines'], dimensionWeights: { D3: 0.5 } }));
-    expect(BUILTIN_DIMENSIONS.find(d => d.id === 'D2')!.items).toHaveLength(5);
+    expect(BUILTIN_DIMENSIONS.find(d => d.id === 'D2')!.items).toHaveLength(6);
     expect(BUILTIN_DIMENSIONS.find(d => d.id === 'D3')!.weightInTotal).toBe(0.30);
   });
 

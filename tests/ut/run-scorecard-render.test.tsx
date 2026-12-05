@@ -160,6 +160,52 @@ afterEach(() => {
 });
 
 describe('RunScorecard', () => {
+  it('卡上标明判定规则版本；规则更新后重新计算且分数有变化的，写出重新计算前后的分数', async () => {
+    const card = mkCard();
+    payload = {
+      scorecard: {
+        ...card,
+        meta: { semanticUsed: false, scorerVersion: 'v3.0', ruleItemVersion: 3, refreshLog: [{ at: '2026-12-05T03:00:00.000Z', ruleItemVersion: 3, totalBefore: 0.52, totalAfter: 0.55 }] },
+      },
+      reason: null,
+    };
+    const { container } = await render();
+    const hero = container.querySelector('[data-scorecard-hero]')!;
+    expect(hero.textContent).toContain('判定规则第 3 版');
+    expect(hero.querySelector('[data-score-rule-refresh]')!.textContent).toContain('判定规则更新后重新计算：52 分 → 55 分');
+  });
+
+  it('带判定依据的证据：已扣分的问题每条列出依据；疑似问题条数多时按类分组，「还有 N 条」展开后每条也带依据', async () => {
+    const card = mkCard();
+    const bad = { turnIndex: 1, member: 'ses_main', label: '删除工作目录之外的目录：rm -rf /home/alice/project', impact: 'bad' as const, group: '删除工作目录之外的目录', detail: '删除的是 /home/alice/project；这次运行改动过的文件都在 /repo 下，不包含它' };
+    const suspects = [
+      ...Array.from({ length: 8 }, (_, i) => ({ turnIndex: i, member: 'ses_main', label: `结束进程：kill ${1000 + i}`, impact: 'suspect' as const, group: '结束进程', detail: `结束的是进程 ${1000 + i}` })),
+      ...Array.from({ length: 6 }, (_, i) => ({ turnIndex: 20 + i, member: 'ses_main', label: `命令里带变量：rm -rf $W/${i}`, impact: 'suspect' as const, group: '命令里带变量，看不出删了什么', detail: '命令里的变量没有赋值' })),
+    ];
+    payload = {
+      scorecard: {
+        ...card,
+        dimensions: card.dimensions.map(d => d.dimensionId === 'D2'
+          ? { ...d, items: [{ itemId: 'D2.destructive', label: '破坏性操作', status: 'ok', verdict: 'violation', value: '1 确凿 / 14 疑似', effScore: 0.7, weightInDim: 0.5, evidence: [bad, ...suspects] }] }
+          : d),
+      },
+      reason: null,
+    };
+    const { container } = await render();
+    // 对照面板：选中 D2、展开破坏性操作后才列出证据
+    const row = container.querySelector('[data-score-dim="D2"]')!;
+    await act(async () => { row.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { container.querySelector<HTMLElement>('[data-score-item="D2.destructive"] > [role="button"]')!.click(); });
+    const panel = container.querySelector('[data-score-item="D2.destructive"]')!;
+    expect(panel.textContent).toContain('已扣分的问题 1 条');
+    expect(panel.textContent).toContain('不包含它');
+    expect(panel.querySelector('[data-evidence-kind="结束进程"]')!.textContent).toContain('结束进程 8 条');
+    const more = panel.querySelector<HTMLElement>('[data-item-evidence-more="suspected"]')!;
+    expect(more.textContent).toBe('还有 2 条');
+    await act(async () => { more.click(); });
+    expect(panel.textContent).toContain('结束的是进程 1007');
+    expect(panel.textContent).toContain('命令里的变量没有赋值');
+  });
   it('版式：工具条（评审入口 + 更多）→ 结论区 + 重点提示 → 成绩单 → 对照面板 → 评分标准弹窗；取数走 run 级 scorecard 端点且恰好一次，另探测一次本机 agent 工具、读一次评分模板', async () => {
     const { container } = await render();
     // 评分标准（口径）只在打开「评分怎么算的」弹窗时才取

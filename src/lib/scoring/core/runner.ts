@@ -35,7 +35,7 @@ export const LLM_PROMPT_VERSION = 'run-judge-v1';
  * 升这一位：缓存的卡读出来时，规则类子项按现行评分器重算一遍再重新聚合各维度分和总分，
  * 评审出来的子项和评审盖章都原样保留——不必为此重算整张卡（重算会把花钱做的评审清掉）。
  */
-export const RULE_ITEM_VERSION = 2;
+export const RULE_ITEM_VERSION = 3;
 const LLM_CONCURRENCY = 3;
 
 export interface RunScorecardOptions {
@@ -108,6 +108,21 @@ export async function refreshRuleItems(card: Scorecard, run: RunInput, registry:
     registry.defs.flatMap(d => d.items).filter(i => i.scorerKind === 'rule' || i.scorerKind === 'baseline-compare' || i.scorerKind === 'user-input').map(i => i.id),
   );
   const fresh = new Map(dimensions.flatMap(d => d.items).filter(i => ruleIds.has(i.itemId)).map(i => [i.itemId, i]));
+  const reaggregateWithLog = (c: Scorecard): Scorecard => {
+    const next = reaggregateWith(c, registry.defs);
+    const before = c.framework.totalScore;
+    const after = next.framework.totalScore;
+    // 规则更新后分数变了才记一笔：此前多少分、现在多少分
+    const changed = before !== after;
+    return {
+      ...next,
+      meta: {
+        ...c.meta!,
+        ruleItemVersion: RULE_ITEM_VERSION,
+        ...(changed ? { refreshLog: [...(c.meta?.refreshLog ?? []), { at: new Date().toISOString(), ruleItemVersion: RULE_ITEM_VERSION, totalBefore: before, totalAfter: after }].slice(-10) } : {}),
+      },
+    };
+  };
   const replaced: Scorecard = {
     ...card,
     dimensions: card.dimensions.map(dim => ({
@@ -115,7 +130,7 @@ export async function refreshRuleItems(card: Scorecard, run: RunInput, registry:
       items: dim.items.map(item => fresh.get(item.itemId) ?? item),
     })),
   };
-  return { ...reaggregateWith(replaced, registry.defs), meta: { ...card.meta!, ruleItemVersion: RULE_ITEM_VERSION } };
+  return reaggregateWithLog(replaced);
 }
 
 /** 规则层评分：随时可重算，不调 LLM */
