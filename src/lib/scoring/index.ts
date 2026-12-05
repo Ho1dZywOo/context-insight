@@ -14,7 +14,7 @@ export type { AssembledInput, Measures, WireSummary, WorkflowDeclaration, Redact
 export type { Scorecard, DimensionResult, SubItemResult, Evidence, ScoreSubject } from './core/types';
 export { SCORECARD_SCHEMA, LEGACY_SCORECARD_SCHEMA } from './core/types';
 export { normalizeCard, fileIdOfSubject } from './core/store';
-export { runScorecard, runScorecardWithLlm, SCORER_VERSION, type RunScorecardOptions, type ScorecardResult, type ScoreReason } from './core/runner';
+export { runScorecard, runScorecardWithLlm, SCORER_VERSION, RULE_ITEM_VERSION, type RunScorecardOptions, type ScorecardResult, type ScoreReason } from './core/runner';
 export { getDerivedScorecard, deriveForUi } from './core/scorecard-read';
 export { assembleRunInput, rootIndexOf, type RunInput, type RunSession, type RunAssembled } from './core/run-assembler';
 export { buildScoreExport, SCORE_EXPORT_SCHEMA, type ScoreExportFile } from './core/score-export';

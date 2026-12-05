@@ -211,7 +211,7 @@ describe('自定义项：真实 profile 文件 → loadRegistry → 评分器出
     });
     expect(r.status).toBe('ok');
     expect(r.score).toBe(0.9);
-    expect(r.formula).toContain('9/10');
+    expect(r.formula).toContain('评审模型打分 9 分');
     expect(r.formula).not.toContain('拉回最近档');
 
     const ruleResult = await registry.scorerOf.get('D6.turns-cap')!.run({

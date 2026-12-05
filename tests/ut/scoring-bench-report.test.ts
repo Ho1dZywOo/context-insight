@@ -115,7 +115,7 @@ describe('端到端：填报 → 重算 → D3 基准测试评分', { timeout: 6
     expect(item.status).toBe('ok');
     expect(item.score).toBe(0.8);
     expect(item.formula).toContain('默认 80');
-    expect(item.note).toContain('未填报');
+    expect(item.note).toContain('默认分');
   });
 
   it('非算子任务：不适用（无法评判）', async () => {
@@ -124,7 +124,7 @@ describe('端到端：填报 → 重算 → D3 基准测试评分', { timeout: 6
     expect(card!.taskType).toBe('general');
     const item = d3Item(card!, 'D3.benchScore');
     expect(item.status).toBe('not-applicable');
-    expect(item.note).toContain('非算子类任务');
+    expect(item.note).toContain('没有基准测试');
   });
 
   it('API：非法 score 400；合法写入后重算体现填报值', async () => {
@@ -150,8 +150,8 @@ describe('端到端：填报 → 重算 → D3 基准测试评分', { timeout: 6
     expect(item.status).toBe('ok');
     expect(item.value).toBe(8.7);
     expect(item.score).toBe(0.87);
-    expect(item.formula).toContain('87/100');
-    expect(item.formula).toContain('8.7/10');
+    expect(item.formula).toContain('基准测试排行榜总分 87 分');
+    expect(item.formula).toContain('87 分');
     expect(item.note).toBe('Add / leaderboard');
   });
 

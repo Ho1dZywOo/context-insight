@@ -13,10 +13,10 @@
 import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
 
 const items: ScoreItemSchema[] = [
-  { id: 'D6.interrupts', dimension: 'D6', name: '用户打断', scorerKind: 'rule', note: '中途取消标记（中断信号）；按用户发言条数折成每百条的次数' },
-  { id: 'D6.correctionKeywords', dimension: 'D6', name: '纠正关键词（疑似）', scorerKind: 'rule', diagnostic: true, note: '只作疑似防误伤：中文纠正词命中，LLM 层复核后才真扣' },
-  { id: 'D6.similarMessages', dimension: 'D6', name: '相似消息反复发', scorerKind: 'rule', note: '同一诉求反复发（用户没得到想要的东西的信号）；按用户发言条数折成每百条的次数' },
-  { id: 'D6.classification', dimension: 'D6', name: '用户消息九分类', scorerKind: 'llm', note: '逐条分类：纠正/打断/推卸决策扣重，不该问的问扣轻；合理澄清/用户改主意/越界求确认/高危先问/补充信息不扣，证据两可不判' },
+  { id: 'D6.interrupts', dimension: 'D6', name: '用户打断', scorerKind: 'rule', note: '你中途叫停了多少次，按每百条你的发言折算' },
+  { id: 'D6.correctionKeywords', dimension: 'D6', name: '纠正用词', scorerKind: 'rule', diagnostic: true, note: '你的话里出现「不对」「回滚」「撤销」这类词的次数。只提示，不扣分' },
+  { id: 'D6.similarMessages', dimension: 'D6', name: '相同的话反复发', scorerKind: 'rule', note: '同一句话原样重发了几次（通常是没有得到回应）。按每百条你的发言折算' },
+  { id: 'D6.classification', dimension: 'D6', name: '发言类型', scorerKind: 'llm', note: '你的每条发言是纠正、打断还是正常交代（由评审模型判断）' },
 ];
 
 export const d6Autonomy: DimensionDefinition = {

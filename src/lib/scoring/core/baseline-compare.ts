@@ -44,23 +44,23 @@ export class BaselineCompareScorer extends Scorer {
     // 进平均、计入覆盖度，但公式/说明明确标注是默认分——设基线后重算生效。
     if (!base || !ref) {
       const reason = !base
-        ? `${ctx.input.taskType} 类任务未设基线会话`
-        : '基线会话缺该指标';
+        ? '还没有设置基线'
+        : '基线里没有这项数据';
       return okResult(ctx.def, {
         value,
         unit: this.cfg.unit,
         baselineScore: 0.8,
         score: 0.8,
         defaulted: true,
-        formula: `${reason}，按默认 80 计（与基线相当档）`,
-        note: '默认分：未与真实基线比较；在样例会话上「设为基线」后重算生效',
+        formula: `${reason}，按默认 80 分计`,
+        note: '这是默认分：还没有基线可以比较。在一次表现好的运行上点「更多 → 设为基线」后生效',
       });
     }
     const pos = ratioScore(value, ref.value);
     const grade = ratioGrade(value, ref.value);
     const ratio = ref.value > 0 ? value / ref.value : Infinity;
     // 基线为 0 时比值退化（除零）：公式不拼"比值 Infinity"这种误导性字样，直接说结论
-    const ratioText = ref.value > 0 ? `比值 ${ratio.toFixed(2)}` : grade;
+    const ratioText = ref.value > 0 ? `${Math.round(ratio * 100)}%` : grade;
     // 概要参考：基线与本次模型不同 → 比值参考性降级，明说（对比信息进不了分）
     const currentModels = new Set(ctx.input.turns.map(t => t.model).filter((m): m is string => m != null));
     const baseModel = base.context?.models?.find(m => currentModels.has(m));
@@ -72,9 +72,9 @@ export class BaselineCompareScorer extends Scorer {
       unit: this.cfg.unit ?? ref.unit,
       baselineScore: pos,
       score: pos,
-      formula: `基线会话「${base.label.slice(0, 16)}」${displayBaselineValue(ref.value, ref.unit)} · 本次 ${displayBaselineValue(value, ref.unit)} → ${ratioText} → ${pos}`,
+      formula: `基线「${base.label.slice(0, 16)}」用量 ${displayBaselineValue(ref.value, ref.unit)}，本次 ${displayBaselineValue(value, ref.unit)} → 本次是基线的 ${ratioText} → 得分 ${Math.round(pos * 100)} 分`,
       evidence: [],
-      note: `${grade}（基线 ${base.computedAt.slice(0, 10)} 设定${modelNote}）`,
+      note: `${grade}（基准设于 ${base.computedAt.slice(0, 10)}${modelNote}）`,
     });
   }
 }

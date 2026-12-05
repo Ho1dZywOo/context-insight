@@ -63,7 +63,7 @@ describe('applyBenchReport（读时覆盖）', () => {
     const cb = d3.items.find(i => i.itemId === 'D3.benchScore')!;
     expect(cb.value).toBe(9.5);
     expect(cb.score).toBe(0.95);
-    expect(cb.formula).toContain('95/100');
+    expect(cb.formula).toContain('基准测试排行榜总分 95 分');
     expect(cb.note).toContain('排行榜第 3');
     expect(out.review).toEqual(review);                    // 评审盖章不被覆盖
     expect(d3.items.find(i => i.itemId === 'D3.correctness')!.score).toBe(1);   // 其他子项不动

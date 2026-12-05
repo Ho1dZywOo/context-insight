@@ -100,8 +100,8 @@ describe('单会话基线（基线 = 一个样例会话）', () => {
     const tokens = card!.dimensions.flatMap(d => d.items).find(i => i.itemId === 'D4.tokens')!;
     expect(tokens.status).toBe('ok');
     expect(tokens.baselineScore).toBe(1);            // 比值 0.5 → (2−0.5)/1.25 截断 1.0
-    expect(tokens.formula).toContain('基线会话');
-    expect(tokens.formula).toContain('比值 0.50');
+    expect(tokens.formula).toContain('基线「');
+    expect(tokens.formula).toContain('本次是基线的 50%');
     expect(tokens.note).toContain('优于基线');
     // D4.turns 同套机制：基线 3 轮 vs 本次 2 轮 → 比值 0.67 → 截断 1.0（公式带轮数展示）
     const turns = card!.dimensions.flatMap(d => d.items).find(i => i.itemId === 'D4.turns')!;
@@ -109,7 +109,7 @@ describe('单会话基线（基线 = 一个样例会话）', () => {
     expect(turns.baselineScore).toBe(1);
     expect(turns.formula).toContain('3 轮');
     expect(turns.formula).toContain('2 轮');
-    expect(turns.formula).toContain('比值 0.67');
+    expect(turns.formula).toContain('本次是基线的 67%');
   });
 
   it('清掉基线 → D4 按默认 80 计（持平档，公式明标默认）', async () => {

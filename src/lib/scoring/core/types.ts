@@ -32,8 +32,11 @@ export interface Evidence {
   quote?: string;
   /** 疑似点人工复核结果：problem = 确认有问题（扣分），fine = 确认没问题（出疑似池） */
   adj?: 'problem' | 'fine';
-  /** 证据倾向：good = 做得好（加分依据），bad = 问题（扣分依据）——展示分组用，不填为中性 */
-  impact?: 'good' | 'bad';
+  /**
+   * 证据倾向：good = 做得好（加分依据），bad = 确凿的问题（扣分依据），
+   * suspect = 疑似的问题（只披露、不扣分，等人工确认）——展示分组用，不填为中性
+   */
+  impact?: 'good' | 'bad' | 'suspect';
 }
 
 export interface SubItemResult {
@@ -140,5 +143,7 @@ export interface Scorecard {
     sessionCount?: number;
     /** run 卡完整评审的盖章：提示词版本、缓存命中数 */
     llmReview?: { promptVersion: string; cacheHits: number };
+    /** 规则类子项的口径版本：比现行的小，读卡时规则类子项按现行评分器重算（评审结果保留） */
+    ruleItemVersion?: number;
   };
 }

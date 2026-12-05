@@ -18,7 +18,7 @@ import type { AIProviderConfig } from '@/lib/ai/analyzer';
 import type { StoredRun } from '@/lib/run/run-store';
 import { assembleRunInput, type RunInput } from './run-assembler';
 import type { LlmClient } from './assembler/types';
-import { aggregateCard } from './aggregator';
+import { aggregateCard, reaggregateWith } from './aggregator';
 import { executeScorecard } from './execute';
 import { JudgeJournal } from './judge-log';
 import { TrackedLlmClient } from './llm';
@@ -30,6 +30,12 @@ import { loadRegistry, type Registry } from '../registry';
 export const SCORER_VERSION = 'v3.0';
 /** LLM 评审的提示词版本（进缓存键；改提示词时升版） */
 export const LLM_PROMPT_VERSION = 'run-judge-v1';
+/**
+ * 规则类子项的口径版本。只改了规则评分器（证据怎么列、怎么判）而没有改评审提示词和卡结构时
+ * 升这一位：缓存的卡读出来时，规则类子项按现行评分器重算一遍再重新聚合各维度分和总分，
+ * 评审出来的子项和评审盖章都原样保留——不必为此重算整张卡（重算会把花钱做的评审清掉）。
+ */
+export const RULE_ITEM_VERSION = 2;
 const LLM_CONCURRENCY = 3;
 
 export interface RunScorecardOptions {
@@ -86,8 +92,30 @@ function baseCard(runId: string, run: RunInput, registry: Registry, dimensions: 
       scorerVersion: SCORER_VERSION,
       rootTaskId: run.rootTaskId,
       sessionCount: run.sessions.length,
+      ruleItemVersion: RULE_ITEM_VERSION,
     },
   };
+}
+
+/**
+ * 把缓存卡里的规则类子项整体换成现行评分器刚算出来的结果，再重新聚合各维度分和总分。
+ * 评审出来的子项、评审盖章、评分时间都不动；调用方负责保证卡的评分模板与现行一致。
+ */
+export async function refreshRuleItems(card: Scorecard, run: RunInput, registry: Registry): Promise<Scorecard> {
+  const { dimensions } = await executeScorecard({ subject: card.subject, defs: registry.defs, scorerOf: registry.scorerOf, run });
+  // 由代码直接算出的子项（规则、与基准比较、用户填报）都换成现行结果；评审出来的子项保留
+  const ruleIds = new Set(
+    registry.defs.flatMap(d => d.items).filter(i => i.scorerKind === 'rule' || i.scorerKind === 'baseline-compare' || i.scorerKind === 'user-input').map(i => i.id),
+  );
+  const fresh = new Map(dimensions.flatMap(d => d.items).filter(i => ruleIds.has(i.itemId)).map(i => [i.itemId, i]));
+  const replaced: Scorecard = {
+    ...card,
+    dimensions: card.dimensions.map(dim => ({
+      ...dim,
+      items: dim.items.map(item => fresh.get(item.itemId) ?? item),
+    })),
+  };
+  return { ...reaggregateWith(replaced, registry.defs), meta: { ...card.meta!, ruleItemVersion: RULE_ITEM_VERSION } };
 }
 
 /** 规则层评分：随时可重算，不调 LLM */

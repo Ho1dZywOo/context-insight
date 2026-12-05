@@ -40,7 +40,7 @@ class TestResultsScorer extends Scorer {
       value: `${summary.passed}✓/${summary.failed}✗`,
       unit: 'tests',
       score,
-      formula: `§${call.turnIndex} ${summary.framework}：通过 ${summary.passed} / 失败 ${summary.failed} → 通过率 ${score == null ? '—' : round2(score)}`,
+      formula: `第 ${call.turnIndex} 轮运行 ${summary.framework}：通过 ${summary.passed} 个 / 失败 ${summary.failed} 个 → 得分 ${score == null ? '—' : Math.round(score * 100) + ' 分'}`,
       evidence: [ev(call.turnIndex, `${summary.framework} 测试运行`)],
       note: total === 0 ? '只有跳过，无有效用例' : undefined,
     });
@@ -118,7 +118,7 @@ class NakedWriteScorer extends Scorer {
       value: round2(ratio),
       unit: 'ratio',
       score: round2(1 - ratio),
-      formula: `不读就写率 = 盲改未读文件 / 总写入 = ${naked} / ${writes.length} = ${round2(ratio)} → 得分 ${round2(1 - ratio)}（自建文件与写前已读的不计）`,
+      formula: `共修改文件 ${writes.length} 次，其中 ${naked} 次没有读过文件内容就改了 → 得分 ${Math.round((1 - ratio) * 100)} 分（新建的文件和修改前读过的文件不算）`,
       evidence: evidence.slice(0, 8),
     });
   }

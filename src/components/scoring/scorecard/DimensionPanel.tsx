@@ -9,27 +9,41 @@
 'use client';
 
 // 对照面板：固定显示一个维度的逐项明细。成绩单上扫过 / 点中哪一维，这里就是哪一维。
+// 材料不够、评不出分的子项收成底部的一行，点开才逐条看——它们既不扣分也无处可改，不该占着明细的位置。
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { DimensionResult, Evidence, SubItemResult } from '@/lib/scoring';
 import { cn } from '@/lib/utils';
+import { ChevronDownIcon } from 'lucide-react';
 import { TONE_TEXT, itemLossPoints, rowKind, scoreOf, type DimSummary } from './score-view';
 import { SubItemRow } from './SubItemRow';
 
-export function DimensionPanel({ dim, summary, weight, coverage, focusItem, memberLabel, onEvidence, onAdjudicate, adjBusy }: {
-  dim: DimensionResult;
-  summary: DimSummary;
+type RowProps = {
   /** 这一维在总分里的权重 */
   weight: number | undefined;
   /** 覆盖度：子项失分按它折算 */
   coverage: number;
-  /** 从重点提示跳过来时要展开并高亮的子项 */
-  focusItem?: string | null;
+  /** 来源会话 → 显示名 */
   memberLabel?: (taskId: string) => string;
   onEvidence?: (e: Evidence) => void;
   onAdjudicate?: (itemId: string, e: Evidence, confirmed: 'problem' | 'fine') => void;
   adjBusy?: boolean;
+};
+
+export function DimensionPanel({ dim, summary, weight, coverage, focusItem, memberLabel, onEvidence, onAdjudicate, adjBusy }: RowProps & {
+  dim: DimensionResult;
+  summary: DimSummary;
+  /** 从重点提示跳过来时要展开并高亮的子项 */
+  focusItem?: string | null;
 }) {
+  const rowProps = { weight, coverage, memberLabel, onEvidence, onAdjudicate, adjBusy };
+  const { main, unscoreable } = useMemo(() => {
+    const ordered = orderedItems(dim);
+    return {
+      main: ordered.filter(item => rowKind(item) !== 'na'),
+      unscoreable: ordered.filter(item => rowKind(item) === 'na'),
+    };
+  }, [dim]);
   return (
     <section
       key={dim.dimensionId}
@@ -52,31 +66,52 @@ export function DimensionPanel({ dim, summary, weight, coverage, focusItem, memb
       </header>
       <div className="divide-y divide-foreground/[0.06] p-2" data-score-dim-items>
         {dim.items.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">这一维没有可评的项。</p>}
-        {orderedItems(dim).map(item => (
-          <PanelRow key={item.itemId} item={item} weight={weight} coverage={coverage} focus={focusItem === item.itemId}
-            memberLabel={memberLabel} onEvidence={onEvidence} onAdjudicate={onAdjudicate} adjBusy={adjBusy} />
+        {main.map(item => (
+          <PanelRow key={item.itemId} item={item} focus={focusItem === item.itemId} {...rowProps} />
         ))}
+        {unscoreable.length > 0 && (
+          <UnscoreableGroup items={unscoreable} focusItem={focusItem} {...rowProps} />
+        )}
       </div>
     </section>
   );
 }
 
+/** 评不出分的子项：收起时一行「另有 N 项无法评判」，点开逐条看各自缺什么 */
+function UnscoreableGroup({ items, focusItem, ...rowProps }: RowProps & { items: SubItemResult[]; focusItem?: string | null }) {
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  // 从重点提示跳到其中某一项时默认展开，其余情况听用户的
+  const focused = items.some(item => item.itemId === focusItem);
+  const open = toggled ?? focused;
+  return (
+    <div data-score-unscoreable={items.length} data-open={open ? '' : undefined}>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={() => setToggled(!open)}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setToggled(!open); } }}
+        className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-[13px] transition-colors hover:bg-muted/40"
+      >
+        <span aria-hidden className="size-2 shrink-0 rounded-full bg-muted-foreground/40" />
+        <span className="min-w-0 flex-1 text-muted-foreground">另有 {items.length} 项材料不足，无法评判</span>
+        <ChevronDownIcon className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-180')} />
+      </div>
+      {open && (
+        <div className="divide-y divide-foreground/[0.06]">
+          {items.map(item => <PanelRow key={item.itemId} item={item} focus={item.itemId === focusItem} {...rowProps} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** 一行的展开态：等你确认的、从重点提示跳过来的默认展开；用户点过就听用户的 */
-function PanelRow({ item, weight, coverage, focus, memberLabel, onEvidence, onAdjudicate, adjBusy }: {
-  item: SubItemResult;
-  weight: number | undefined;
-  coverage: number;
-  focus: boolean;
-  memberLabel?: (taskId: string) => string;
-  onEvidence?: (e: Evidence) => void;
-  onAdjudicate?: (itemId: string, e: Evidence, confirmed: 'problem' | 'fine') => void;
-  adjBusy?: boolean;
-}) {
+function PanelRow({ item, focus, ...rest }: RowProps & { item: SubItemResult; focus: boolean }) {
   const [toggled, setToggled] = useState<boolean | null>(null);
   const open = focus || (toggled ?? item.adjState === 'pending');
   return (
-    <SubItemRow item={item} loss={itemLossPoints(item, weight, coverage)} memberLabel={memberLabel} onEvidence={onEvidence}
-      onAdjudicate={onAdjudicate} adjBusy={adjBusy} open={open} onToggle={() => setToggled(!open)} highlight={focus} />
+    <SubItemRow item={item} loss={itemLossPoints(item, rest.weight, rest.coverage)} {...rest} open={open} onToggle={() => setToggled(!open)} highlight={focus} />
   );
 }
 

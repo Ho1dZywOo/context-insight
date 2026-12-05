@@ -10,8 +10,8 @@
 
 // 评分卡的版式（只有这一份），做成「结论 → 成绩单 → 对照」三栏：
 //   工具条 → 提示 / 评审进度
-//   左：结论区（超大号总分 + 评级 + 折算说明 + 分段进度条）和重点提示
-//   中：成绩单（六个维度按失分排序，每行一条进度条）
+//   左：结论区（刻度环里的总分 + 评级 + 折算说明 + 分段进度条 + 评分项盘点）和重点提示
+//   中：成绩单（六个维度按失分排序，每行权重、百分制得分、一条进度条）
 //   右：对照面板（成绩单上扫过 / 点中的那一维的逐项明细）
 // 窄屏时三栏自上而下排成单列；左、中两栏在面板内吸顶。「评分怎么算的」是居中弹窗。
 // 骨架不认识评分对象：卡上的数据照实摆，证据往哪跳、评审怎么发起、评分标准公示什么都由调用方传进来。
@@ -28,6 +28,23 @@ import {
 } from './score-view';
 
 export type ScorecardState = 'loading' | 'ok' | 'error';
+
+const QUERY = '(min-width: 1280px)';
+const mqOf = () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(QUERY) : null);
+
+/** 三栏是不是并排的（窗口 ≥ 1280px，与下面网格的 xl 断点一致）：只有并排时成绩单和对照面板才在同一屏 */
+function useSideBySide(): boolean {
+  const [wide, setWide] = useState(() => mqOf()?.matches ?? false);
+  useEffect(() => {
+    const mq = mqOf();
+    if (!mq) return;
+    const onChange = () => setWide(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return wide;
+}
 
 export interface ScorecardViewProps {
   /** 工具条：leading = 标题，actions = 评审入口与次要动作，trailing = 宿主动作；null = 没有工具条 */
@@ -84,7 +101,8 @@ export function ScorecardView(props: ScorecardViewProps) {
   const [view, setView] = useState<{ key: string; picked: string | null; focus: { dimId: string; item: string | null } | null } | null>(null);
   const cur = view && view.key === cardKey ? view : null;
   const selected = cur?.picked ?? defaultSelected;
-  // 鼠标扫过成绩单时，对照面板先显示扫过的那一维；移开就回到固定的那一维
+  // 鼠标扫过成绩单时，对照面板先显示扫过的那一维；移开就回到固定的那一维。排成单列时面板不在同一屏，扫过不换
+  const sideBySide = useSideBySide();
   const [hovered, setHovered] = useState<string | null>(null);
   const shownId = hovered ?? selected;
   const shownRow = rows.find(r => r.dim.dimensionId === shownId) ?? rows[0] ?? null;
@@ -93,10 +111,15 @@ export function ScorecardView(props: ScorecardViewProps) {
   useEffect(() => {
     if (!focus) return;
     const t = setTimeout(() => {
-      document.querySelector(`[data-score-detail="${focus.dimId}"] [data-score-item="${focus.item}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const panel = document.querySelector(`[data-score-detail="${focus.dimId}"]`);
+      const item = focus.item ? panel?.querySelector(`[data-score-item="${focus.item}"]`) : null;
+      const target = (sideBySide ? item ?? panel : panel ?? item) as Element | null;
+      if (!target) return;
+      // 并排时面板本来就在眼前，只把那一项滚进来；单列时把整个面板顶到视野上方，维度的名字和得分一起看到
+      target.scrollIntoView({ behavior: 'smooth', block: sideBySide ? 'nearest' : 'start' });
     }, 350);
     return () => clearTimeout(t);
-  }, [focus]);
+  }, [focus, sideBySide]);
 
   const [criteriaOpen, setCriteriaOpen] = useState(false);
 
@@ -163,6 +186,7 @@ export function ScorecardView(props: ScorecardViewProps) {
                 weights={card.framework.weightsUsed}
                 shown={shownId}
                 selected={selected}
+                hoverPreview={sideBySide}
                 onHover={setHovered}
                 onSelect={dimId => { setHovered(null); setView({ key: cardKey, picked: dimId, focus: null }); }}
               />
@@ -190,7 +214,7 @@ export function ScorecardView(props: ScorecardViewProps) {
           {showCard && card && (
             <div className="space-y-3">
               <p className="text-xs leading-relaxed text-muted-foreground">
-                总分 = 各维度得分 × 权重，加总后乘以覆盖度（没评审的项会拉低覆盖度）。
+                总分 = 各维度得分 × 权重后相加，再按「已评分的项占多少」折算。没评分的项越多，折算后的总分越低。
               </p>
               <p className="font-mono text-xs text-muted-foreground" data-score-formula-detail>{totalFormulaOf(card)}</p>
               {props.criteria}

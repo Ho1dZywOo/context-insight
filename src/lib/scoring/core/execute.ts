@@ -115,12 +115,12 @@ async function perSessionMean(scorer: Scorer, def: ScoreItemSchema, run: RunInpu
   const worst = scored.sort((a, b) => a.r.score! - b.r.score!)[0]?.r ?? ok[0].r;
   const numeric = ok.every(x => typeof x.r.value === 'number');
   const value = numeric ? (ok as Array<{ r: { value: number } }>).reduce((sum, x) => sum + x.r.value, 0) : ok[0].r.value;
-  const detail = ok.map(x => `${x.session.name ?? x.session.taskId.slice(0, 12)} ${x.r.score != null ? Math.round(x.r.score * 100) / 100 : '—'}`).join('、');
+  const detail = `共 ${ok.length} 个会话，各会话的结果见下方`;
   return {
     ...worst,
     value,
     score: mean,
-    formula: `各会话分别计算后取均值 → ${mean ?? '—'}（${detail}）`,
+    formula: `各个会话分别计算后取平均 → 得分 ${mean == null ? '—' : Math.round(mean * 100) + ' 分'}（${detail}）`,
     evidence: ok.flatMap(x => x.r.evidence.map(e => ({ ...e, member: x.session.taskId }))),
   };
 }
@@ -154,8 +154,8 @@ export async function executeScorecard(opts: ExecuteOptions): Promise<ExecuteRes
   const naResult = (itemId: string, label: string): SubItemResult => ({
     itemId, label, status: 'not-applicable',
     note: defs.some(d => d.items.some(i => i.id === itemId && i.optionalLlm))
-      ? '规则评审不评这一项，运行完整评审后出结论'
-      : '未开启 LLM 评审，无法评判',
+      ? '只按规则评分时不评这一项，运行评审后出结论'
+      : '需要运行评审才能评分',
     evidence: [],
   });
   const errResult = (itemId: string, label: string, err: unknown): SubItemResult => ({

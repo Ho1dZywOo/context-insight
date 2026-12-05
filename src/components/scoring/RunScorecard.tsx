@@ -41,10 +41,10 @@ const MATE_DIM_TOTAL = BUILTIN_DIMENSIONS.filter(def => def.items.some(i => i.sc
 
 /** 总分算式的一句话说明：权重从维度定义现算，不手抄 */
 function formula(): string {
-  return `总分 = 否决（D1 判为未完成 → 总分 0，其他维度照常评供诊断）→ 加权（${BUILTIN_DIMENSIONS
+  return `总分 = 各维度得分 × 权重后相加，再按已评分的项占比折算。权重：${BUILTIN_DIMENSIONS
     .filter(def => (def.weightInTotal ?? 0) > 0)
-    .map(def => `${def.id} ${def.name} ${Math.round(def.weightInTotal! * 100)}%`)
-    .join(' · ')}）× 覆盖度折扣。`;
+    .map(def => `${def.name} ${Math.round(def.weightInTotal! * 100)}%`)
+    .join(' · ')}。任务没有完成时总分为 0，其他维度照常评分，供参考。`;
 }
 
 interface Snapshot {
@@ -143,7 +143,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
       onStart: () => { setNotice(null); setReviewError(null); },
       onDone: (got, failureNote) => {
         setSnap({ epoch: dataEpoch, state: 'ok', card: got });
-        if (failureNote) setNotice(`Mate Agent 部分维度失败，对应子项按规则层/无法评判回退：${failureNote}`);
+        if (failureNote) setNotice(`本机 Agent 有几个维度没评成，对应的项按规则评分或标为无法评判：${failureNote}`);
       },
       onError: setReviewError,
       onNotice: setNotice,
@@ -178,7 +178,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
       const res = await fetch(`${cardUrl}/baseline`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) { setNotice(data.error ?? `HTTP ${res.status}`); return; }
-      setNotice(`已设为 ${data.taskType} 类基线「${data.label}」（${data.metricsCount} 项度量）。重算后 D4/D5 按它评比值。`);
+      setNotice(`已设为 ${data.taskType} 类基线「${data.label}」（${data.metricsCount} 项度量）。之后重算时，「完成效率」会与它比较。`);
     } catch (e) {
       setNotice(e instanceof Error ? e.message : 'network error');
     } finally {
@@ -251,11 +251,11 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
   const moreActions: MoreAction[] = [
     {
       id: 'recompute', label: '重算', icon: <RefreshCwIcon className="size-4" />, onClick: () => void recompute(), disabled: locked, busy: recomputing,
-      title: '按现行口径重算规则部分（零 LLM）；评审运行中不可用',
+      title: '重新计算规则评分（不调用模型）；评审进行中不可用',
     },
     ...(completed && card!.taskType === 'operator' ? [{
       id: 'bench', label: '基准测试填报', icon: <FlaskConicalIcon className="size-4" />, onClick: () => setShowBenchReport(true), disabled: locked,
-      title: '填入排行榜总分（百分制），「基准测试评分」按它折算；未填默认 80',
+      title: '填入基准测试排行榜总分（百分制）；没有填写时按 80 分计',
     }] : []),
     ...(completed && soloTaskId ? [{
       id: 'lake', label: '评分上传', icon: <ShareIcon className="size-4" />, onClick: () => void reportToLake(), disabled: locked, busy: busy,
@@ -263,11 +263,11 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
     }] : []),
     ...(completed && card!.taskType !== 'unknown' ? [{
       id: 'baseline', label: '设为基线', icon: <TargetIcon className="size-4" />, onClick: () => void setBaseline(), disabled: locked, busy: busy,
-      title: '把这个 run 的度量设为它的任务类型的基线；重算后「完成效率」按它比',
+      title: '把这次运行的用量设为同类任务的基线；之后「完成效率」都与它比较',
     }] : []),
     {
       id: 'profile', label: '评分配置', icon: <SettingsIcon className="size-4" />, onClick: () => setShowProfile(true), disabled: locked,
-      title: '维度开关、子项权重与自定义维度',
+      title: '选择评哪些维度、每一项占多少比重，也可以添加自定义维度',
     },
   ];
 
@@ -300,7 +300,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
         aborted={card?.status === 'aborted' && (
           <div className="flex items-start gap-2 rounded-2xl bg-amber-500/10 px-4 py-3 text-[13px] text-amber-700 dark:text-amber-400" data-scorecard-aborted>
             <span className="font-medium">评价中止：发起会话被截断</span>
-            <span className="text-muted-foreground">截断的轨迹评不出完成度，整卡不评。</span>
+            <span className="text-muted-foreground">这次运行的记录不完整（发起会话被截断），无法判断任务是否完成，所以不评分。</span>
           </div>
         )}
         memberLabel={memberLabel}
@@ -311,7 +311,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
         criteria={(
           <>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              规则子项由代码直接算出、可复算；语义子项由「运行评审」激活；基准测试评分按填报折算（未填默认 80）。
+              能直接从记录里算出的项由代码计算，可以随时重算；需要理解内容才能判断的项，要点「运行评审」后才有分数；基准测试成绩按填报计算（没有填写时按 80 分计）。
             </p>
             <ScoringCriteria definitions={BUILTIN_DIMENSIONS} formula={formula()} profilesUrl="/api/observe/scoring/profiles" />
           </>
@@ -339,7 +339,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
         void read().then(got => {
           setSnap({ ...got, epoch: dataEpoch });
           if (got.card && !got.card.review) {
-            setNotice('基准测试填报已保存（立即生效）。当前卡尚未跑 LLM / Mate Agent 评审——语义子项还没有分，建议跑一次评审。');
+            setNotice('基准测试填报已保存（立即生效）。当前评分还没有运行过评审，需要判断的项还没有分数，建议运行一次评审。');
           }
         });
       }} />

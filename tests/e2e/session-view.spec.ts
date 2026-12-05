@@ -54,7 +54,7 @@ test.describe("Solo 会话视图", () => {
     await run.switchTab("score");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByTitle("导出评分 JSON（这个 run 的评分卡 + 维度定义快照——RSI 自循环演进语料）").click(),
+      page.getByTitle("导出评分 JSON（这次运行的评分结果和评分标准）").click(),
     ]);
     expect(download.suggestedFilename()).toMatch(/^session_.+_score\.json$/);
   });

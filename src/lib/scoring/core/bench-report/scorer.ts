@@ -25,7 +25,7 @@ export class BenchReportScorer extends Scorer {
 
   async run(ctx: ScorerContext): Promise<SubItemResult> {
     if (ctx.input.taskType !== 'operator') {
-      return notApplicable(ctx.def, '非算子类任务，无法评判');
+      return notApplicable(ctx.def, '这类任务没有基准测试，无法评判');
     }
     const bench = ctx.subjectId ? await loadSessionBenchReport(ctx.subjectId) : null;
     if (!bench) {
@@ -34,8 +34,8 @@ export class BenchReportScorer extends Scorer {
         unit: 'score/10',
         score: 0.8,
         defaulted: true,
-        formula: '未填报 基准测试结果，按默认 80 计（与基线相当档）',
-        note: '默认分（未填报）：在 Score 页「基准测试填报」填入 排行榜总分后重算生效',
+        formula: '还没有填写基准测试成绩，按默认 80 分计',
+        note: '这是默认分：在「更多 → 基准测试填报」里填入排行榜总分后生效',
       });
     }
     const v = benchToScore10(bench.score);
@@ -43,7 +43,7 @@ export class BenchReportScorer extends Scorer {
       value: v,
       unit: 'score/10',
       score: round2(v / 10),
-      formula: `基准测试总分 ${bench.score}/100 → ${v}/10`,
+      formula: `基准测试排行榜总分 ${bench.score} 分`,
       note: bench.note?.trim() ? bench.note.trim() : `填报于 ${bench.filledAt.slice(0, 10)}`,
     });
   }

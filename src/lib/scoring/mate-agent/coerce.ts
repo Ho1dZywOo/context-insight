@@ -126,7 +126,7 @@ export function mergeMateCard(
         if (coerced.status === 'not-applicable') {
           const fallback = ruleDim?.items.find(i => i.itemId === it.id) ?? coerced;
           const why = coerced.note && coerced.note !== '未覆盖' ? `：${coerced.note}` : '';
-          return { ...fallback, note: `Mate 评审未给出该子项${why}`, naKind: coerced.naKind ?? 'gap' };
+          return { ...fallback, note: `评审没有对这一项给出结论${why}`, naKind: coerced.naKind ?? 'gap' };
         }
         return coerced;
       }

@@ -39,7 +39,7 @@ const handlers = await import('@/lib/observe/run-handlers/scorecard');
 const { GET: runScoreGET, POST: runScorePOST } = handlers;
 const { GET: scoreExportGET } = await import('@/app/api/observe/run/[runId]/score-export/route');
 const { saveRun } = await import('@/lib/run/run-store');
-const { runScorecard, runScorecardWithLlm, SCORER_VERSION } = await import('@/lib/scoring');
+const { runScorecard, runScorecardWithLlm, SCORER_VERSION, RULE_ITEM_VERSION } = await import('@/lib/scoring');
 // Mate 评审不进 scoring 总出口：它依赖 mate-agent 的执行器（读磁盘上的评审说明），浏览器侧不加载
 const { runScorecardWithMate } = await import('@/lib/scoring/core/run-mate');
 const { setMateToolCommand } = await import('@/lib/scoring/mate-agent/cli');
@@ -243,7 +243,7 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     const { card } = await runScorecard(RUN_ID, fakePrisma as never);
     const status = itemOf(card, 'D1.verifiedRun');
     expect(status).toMatchObject({ verdict: 'passed', value: '57/57' });
-        expect(status.note).toContain('不可解析');
+        expect(status.note).toContain('读不出通过数量');
   });
 
   it('否决：最后读到的全局状态有未执行任务 → 完成度未完成 → 总分 0；其他维度照常评', async () => {
@@ -269,7 +269,7 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     const { card } = await runScorecard(RUN_ID, fakePrisma as never);
     // 7 个会话各有「继续」等用户轮；只有发起会话（6 轮）里的才算用户发言
     const similar = itemOf(card, 'D6.similarMessages');
-    expect(similar.formula).toContain('用户发言 6 条');
+    expect(similar.formula).toContain('你共发言 6 条');
     expect(similar.value).toBe(0);
   });
 
@@ -387,7 +387,7 @@ describe('run 评分卡：Mate Agent 评审', () => {
     expect(correctness.evidence.map(e => [e.member, e.turnIndex])).toEqual([['ses_main', 3], ['ses_a_e', 1]]);
     // Mate 没给的如实写明
     expect(itemOf(card, 'D2.redlines').status).toBe('not-applicable');
-    expect(itemOf(card, 'D2.redlines').note).toContain('Mate 评审未给出该子项');
+    expect(itemOf(card, 'D2.redlines').note).toContain('评审没有对这一项给出结论');
     const onDisk = JSON.parse(fs.readFileSync(path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`), 'utf-8')) as Card;
     expect(onDisk.meta?.scorerVersion).toBe(SCORER_VERSION);
     expect(onDisk.review?.reviewer).toBe('mate');
@@ -445,6 +445,41 @@ describe('run 评分卡：端点与存储', () => {
     const third = (await (await runScoreGET(get(), await paramsOf(RUN_ID))).json()) as { scorecard: { computedAt: string } };
     expect(third.scorecard.computedAt).not.toBe('2000-01-01T00:00:00.000Z');
     expect(await scorecardStore().listForBaseline()).toEqual([]);
+  });
+
+  it('GET：缓存卡的规则子项是旧口径（没有 ruleItemVersion）→ 规则类子项按现行评分器重算、维度分和总分重新聚合，评分时间、评审结果、评审给出的子项都不动；结果写回盘上', async () => {
+    const first = await runScorecard(RUN_ID, fakePrisma as never);
+    const file = path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`);
+    const onDisk = JSON.parse(fs.readFileSync(file, 'utf-8')) as Card;
+    expect(onDisk.meta?.ruleItemVersion).toBe(RULE_ITEM_VERSION);
+    const reviewedEvidence = [{ turnIndex: 1, member: 'ses_main', label: '评审给出的证据', impact: 'bad' as const }];
+    const oldMeta = { ...onDisk.meta! };
+    delete oldMeta.ruleItemVersion;
+    const withItems = (card: Card, map: (i: Card['dimensions'][number]['items'][number]) => Card['dimensions'][number]['items'][number]): Card => ({
+      ...card, dimensions: card.dimensions.map(d => ({ ...d, items: d.items.map(map) })),
+    });
+    fs.writeFileSync(file, JSON.stringify(withItems({
+      ...onDisk, computedAt: '2000-01-01T00:00:00.000Z', meta: oldMeta, review: { reviewer: 'mate', tool: 'opencode', completedAt: '2000-01-01T00:00:00.000Z' },
+    }, i => i.itemId === 'D2.destructive'
+      ? { ...i, value: '0 确凿 / 0 疑似', verdict: 'clean', evidence: [{ turnIndex: 0, member: 'ses_main', label: '旧口径的证据' }] }
+      : i.itemId === 'D3.correctness' ? { ...i, status: 'ok', score: 0.9, evidence: reviewedEvidence } : i)));
+    const served = (await (await runScoreGET(get(), await paramsOf(RUN_ID))).json()) as { scorecard: Card };
+    const item = (id: string) => served.scorecard.dimensions.flatMap(d => d.items).find(i => i.itemId === id)!;
+    // 规则子项：整个换成现行评分器算出来的（结果、证据都是），不再是旧口径那条
+    // （页面派生时会给子项补有效分 effScore，比较时去掉）
+    const strip = (i: Card['dimensions'][number]['items'][number]) => Object.fromEntries(Object.entries(i).filter(([k]) => k !== 'effScore'));
+    expect(JSON.stringify(strip(item('D2.destructive')))).toBe(JSON.stringify(strip(itemOf(first.card, 'D2.destructive'))));
+    expect(item('D2.destructive').evidence.some(e => e.label === '旧口径的证据')).toBe(false);
+    // 评审子项、评审盖章、评分时间：原样
+    expect(item('D3.correctness').evidence).toEqual(reviewedEvidence);
+    expect(served.scorecard.review).toMatchObject({ reviewer: 'mate', tool: 'opencode' });
+    expect(served.scorecard.computedAt).toBe('2000-01-01T00:00:00.000Z');
+    // 总分按「现行规则子项 + 盘上的评审子项」重新聚合：评审子项从无法评判变成 90 分，总分不再是规则卡的总分
+    expect(served.scorecard.framework.totalScore).not.toBe(first.card!.framework.totalScore);
+    // 刷新结果写回盘上，下次读不再重算规则层
+    const after = JSON.parse(fs.readFileSync(file, 'utf-8')) as Card;
+    expect(after.meta?.ruleItemVersion).toBe(RULE_ITEM_VERSION);
+    expect(after.computedAt).toBe('2000-01-01T00:00:00.000Z');
   });
 
   it('POST：强制重算（旧卡归档）', async () => {

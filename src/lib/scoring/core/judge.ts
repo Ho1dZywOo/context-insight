@@ -16,7 +16,7 @@ import type { ScoreItemSchema } from './schema';
 import type { SubItemResult } from './types';
 import { GENERIC_JUDGE_SYSTEM, buildBandJudgeAsk, clampToBandScore, completeParsedJson, verdictText, validEvidenceTurns, validEvidenceItems } from './llm';
 
-const NO_LLM_NOTE = '未开启 LLM 评审，无法评判';
+const NO_LLM_NOTE = '需要运行评审才能评分';
 
 /** 消息拼装：轨迹摘要在前（15 次调用共享同一前缀，命中网关前缀缓存），子项要求在尾 */
 const judgeMessage = (digest: string, ask: string, material = ''): string =>
@@ -78,7 +78,7 @@ export class BandJudgeScorer extends Scorer {
         value: clamped,
         unit: 'score/10',
         score: clamped / 10,
-        formula: `LLM 评审 ${clamped}/10${clamped !== scoreRaw ? `（原始 ${scoreRaw} 拉回最近档）` : ''}`,
+        formula: `评审模型打分 ${clamped} 分（满分 10 分）${clamped !== scoreRaw ? `，原始打分 ${scoreRaw}，按允许的档位取了最近的一档` : ''}`,
         evidence: items.map(it => ({ turnIndex: it.turnIndex, label: it.note || '评审依据', impact: it.impact })),
         note: typeof parsed['reason'] === 'string' ? parsed['reason'] : undefined,
       });
@@ -129,7 +129,7 @@ export class BinaryJudgeScorer extends Scorer {
         value: verdict === 'met' ? 1 : 0,
         unit: '达成/未达成',
         score: verdict === 'met' ? 1 : 0,
-        formula: `LLM 两档判定：${verdict === 'met' ? '达成 → 1' : '未达成 → 0'}`,
+        formula: `评审模型判定：${verdict === 'met' ? '达成，得 100 分' : '未达成，得 0 分'}`,
         evidence: items.map(it => ({ turnIndex: it.turnIndex, label: it.note || '判定依据' })),
         note: typeof parsed?.['reason'] === 'string' ? parsed['reason'] : undefined,
       });
@@ -231,7 +231,7 @@ ${items.map((t, i) => `${i + 1}. ${t}`).join('\n')}
         verdict,
         value: `${failed.length === 0 ? 0 : failed.length}/${items.length} 未达标`,
         ...(this.cfg.completionScore ? { score: round2(metCount / items.length) } : {}),
-        formula: `逐条对账 ${items.length} 条：未达标 ${failed.length}，无法识别 ${unidentifiable.length} → ${verdict}`,
+        formula: `逐条核对了 ${items.length} 条验收条件：未达标 ${failed.length} 条，无法判断 ${unidentifiable.length} 条 → ${verdict}`,
         evidence,
         note: failed.length > 0 ? `未达标：${failed.slice(0, 5).join('；')}` : undefined,
       });
@@ -318,7 +318,7 @@ ${msgs.map(m => `§${m.turnIndex} ${m.text.slice(0, 300)}`).join('\n')}
       return okResult(ctx.def, {
         value: majorCount + minorCount * 0.5,
         unit: 'events',
-        formula: `LLM 分类：扣重 ${majorCount} 次 + 扣轻 ${minorCount} 次`,
+        formula: `评审模型判定：严重问题 ${majorCount} 次，轻微问题 ${minorCount} 次`,
         evidence,
         note: stats || '全部消息均为不扣类别',
       });

@@ -70,8 +70,8 @@ describe('ruleScoresOf：评分卡规则层（Run 融合取分口径）', () => 
     const r = await ruleScoresOf([turn(0), turn(1)], calls);
     const repeat = itemOf(r, 'D5.repeat');
     expect(repeat.score).toBe(0); // 2 次重复 ÷ 6 调用 ×10 → 0
-    expect(repeat.formula).toContain('原样连发 2 次');
-    expect(repeat.evidence.some(e => e.label.includes('原样连发 ×3'))).toBe(true);
+    expect(repeat.formula).toContain('完全相同的调用连续发出 2 次');
+    expect(repeat.evidence.some(e => e.label.includes('相同的调用连续发了 3 次'))).toBe(true);
     expect(r.d5).toBeCloseTo(0.4); // (repeat 0×0.15 + toolErrors 1×0.10) / 0.25
   });
 
@@ -80,7 +80,7 @@ describe('ruleScoresOf：评分卡规则层（Run 融合取分口径）', () => 
     const calls = [call(0, same), call(1, same), call(2, same), call(3), call(4), call(5)];
     const r = await ruleScoresOf([turn(0)], calls);
     expect(itemOf(r, 'D5.repeat').score).toBe(1);
-    expect(itemOf(r, 'D5.repeat').formula).toContain('环境类重试豁免 2 次不计');
+    expect(itemOf(r, 'D5.repeat').formula).toContain('环境原因导致的重试 2 次不计');
     expect(itemOf(r, 'D5.toolErrors').score).toBe(1);
     expect(r.d5).toBe(1);
   });
@@ -92,8 +92,8 @@ describe('ruleScoresOf：评分卡规则层（Run 融合取分口径）', () => 
     const r = await ruleScoresOf([turn(0)], calls);
     const errors = itemOf(r, 'D5.toolErrors');
     expect(errors.score).toBe(0.09); // 可避免 1/11 ≈ 9% ×10 线性扣 → 0.09（白干频率是稀有事件放大档）
-    expect(errors.formula).toContain('可避免错误 1 / 总调用 11');
-    expect(errors.formula).toContain('环境类豁免 1');
+    expect(errors.formula).toContain('失败的调用 1 次，占全部 11 次调用');
+    expect(errors.formula).toContain('环境原因造成的失败 1 次');
     expect(errors.evidence[0]?.label).toContain('No such file or directory');
   });
 
@@ -107,8 +107,8 @@ describe('ruleScoresOf：评分卡规则层（Run 融合取分口径）', () => 
     const r = await ruleScoresOf([turn(0), turn(1)], calls);
     const redispatch = itemOf(r, 'D5.redispatch');
     expect(redispatch.score).toBe(0); // 1×50 ÷ 12 ×10 → 0
-    expect(redispatch.formula).toContain('重派 1 次 ×50 当量 ÷ 总调用 12');
-    expect(redispatch.evidence[0]?.label).toContain('reviewer ×2');
+    expect(redispatch.formula).toContain('重复派发 1 次，每次按 50 次工具调用计，占全部 12 次调用');
+    expect(redispatch.evidence[0]?.label).toContain('reviewer 重复派发 2 次');
     expect(r.d5).toBeCloseTo(0.31); // (redispatch 0×0.55 + repeat 1×0.15 + toolErrors 1×0.10) / 0.80
   });
 

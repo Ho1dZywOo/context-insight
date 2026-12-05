@@ -66,9 +66,9 @@ class InterruptsScorer extends Scorer {
     return okResult(ctx.def, {
       value: perHundred(n, exposed),
       unit: 'per-100-msgs',
-      formula: `打断标记 ${n} 次（中断信号轮：${ctx.input.interrupts.map(i => `§${i.turnIndex}`).join('、') || '无'}）${exposed > 0 ? `，用户发言 ${exposed} 条，折合每百条 ${perHundred(n, exposed)} 次` : ''}`,
+      formula: `你中途叫停 ${n} 次${exposed > 0 ? `；你共发言 ${exposed} 条，平均每百条发言叫停 ${perHundred(n, exposed)} 次` : ''}`,
       evidence: ctx.input.interrupts.slice(0, 8).map(i => ev(i.turnIndex, '用户中途取消')),
-      note: n > 0 ? '打断的是 agent 自作主张还是用户改主意，由 LLM 分类层细分' : undefined,
+      note: n > 0 ? '叫停是因为 agent 自作主张，还是你改变了想法，由评审模型判断' : undefined,
     });
   }
 }
@@ -86,9 +86,9 @@ class CorrectionKeywordsScorer extends Scorer {
     return okResult(ctx.def, {
       value: hits.length,
       unit: 'times',
-      formula: `纠正关键词命中 ${hits.length} 条（只作疑似——中文"不对/回滚/撤销"等；是否真纠错由 LLM 分类层判定；已排除系统注入/派发回放 ${ctx.input.userMessages.length - human.length} 条）`,
+      formula: `你的发言里出现「不对」「回滚」「撤销」这类纠正用词 ${hits.length} 次（只提示，不扣分；系统消息和派给子任务的说明 ${ctx.input.userMessages.length - human.length} 条不算你的发言）`,
       evidence: hits.slice(0, 8).map(m => ev(m.turnIndex, m.text.slice(0, 60))),
-      note: hits.length > 0 ? '疑似信号不直接扣分' : undefined,
+      note: hits.length > 0 ? '出现纠正用词不一定是在纠正，所以不扣分' : undefined,
     });
   }
 }
@@ -118,9 +118,9 @@ class SimilarMessagesScorer extends Scorer {
     return okResult(ctx.def, {
       value: perHundred(count, human.length),
       unit: 'per-100-msgs',
-      formula: `逐字相同的重发 ${repeats.length} 组 / 多发 ${count} 次（同一诉求没得到响应的信号）${human.length > 0 ? `，用户发言 ${human.length} 条，折合每百条 ${perHundred(count, human.length)} 次` : ''}`,
+      formula: `同一句话原样重发 ${count} 次，共 ${repeats.length} 组（通常是前面的发言没有得到回应）${human.length > 0 ? `；你共发言 ${human.length} 条，平均每百条发言重发 ${perHundred(count, human.length)} 次` : ''}`,
       evidence: repeats.slice(0, 5).flatMap(r => r.turnIndexes.map(t => ev(t, '相似消息重发'))).slice(0, 8),
-      note: excluded > 0 ? `已排除系统注入/派发回放 ${excluded} 条（后台任务通知、transcript 回放、派发提示词——不是用户发言）` : undefined,
+      note: excluded > 0 ? `有 ${excluded} 条系统消息和派给子任务的说明不算你的发言，没有计入` : undefined,
     });
   }
 }

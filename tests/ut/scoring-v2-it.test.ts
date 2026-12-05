@@ -201,7 +201,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
     const card = await runScorecard(`solo:${NOVERIFY}`, prisma, { store }).then(g => g.card!);
     const v = card!.dimensions.find(d => d.dimensionId === 'D1')!.items.find(i => i.itemId === 'D1.verifiedRun')!;
     expect(v.verdict).toBe('none');                       // grep "test" 不在白名单，不算验证
-    expect(v.value).toBe('改代码后无验证运行');
+    expect(v.value).toBe('改代码后没有运行测试');
     expect(v.evidence.length).toBe(1);
     expect(v.evidence[0]!.turnIndex).toBeGreaterThan(0);
     expect(v.evidence[0]!.label).toBe('最后一次改代码：/src/conf.ts');
@@ -289,8 +289,8 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
     const loop = card!.dimensions.find(d => d.dimensionId === 'D5')!.items.find(i => i.itemId === 'D5.redispatch')!;
     expect(loop.status).toBe('ok');
     expect(loop.value).toBe(2);                                    // Task29 簇 ×3 → 记 2；Task28 不合
-    expect(loop.formula).toContain('重派 2 次 ×50 当量');
-    expect(loop.evidence[0].label).toContain('kernel-verifier ×3');
+    expect(loop.formula).toContain('重复派发 2 次，每次按 50 次工具调用计');
+    expect(loop.evidence[0].label).toContain('kernel-verifier 重复派发 3 次');
     await prisma.session.deleteMany({ where: { taskId: LOOP_SID } }).catch(() => {});
   });
 

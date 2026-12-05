@@ -21,7 +21,7 @@ export const VETO_VERDICTS = ['未完成', 'violation'];
 // 判定，不是评审没干活；只有评审缺口（未开启 LLM 评审 / Mate 未给出子项）才拉低
 // 覆盖度。显式 naKind 优先，存量卡按 note 文案归类（现场 §f5fe259d 的
 // D3.testResults「缺少改代码后的测试运行」被覆盖度误折）
-const NA_GAP_RE = /未开启 LLM 评审|Mate 评审未给出/;
+const NA_GAP_RE = /需要运行评审才能评分|运行评审才能|评审没有对这一项给出结论|未开启 LLM 评审|Mate 评审未给出/;
 
 export function isNaReviewGap(item: SubItemResult): boolean {
   if (item.status !== 'not-applicable') return false;

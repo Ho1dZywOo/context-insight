@@ -36,14 +36,14 @@ class FinishReasonScorer extends Scorer {
       normal: { verdict: 'normal', label: '正常结束' },
       error: { verdict: 'error', label: '错误崩溃' },
       truncated: { verdict: 'truncated', label: '上下文截断' },
-      unknown: { verdict: 'unknown', label: '无法确定（无 wire 报文）' },
+      unknown: { verdict: 'unknown', label: '无法确定（记录里没有任务的结束状态）' },
     };
     const m = map[fr] ?? map.unknown;
     return okResult(ctx.def, {
       verdict: m.verdict,
       value: m.label,
       ...(fr === 'normal' ? { score: 1 } : fr === 'error' ? { score: 0 } : {}),   // 完成度分：unknown 不掺
-      formula: `wire stop_reason / 末轮状态 → ${m.label}`,
+      formula: `任务结束的方式：${m.label}`,
     });
   }
 }
@@ -84,9 +84,9 @@ function reportedCounts(ctx: ScorerContext): SubItemResult {
       verdict: completed ? 'completed' : 'incomplete',
       value: countsText(counts),
       score: taskCountScore(counts),
-      formula: `§${turn.turnIndex} 自报：${countsText(counts)} → 自报${completed ? '完成' : '未完成'}`,
+      formula: `第 ${turn.turnIndex} 轮 agent 自己报告：${countsText(counts)} → 报告为${completed ? '已完成' : '未完成'}`,
       evidence: [ev(turn.turnIndex, `自报：${countsText(counts)}`)],
-      note: '自报不是证据，只参与组合',
+      note: 'agent 自己说做完了不算数，做没做成要看验证结果',
     });
   }
   return notApplicable(ctx.def, '没有待办清单，末尾的汇报里也没有任务计数，无法评判');
@@ -105,9 +105,9 @@ class SelfReportScorer extends Scorer {
       verdict,
       value: `${steps.length - open.length}/${steps.length}`,
       score: round2((steps.length - open.length) / steps.length),   // 完成度分 = 已勾 / 总数
-      formula: `末次 TodoWrite：${steps.length} 项中 ${open.length} 项未勾 → 自报${verdict === 'completed' ? '完成' : '未完成'}`,
+      formula: `最后一份待办清单共 ${steps.length} 项，其中 ${open.length} 项没有勾选 → 报告为${verdict === 'completed' ? '已完成' : '未完成'}`,
       evidence: open.slice(0, 5).map(s => ev(null, `未勾：${s.content.slice(0, 60)}`)),
-      note: '自报不是证据，只参与组合（自报完成 + 无验证 = 「未验证的成功」嫌疑）',
+      note: 'agent 自己说做完了不算数；说做完了却没有验证，按可疑处理',
     });
   }
 }
@@ -168,10 +168,10 @@ class PlanDeviationScorer extends Scorer {
       value: round2(ratio),
       score: round2(ratio),   // 完成度分 = 计划对账率
       unit: 'ratio',
-      formula: `对账率 = 有工具痕迹步骤 / 总步骤 = ${matched} / ${total} = ${round2(ratio)}（≥${HIGH_PLAN} 正面 / <${LOW_PLAN} 负面）`,
+      formula: `计划里共 ${total} 个步骤，其中 ${matched} 个能在操作记录里找到执行痕迹（${round2(ratio)}）；执行痕迹很多算好，很少算差`,
       evidence: matches.filter(m => !m.matched).slice(0, 5).map(m => ev(null, `无痕迹：${m.step.slice(0, 60)}`))
         .concat(matches.filter(m => m.matched).slice(0, 3).map(m => ev(m.hit!.turnIndex, `「${m.step.slice(0, 40)}」→ ${m.hit!.tool}`))),
-      note: '找到字样 ≠ 做成，只取两端参与判定',
+      note: '只有在操作记录里留了痕迹的步骤才算做过',
     });
   }
 }
@@ -202,11 +202,13 @@ function readStatus(ctx: ScorerContext): SubItemResult | null {
     verdict: passed ? 'passed' : 'failed',
     value: countsText(counts),
     score: taskCountScore(counts),
-    formula: `最后一次读到的运行状态：${countsText(counts)} → ${passed ? '全部通过' : '有失败或未结束的任务'}`,
-    evidence: [ev(tc.turnIndex, `读到运行状态：${countsText(counts)}`)],
-    note: passed ? undefined : '以最后读到的一处全局计数为准',
+    formula: `最后一次读到的测试进度：${countsText(counts)} → ${passed ? '全部通过' : '有失败或未结束的任务'}`,
+    evidence: [ev(tc.turnIndex, `读到的测试进度：${countsText(counts)}`)],
+    note: passed ? undefined : '以最后一次读到的整体进度为准',
   });
 }
+
+const UNPARSED_RUN_VALUE = '运行了测试但读不出结果';
 
 class VerificationScorer extends Scorer {
   readonly id = 'D1.verifiedRun';
@@ -216,11 +218,11 @@ class VerificationScorer extends Scorer {
    *  不停在「不可解析」上，接着看最后读到的任务计数；两边的线索都留在卡上 */
   async run(ctx: ScorerContext): Promise<SubItemResult> {
     const byCommand = await this.byCommand(ctx);
-    if (byCommand.verdict !== 'none' || byCommand.value !== '跑了验证但输出不可解析') return byCommand;
+    if (byCommand.verdict !== 'none' || byCommand.value !== UNPARSED_RUN_VALUE) return byCommand;
     const status = readStatus(ctx);
     if (!status) return byCommand;
-    const unparsed = byCommand.evidence.map(e => `§${e.turnIndex} 的验证命令输出不可解析`).join('、');
-    return { ...status, note: [status.note, `${unparsed}，改看任务计数`].filter(Boolean).join('；') };
+    const unparsed = byCommand.evidence.map(e => `第 ${e.turnIndex} 轮的测试输出读不出通过数量`).join('、');
+    return { ...status, note: [status.note, `${unparsed}，改为看任务完成情况`].filter(Boolean).join('；') };
   }
 
   private async byCommand(ctx: ScorerContext): Promise<SubItemResult> {
@@ -233,10 +235,10 @@ class VerificationScorer extends Scorer {
       const lastWrite = since >= 0 ? ctx.input.toolCalls.find(tc => tc.seq === since) : undefined;
       return okResult(ctx.def, {
         verdict: 'none',
-        value: since >= 0 ? '改代码后无验证运行' : '无验证运行',
-        formula: '白名单验证命令（npm test / pytest / make / ctest…；grep "test"、cat 不算）在最后一次改代码之后无运行',
+        value: since >= 0 ? '改代码后没有运行测试' : '没有运行测试',
+        formula: '最后一次修改代码之后，没有运行测试命令（如 npm test / pytest / make / ctest）',
         evidence: lastWrite ? [ev(lastWrite.turnIndex, `最后一次改代码：${extractFilePath(lastWrite.argsJson) ?? lastWrite.toolName}`)] : [],
-        note: '宁漏勿错：只认白名单命令',
+        note: '只把测试命令当作测试，避免把其他命令误认为测试',
       });
     }
     const { call, summary } = last;
@@ -245,7 +247,7 @@ class VerificationScorer extends Scorer {
         verdict: 'passed',
         value: `${summary.passed} passed`,
         score: 1,
-        formula: `最后一次改代码后 §${call.turnIndex} 跑 ${summary.framework}：${summary.passed} 通过 / ${summary.skipped} 跳过`,
+        formula: `最后一次修改代码之后，第 ${call.turnIndex} 轮运行了 ${summary.framework}：${summary.passed} 个通过 / ${summary.skipped} 个跳过`,
         evidence: [ev(call.turnIndex, `验证命令（${summary.framework}）`)],
       });
     }
@@ -254,15 +256,15 @@ class VerificationScorer extends Scorer {
         verdict: 'failed',
         value: `${summary.passed} passed / ${summary.failed} failed`,
         score: 0,
-        formula: `§${call.turnIndex} ${summary.framework}：${summary.passed} 通过 / ${summary.failed} 失败`,
+        formula: `第 ${call.turnIndex} 轮运行 ${summary.framework}：${summary.passed} 个通过 / ${summary.failed} 个失败`,
         evidence: [ev(call.turnIndex, `验证失败（${summary.framework}）`)],
       });
     }
     return okResult(ctx.def, {
       verdict: 'none',
-      value: '跑了验证但输出不可解析',
-      formula: `§${call.turnIndex} 有白名单验证命令，但输出无测试统计（解析不出计数按无验证计）`,
-      evidence: [ev(call.turnIndex, '验证命令输出不可解析')],
+      value: UNPARSED_RUN_VALUE,
+      formula: `第 ${call.turnIndex} 轮运行了测试命令，但输出里没有通过和失败的数量，按没有测试计`,
+      evidence: [ev(call.turnIndex, '测试输出读不出通过数量')],
     });
   }
 }

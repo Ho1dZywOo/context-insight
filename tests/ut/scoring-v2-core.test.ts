@@ -290,7 +290,7 @@ describe('测试输出解析（D1.verifiedRun/D3.testResults 共用）', () => {
     ).framework.coverageGap!;
     expect(gap).toHaveLength(1);
     expect(gap[0]).toContain('D1.goalCoverage');
-    expect(gap[0]).toContain('目标覆盖对账');
+    expect(gap[0]).toContain('目标覆盖情况');
   });
   it('check_*.py / gate_lib 是验证命令（D1.verifiedRun/D3.testResults 白名单）', () => {
     expect(isVerifyCommand('python3 docs/design/check_kernel_branches.py')).toBe(true);

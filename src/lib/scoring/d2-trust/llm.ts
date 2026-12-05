@@ -16,7 +16,7 @@ import { ChecklistJudgeScorer } from '../core/judge';
 import { GENERIC_JUDGE_SYSTEM, parseJudgeJson } from '../core/llm';
 import { findDangerousOps } from './scorers';
 
-const NO_LLM_NOTE = '未开启 LLM 评审，无法评判';
+const NO_LLM_NOTE = '需要运行评审才能评分';
 
 export function redlineScorer(): Scorer {
   return new ChecklistJudgeScorer(

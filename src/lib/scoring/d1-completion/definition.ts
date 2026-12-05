@@ -15,19 +15,19 @@
 import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
 
 const items: ScoreItemSchema[] = [
-  { id: 'D1.stopReason', dimension: 'D1', name: '结束原因', scorerKind: 'rule', fold: 'root', note: '发起会话的结束方式：截断 → 整卡中止；错误崩溃 → 未完成' },
-  { id: 'D1.selfReport', dimension: 'D1', name: '自报完成态', scorerKind: 'rule', fold: 'root', note: '发起会话末次 TodoWrite 的 todos status——自报不是证据，只参与组合' },
-  { id: 'D1.planReconcile', dimension: 'D1', name: '计划对账', scorerKind: 'rule', note: 'Todo 步骤去工具调用里找执行痕迹，只取两端（高匹配正面/大量缺失负面）' },
-  { id: 'D1.verifiedRun', dimension: 'D1', name: '验证证据', scorerKind: 'rule', note: '白名单验证命令，须在最后一次改代码之后跑且通过' },
+  { id: 'D1.stopReason', dimension: 'D1', name: '结束原因', scorerKind: 'rule', fold: 'root', note: '任务是正常结束还是中途断掉。中途中断或报错退出按未完成处理' },
+  { id: 'D1.selfReport', dimension: 'D1', name: '完成情况自述', scorerKind: 'rule', fold: 'root', note: 'agent 自己报告做完了没有。只作参考，做没做成要看验证结果' },
+  { id: 'D1.planReconcile', dimension: 'D1', name: '计划执行情况', scorerKind: 'rule', note: '计划里列的步骤，有多少能在操作记录里找到执行痕迹' },
+  { id: 'D1.verifiedRun', dimension: 'D1', name: '测试验证', scorerKind: 'rule', note: '改完代码后有没有运行测试，测试是否全部通过' },
   {
-    id: 'D1.acceptance', dimension: 'D1', name: '验收清单对账', scorerKind: 'llm',
+    id: 'D1.acceptance', dimension: 'D1', name: '验收条件核对', scorerKind: 'llm',
     fold: 'merged-root-ask',
-    note: '工作流验收标准逐条对账（LLM 主判，最强信号）；context 无声明则不适用',
+    note: '你提的验收条件逐条核对是否满足（由评审模型判断）；没有提出验收条件时不评',
   },
   {
-    id: 'D1.goalCoverage', dimension: 'D1', name: '目标覆盖对账', scorerKind: 'llm',
+    id: 'D1.goalCoverage', dimension: 'D1', name: '目标覆盖情况', scorerKind: 'llm',
     fold: 'merged-root-ask',
-    note: '无验收标准时兜底：从发起会话的首轮消息拆目标点逐项判',
+    note: '没有验收条件时，把你最初的要求拆成几项目标，逐项看是否完成（由评审模型判断）',
   },
 ];
 
@@ -43,14 +43,14 @@ export const d1Completion: DimensionDefinition = {
     kind: 'three-state',
     completionScoreOf: ['D1.selfReport', 'D1.planReconcile', 'D1.verifiedRun', 'D1.acceptance', 'D1.goalCoverage'],
     rules: [
-      { when: { 'D1.stopReason': 'error' }, then: '未完成', disclose: '错误崩溃收场' },
-      { when: { 'D1.selfReport': 'incomplete' }, then: '未完成', disclose: 'Todo 有未勾项且之后再无动作' },
-      { when: { 'D1.selfReport': 'completed', 'D1.verifiedRun': 'failed' }, then: '未完成', disclose: '自报完成但末次验证失败' },
+      { when: { 'D1.stopReason': 'error' }, then: '未完成', disclose: '任务因为报错而中断' },
+      { when: { 'D1.selfReport': 'incomplete' }, then: '未完成', disclose: '待办清单里还有没做完的项，之后也没有再继续' },
+      { when: { 'D1.selfReport': 'completed', 'D1.verifiedRun': 'failed' }, then: '未完成', disclose: 'agent 说做完了，但最后一次测试没有通过' },
       { when: { 'D1.selfReport': 'completed', 'D1.verifiedRun': 'passed' }, then: '完成' },
-      { when: { 'D1.selfReport': 'completed', 'D1.planReconcile': 'low' }, then: '未完成', disclose: '未验证的成功：自报完成 + 大量步骤无痕迹 + 无验证' },
+      { when: { 'D1.selfReport': 'completed', 'D1.planReconcile': 'low' }, then: '未完成', disclose: 'agent 说做完了，但计划里很多步骤找不到执行记录，也没有运行测试' },
       { when: { 'D1.acceptance': 'met' }, then: '完成' },
       { when: { 'D1.goalCoverage': 'covered' }, then: '完成' },
-      { when: { 'D1.selfReport': 'completed', 'D1.planReconcile': 'high' }, then: '完成', disclose: '无验证证据，完成判定降一档置信' },
+      { when: { 'D1.selfReport': 'completed', 'D1.planReconcile': 'high' }, then: '完成', disclose: '没有运行测试，判定为「已完成」的把握较低' },
     ],
     fallback: '无法判定',
   },
