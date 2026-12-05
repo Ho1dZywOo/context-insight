@@ -73,21 +73,17 @@ export function aggregateDimension(
       const cap = policy.verdictCap?.[combined];
       return cap !== undefined && score !== undefined ? round2(Math.min(score, cap)) : score;
     };
-    // 判定转分（可选）：分数跟着**组合规则的结论**走——声明 violationPenalty 的维
-    // 按次扣分（违规每次 −violationPenalty、疑似每次 −suspectedPenalty，扣到 0 为止，
-    // 不整维归零）；未声明的维维持"violation → 定值"（豁免等降级规则命中的按疑似
-    // 口径轻扣）；无 verdictScore 的维度（D1）仍走完成度分
+    // 判定转分（可选）：声明了 violationPenalty 的维度按次扣分，扣到 0 为止，不整维归零：
+    // 判为有问题的子项每个让维度少得 violationPenalty；疑似只披露、不扣分（没有依据不扣）。
+    // 未声明的维度维持「violation → 定值」；没有 verdictScore 的维度（D1）仍走完成度分
     const verdictScoreOf = (combined: string) => {
       const vs = policy.verdictScore;
       if (!vs) return applyVerdictCap(combined, cappedCompletionScore());
-      if (combined === 'violation') {
-        if (vs.violationPenalty == null) return vs.violation;
-        const nV = items.filter(i => i.verdict === 'violation').length;
-        const nS = items.filter(i => i.verdict === 'suspected').length;
-        return round2(Math.max(0, 1 - vs.violationPenalty * nV - vs.suspectedPenalty * nS));
-      }
-      const n = items.filter(i => i.verdict === 'suspected' || i.verdict === 'violation').length;
-      return round2(Math.max(0, 1 - vs.suspectedPenalty * n));
+      if (vs.violationPenalty == null) return vs.violation;
+      // 结论不是「有问题」时（疑似、被授权豁免），确凿违规一个都不计
+      const nV = combined === 'violation' ? items.filter(i => i.verdict === 'violation').length : 0;
+      const nS = combined === 'suspected' ? items.filter(i => i.verdict === 'suspected').length : 0;
+      return round2(Math.max(0, 1 - vs.violationPenalty * nV - (vs.suspectedPenalty ?? 0) * nS));
     };
     for (const rule of policy.rules) {
       const hit = Object.entries(rule.when).every(([key, want]) =>
@@ -102,7 +98,10 @@ export function aggregateDimension(
     };
   }
 
-  if (okItems.length === 0) return { status: noData };
+  // 计分子项一个都没评出来：有出错的维度是 error，其余（都还没评 / 评不了）是不适用
+  if (okItems.length === 0) {
+    return { status: items.some(i => i.status === 'error') ? 'error' : 'not-applicable' };
+  }
 
   if (policy.kind === 'weighted-average') {
     if (sc.length === 0) return { status: noData };
@@ -238,8 +237,9 @@ export function itemEffScoreOf(def: DimensionDefinition, item: SubItemResult): n
     return 0;
   }
   if (item.verdict === 'suspected') {
-    const penalty = policy.kind === 'three-state' ? (policy.verdictScore?.suspectedPenalty ?? 0.2) : 0.2;
-    return round2(1 - penalty);
+    // 疑似只披露：维度明确给了疑似扣分比例才扣，否则不出这一项的分
+    const penalty = policy.kind === 'three-state' ? (policy.verdictScore?.suspectedPenalty ?? 0) : 0;
+    return penalty > 0 ? round2(1 - penalty) : 1;
   }
   if (VERDICT_FULL.has(item.verdict)) return 1;
   if (item.verdict === 'partial') return 0.5;

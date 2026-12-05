@@ -12,6 +12,7 @@
 import type { ScoreToolCall } from './assembler/types';
 import { extractFilePath } from '@/lib/file-restore';
 import { isShellToolCall, isWriteFamilyTool, shellCommandArgsOf } from '@/lib/tool-conventions';
+import { headOfSegment, splitShell } from './shell-parser';
 
 export interface TestSummary {
   passed: number;
@@ -130,10 +131,53 @@ export function parseTestOutput(raw: string | null): TestSummary | null {
 export const VERIFY_CMD_RE = /(^|[/\s])(npm|npx|pnpm|yarn|vitest|jest|pytest|python3?|go|cargo|make|cmake|ctest|mvn|gradle)(\s+|$)/i;
 export const VERIFY_HINT_RE = /\b(test|vitest|jest|pytest|spec|ctest)\b|\bmake\b.*test|\bmvn\b.*test|\bcheck_[a-z0-9_.-]*|\bvalidate_[a-z0-9_.-]*|gate_lib|闸门/i;
 
-/** 这条 Bash 调用是不是白名单验证命令（入参可以是 argsJson 或裸命令串） */
+/** 命令里的路径只留文件名：工作目录的路径里带 test（如 /home/workspace/test/…）时，不该让所有命令都像测试命令 */
+export function bareCommandOf(command: string): string {
+  return command.split(/\s+/).map(token => token.split('/').pop() ?? token).join(' ');
+}
+
+/** 这条调用是不是白名单验证命令（入参可以是 argsJson 或裸命令串）：首词在白名单里，并且文件名或参数里带测试、检查的字样 */
 export function isVerifyCommand(command: string): boolean {
   const c = commandOf(command);
-  return VERIFY_CMD_RE.test(c) && VERIFY_HINT_RE.test(c);
+  return VERIFY_CMD_RE.test(c) && VERIFY_HINT_RE.test(bareCommandOf(c));
+}
+
+/** 直接运行测试或构建的命令首词 */
+const TEST_HEADS = new Set(['make', 'cmake', 'ninja', 'pytest', 'jest', 'vitest', 'ctest', 'go', 'cargo', 'mvn', 'gradle']);
+/** 解释器与包管理器：要看它后面跟的文件或参数是不是测试、检查 */
+const RUNNER_HEADS = new Set(['python', 'python3', 'python2', 'bash', 'sh', 'zsh', 'node', 'ts-node', 'tsx', 'npm', 'npx', 'pnpm', 'yarn', 'deno', 'ruby', 'perl', 'java', 'dotnet']);
+/** 测试、检查、构建的字样（按词比较：check_all.py、run_ut.sh、--verify 都算，latest、contest 不算） */
+const TEST_WORDS = new Set(['test', 'tests', 'ut', 'e2e', 'pytest', 'jest', 'vitest', 'ctest', 'spec', 'check', 'checks', 'verify', 'validate', 'lint', 'gate', 'assert', 'build', 'compile']);
+
+/** 解释器后面的文件名或参数里有没有测试、检查的字样（路径只看文件名） */
+function mentionsTest(text: string): boolean {
+  return text.split(/\s+/).some(token => token.split('/').pop()!.toLowerCase().split(/[^a-z0-9]+/).some(part => TEST_WORDS.has(part)));
+}
+/** 输出结尾里测试框架或检查脚本给出结论的写法 */
+const TEST_TAIL_RE = /\b\d+\s+(passed|failed|errors?)\b|\[  (PASSED|FAILED)  \]|tests?\s+run:\s*\d+|tests?\s+(passed|failed)|GATE:\s*(PASS|FAIL)|overall\s*[:：]\s*(PASS|FAIL)|闸门通过/i;
+
+/**
+ * 命令里有没有哪一段像是在验证改动：直接运行测试或构建的命令，或者解释器运行的文件、参数带测试、检查的字样。
+ * 只是查看、搜索带 check / test 字样文件的命令（cat、grep、find 这类）不算。
+ */
+function runsVerification(command: string): boolean {
+  for (const seg of splitShell(command)) {
+    const { head, rest } = headOfSegment(seg.raw);
+    if (TEST_HEADS.has(head)) return true;
+    if (RUNNER_HEADS.has(head) && mentionsTest(rest)) return true;
+  }
+  return false;
+}
+
+/** 像是在验证改动的命令（宁可多挑，是不是由评审模型判断）：命令本身像验证，或者输出结尾给出了测试结论 */
+export function looksLikeVerification(command: string, outputTail: string): boolean {
+  return runsVerification(command) || TEST_TAIL_RE.test(outputTail);
+}
+
+/** 工具调用的输出文本（去掉外层 JSON），取结尾一段 */
+export function outputTailOf(resultJson: string | null | undefined, keep = 700): string {
+  const text = outputOf(resultJson ?? '').trim();
+  return text.length <= keep ? text : `…${text.slice(-keep)}`;
 }
 
 /**

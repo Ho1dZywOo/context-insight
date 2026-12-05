@@ -197,7 +197,8 @@ function buildWireChars(sourcePath: string): WireSummary | null {
 }
 
 // ── 结束原因（D1.stopReason 前置门的原料）───────────────────────────
-function detectFinishReason(sourcePath: string | null, turns: ScoreTurn[]): CollectedData['finishReason'] {
+/** 有 wire 数据看 wire；没有（比如会话来自 opencode 数据库）看最后一轮模型给出的结束状态 */
+export function detectFinishReason(sourcePath: string | null, turns: ScoreTurn[]): CollectedData['finishReason'] {
   if (sourcePath) {
     let lines: ReturnType<typeof parseJsonlLines> = [];
     try {
@@ -218,12 +219,20 @@ function detectFinishReason(sourcePath: string | null, turns: ScoreTurn[]): Coll
     if (lastStop === 'error' || lastStop === 'refusal') return 'error';
     if (lastStop) return 'normal';
   }
-  // 无 wire：末尾打断标记 → truncated；末轮报错 → error；否则 unknown（放行，宁可放过）
+  // 没有 wire：先看末尾的打断标记（用户取消留下的系统提示），再看最后一个助手轮模型给出的
+  // 结束状态（各框架写法归一）。停在工具调用上、没有记录的一律算 unknown（放行，宁可放过）
   const lastAssistant = [...turns].reverse().find(t => t.role === 'assistant');
   const tail = lastAssistant ? turns.filter(t => t.turnIndex > lastAssistant.turnIndex) : [];
   if (tail.some(t => INTERRUPT_RE.test(`${t.content ?? ''}${t.contentSummary ?? ''}`))) return 'truncated';
-  const errorTail = turns.filter(t => t.role === 'assistant').slice(-3);
-  if (errorTail.length > 0 && errorTail.every(t => (t.contentSummary ?? '').length === 0 && t.totalTokens === 0)) return 'unknown';
+  return finishReasonOfTurn(lastAssistant?.finishReason);
+}
+
+/** 单轮结束状态 → 任务结束原因：只认能确定的写法，其余 unknown */
+export function finishReasonOfTurn(reason: string | null | undefined): CollectedData['finishReason'] {
+  const r = String(reason ?? '').toLowerCase();
+  if (r === 'length' || r === 'max_tokens') return 'truncated';
+  if (r === 'error') return 'error';
+  if (r === 'stop' || r === 'end_turn' || r === 'completed') return 'normal';
   return 'unknown';
 }
 
@@ -281,6 +290,7 @@ interface TurnRowLike {
   createdAt: Date | null;
   createdAt_ts: Date | null;
   model: string | null;
+  finishReason?: string | null;
 }
 
 interface ToolCallRowLike {
@@ -314,6 +324,7 @@ function toScoreTurn(t: TurnRowLike): ScoreTurn {
     createdAtISO: t.createdAt ? t.createdAt.toISOString() : null,
     createdAtTsISO: t.createdAt_ts ? t.createdAt_ts.toISOString() : null,
     model: t.model,
+    finishReason: t.finishReason ?? null,
   };
 }
 
@@ -368,7 +379,7 @@ export async function collectRuleInputs(
       sessionId: true,
       id: true, turnIndex: true, role: true, agentName: true, isSubagent: true, subagentSessionId: true,
       contentSummary: true, content: true, totalTokens: true, inputTokens: true, inputMessagesTokens: true,
-      latencyMs: true, createdAt: true, createdAt_ts: true, model: true,
+      latencyMs: true, createdAt: true, createdAt_ts: true, model: true, finishReason: true,
     },
   });
   const toolCallRows = await prisma.toolCall.findMany({

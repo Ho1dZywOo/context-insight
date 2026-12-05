@@ -26,16 +26,17 @@ import { CachedLlmClient, llmCacheDir } from './llm-cache';
 import { scorecardStore, fileIdOfSubject, type ScorecardStore } from './store';
 import { SCORECARD_SCHEMA, type Scorecard } from './types';
 import { loadRegistry, type Registry } from '../registry';
+import type { ScoreItemSchema } from './schema';
 
 export const SCORER_VERSION = 'v3.0';
 /** LLM 评审的提示词版本（进缓存键；改提示词时升版） */
-export const LLM_PROMPT_VERSION = 'run-judge-v1';
+export const LLM_PROMPT_VERSION = 'run-judge-v2';
 /**
  * 规则类子项的口径版本。只改了规则评分器（证据怎么列、怎么判）而没有改评审提示词和卡结构时
  * 升这一位：缓存的卡读出来时，规则类子项按现行评分器重算一遍再重新聚合各维度分和总分，
  * 评审出来的子项和评审盖章都原样保留——不必为此重算整张卡（重算会把花钱做的评审清掉）。
  */
-export const RULE_ITEM_VERSION = 3;
+export const RULE_ITEM_VERSION = 5;
 const LLM_CONCURRENCY = 3;
 
 export interface RunScorecardOptions {
@@ -104,8 +105,11 @@ function baseCard(runId: string, run: RunInput, registry: Registry, dimensions: 
 export async function refreshRuleItems(card: Scorecard, run: RunInput, registry: Registry): Promise<Scorecard> {
   const { dimensions } = await executeScorecard({ subject: card.subject, defs: registry.defs, scorerOf: registry.scorerOf, run });
   // 由代码直接算出的子项（规则、与基准比较、用户填报）都换成现行结果；评审出来的子项保留
+  // 还没有评审过的卡，评审子项里规则自己能定下的结果（没有候选、事实已经足够）也一并换新；
+  // 评审过的卡不动评审子项
+  const direct = (i: ScoreItemSchema) => i.scorerKind === 'rule' || i.scorerKind === 'baseline-compare' || i.scorerKind === 'user-input';
   const ruleIds = new Set(
-    registry.defs.flatMap(d => d.items).filter(i => i.scorerKind === 'rule' || i.scorerKind === 'baseline-compare' || i.scorerKind === 'user-input').map(i => i.id),
+    registry.defs.flatMap(d => d.items).filter(i => direct(i) || (card.review == null && i.scorerKind === 'llm')).map(i => i.id),
   );
   const fresh = new Map(dimensions.flatMap(d => d.items).filter(i => ruleIds.has(i.itemId)).map(i => [i.itemId, i]));
   const reaggregateWithLog = (c: Scorecard): Scorecard => {

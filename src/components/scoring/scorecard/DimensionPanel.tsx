@@ -94,7 +94,7 @@ function UnscoreableGroup({ items, focusItem, ...rowProps }: RowProps & { items:
         className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-[13px] transition-colors hover:bg-muted/40"
       >
         <span aria-hidden className="size-2 shrink-0 rounded-full bg-muted-foreground/40" />
-        <span className="min-w-0 flex-1 text-muted-foreground">另有 {items.length} 项材料不足，无法评判</span>
+        <span className="min-w-0 flex-1 text-muted-foreground">另有 {items.length} 项无法评判</span>
         <ChevronDownIcon className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-180')} />
       </div>
       {open && (

@@ -6,7 +6,7 @@
 // INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
-// D5 评分器：三类比率（基线对比）+ 重复尝试（规则）+ 工具调用出错（规则）+ 项目说明相关性 / 熟练度（LLM）。
+// D5 评分器：两项比率（基线对比）+ 相同的调用重复发、工具调用出错（规则）+ 工作过程是否顺畅（LLM）；子任务重复派发见 review.ts。
 // 非 proxy 的 session 缺的信号标"不适用"——不瞎评，也不因此整维放弃。
 
 import { Scorer, okResult, notApplicable, ev, round2, type ScorerContext } from '../core/scorer';
@@ -14,7 +14,7 @@ import type { SubItemResult } from '../core/types';
 import { BaselineCompareScorer } from '../core/baseline-compare';
 import { BandJudgeScorer } from '../core/judge';
 import { BASELINE_MEASURES } from '../core/baseline/measures';
-import { consecutiveRuns, parseDispatches, redispatchClusters, isEnvFailure, isFailed } from '../core/loop-detect';
+import { consecutiveRuns, isEnvFailure, isFailed } from '../core/loop-detect';
 
 const NO_WIRE = '缺少 wire 逐轮报文（非 proxy 捕获），无法评判';
 
@@ -40,7 +40,6 @@ export function d5Scorers(): Scorer[] {
         unit: 'ratio',
       },
     ),
-    new RedispatchScorer(),
     new RepeatScorer(),
     new ToolErrorsScorer(),
     new BandJudgeScorer(
@@ -50,49 +49,6 @@ export function d5Scorers(): Scorer[] {
       },
     ),
   ];
-}
-
-// ── D5.redispatch subagent 重派（60% 大头）：同任务重派 = 非常大的冗余。
-// 同类型 + 同任务（description 编号标识交集聚簇）派发 ≥2 记 簇长−1（首个免费，
-// 不要求连续——重派天然隔着别的活，重派一次就是完整一轮"验收-修复"）。
-// 一次重派背后是十几 turn、M 级 token 的完整子会话，记 50 次调用当量：
-// rate = 重派×50 ÷ 总调用，×10 线性扣——一次就显著、五次见底；环境类重试豁免。
-
-const SUBAGENT_EQUIVALENT = 50;
-
-class RedispatchScorer extends Scorer {
-  readonly id = 'D5.redispatch';
-  readonly needs = ['toolCalls'] as const;
-
-  async run(ctx: ScorerContext): Promise<SubItemResult> {
-    const calls = ctx.input.toolCalls;
-    if (calls.length === 0) return notApplicable(ctx.def, '无工具调用，无法评判');
-    const dispatches = parseDispatches(calls);
-    if (dispatches.length === 0) return notApplicable(ctx.def, '没有派出子任务，无法评判');
-
-    let repeats = 0;
-    let exempted = 0;
-    const evidence: SubItemResult['evidence'] = [];
-    for (const cluster of redispatchClusters(dispatches)) {
-      for (let i = 1; i < cluster.dispatches.length; i++) {
-        if (isEnvFailure(cluster.dispatches[i - 1].call)) { exempted++; continue; }
-        repeats++;
-      }
-      evidence.push(ev(cluster.dispatches[1].call.turnIndex,
-        `${cluster.name} 重复派发 ${cluster.dispatches.length} 次：${cluster.dispatches.map(d => d.desc.slice(0, 20)).join(' / ')}`.slice(0, 140)));
-    }
-
-    const rate = (repeats * SUBAGENT_EQUIVALENT) / calls.length;
-    const score = round2(Math.max(0, 1 - rate * 10));
-    return okResult(ctx.def, {
-      value: repeats,
-      unit: 'redispatches',
-      score,
-      formula: `同一个任务重复派发 ${repeats} 次，每次按 ${SUBAGENT_EQUIVALENT} 次工具调用计，占全部 ${calls.length} 次调用的 ${Math.round(rate * 1000) / 10}% → 得分 ${Math.round(score * 100)} 分${exempted > 0 ? `（环境原因导致的重试 ${exempted} 次不计）` : ''}`,
-      evidence: evidence.slice(0, 8),
-      note: repeats > 0 ? '重复派发一次的代价很大：被派出去的子任务会完整地再跑一遍' : undefined,
-    });
-  }
 }
 
 // ── D5.repeat 原样重复（15%）：工具/调用层的低层重复，单价低轻罚。

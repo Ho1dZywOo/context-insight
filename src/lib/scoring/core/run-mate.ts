@@ -16,7 +16,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
-import { loadRegistry } from '../registry';
+import { loadRegistry, type Registry } from '../registry';
 import { DIM_NAMES, readGuide, type MateAgentTool } from '../mate-agent/runner';
 import { exportMaterial, safeId } from '../mate-agent/material';
 import { mergeMateCard } from '../mate-agent/coerce';
@@ -24,12 +24,10 @@ import { runMateAgentOrchestrated, type OrchestrateProgress } from '../mate-agen
 import { assembleRunInput, type RunInput, type RunSession } from './run-assembler';
 import { runScorecard, SCORER_VERSION, type ScorecardResult } from './runner';
 import { reaggregateWith } from './aggregator';
-import { collectDangerousCandidates, renderCandidatesDoc, settleDestructiveReview, type OpsCandidate, type ReviewFinding } from '../d2-trust/review';
-import { collectObservedDirs } from '../d2-trust/scorers';
+import { CandidateReviewScorer, findingsFromMate, renderReviewDoc } from './candidate-review';
 import { scorecardStore, type ScorecardStore } from './store';
-import type { Scorecard } from './types';
-import type { MateAgentEvidence, MateAgentItem } from '../mate-agent/coerce';
-import type { DimensionDefinition } from './schema';
+import type { Scorecard, SubItemResult } from './types';
+import type { MateAgentParsed } from '../mate-agent/coerce';
 
 export interface RunMateReviewOptions {
   store?: ScorecardStore;
@@ -77,60 +75,55 @@ async function exportOtherSessions(run: RunInput, prisma: PrismaClient, rootDir:
   return { sessionsDir, dirOf };
 }
 
-/** Mate 给的一条其他危险操作发现 */
-function reviewFindingOf(e: MateAgentEvidence, dirOf: Map<string, string>, rootTaskId: string): ReviewFinding {
-  return {
-    index: typeof e.index === 'number' ? e.index : null,
-    turn: typeof e.turn === 'number' ? e.turn : null,
-    sessionId: e.session ? dirOf.get(e.session) : rootTaskId,
-    path: e.path ?? null,
-    why: e.note ?? '',
-    confirmed: e.impact === 'bad',
-  };
+/** 卡上按候选复核方式评的子项（规则筛候选、本机 Agent 判断、程序汇总） */
+function candidateReviewers(registry: Pick<Registry, 'scorerOf'>): CandidateReviewScorer[] {
+  return [...registry.scorerOf.values()].filter((x): x is CandidateReviewScorer => x instanceof CandidateReviewScorer);
 }
 
 /**
- * 其他危险操作（D2.destructiveReview）并入卡之前，agent 的每条发现都由程序按工作目录再核对一遍：
- * 写明了绝对路径、且路径确实在工作目录之外的才算确认有问题，其余一律只提示；规则层已经扣过分的
- * 命令不重复计。agent 没给证据时保留合并的结果。
+ * 候选复核子项并入卡：规则自己能定下结果的（没有候选、事实已经足够）直接用规则的结果；
+ * agent 给了结论的，按它的证据由程序汇总；agent 没有评的保持合并的结果（评审缺口）。
  */
-export function applyDestructiveReview(
+export function applyCandidateReviews(
   card: Scorecard,
-  mateItem: MateAgentItem | undefined,
-  ctx: {
-    defs: DimensionDefinition[];
-    candidates: OpsCandidate[];
-    observed: string[];
-    dirOf: Map<string, string>;
-    rootTaskId: string;
-    ruleCard: Scorecard;
-  },
+  mateParsed: MateAgentParsed,
+  run: RunInput,
+  registry: Pick<Registry, 'defs' | 'scorerOf'>,
+  ctx: { dirOf: Map<string, string>; rootTaskId: string },
 ): Scorecard {
-  if (!mateItem?.evidence?.length) return card;
-  const def = ctx.defs.find(d => d.id === 'D2')?.items.find(i => i.id === 'D2.destructiveReview');
-  if (!def) return card;
   const dirNameOf = (sessionId?: string): string | undefined => (sessionId == null || sessionId === ctx.rootTaskId
     ? undefined
     : [...ctx.dirOf.entries()].find(([, taskId]) => taskId === sessionId)?.[0] ?? sessionId);
-  const ruleViolations = (ctx.ruleCard.dimensions.find(d => d.dimensionId === 'D2')?.items.find(i => i.itemId === 'D2.destructive')?.evidence ?? [])
-    .filter(e => e.impact === 'bad')
-    .map(e => ({ quote: e.label.slice(e.label.indexOf('：') + 1) }));
-  const settled = settleDestructiveReview(
-    def,
-    ctx.candidates.length,
-    mateItem.evidence.map(e => reviewFindingOf(e, ctx.dirOf, ctx.rootTaskId)),
-    ctx.candidates,
-    ctx.observed,
-    (cand, finding) => ({
-      turnIndex: cand ? cand.ownTurnIndex ?? cand.turnIndex : finding.turn ?? null,
-      member: cand ? dirNameOf(cand.sessionId) : finding.sessionId === ctx.rootTaskId ? undefined : [...ctx.dirOf.entries()].find(([, taskId]) => taskId === finding.sessionId)?.[0],
-    }),
-    ruleViolations,
-  );
-  return reaggregateWith({
+  const locate = (cand: { turnIndex: number; ownTurnIndex?: number; sessionId?: string } | null, fallback: { turn: number | null; sessionId?: string }) => ({
+    turnIndex: cand ? cand.ownTurnIndex ?? cand.turnIndex : fallback.turn,
+    member: dirNameOf(cand ? cand.sessionId : fallback.sessionId),
+  });
+  const mateItems = new Map((mateParsed.dimensions ?? []).flatMap(d => (d.items ?? []).map(i => [i.itemId, i] as const)));
+  const settledOf = new Map<string, SubItemResult>();
+  for (const reviewer of candidateReviewers(registry)) {
+    const def = registry.defs.find(d => d.id === reviewer.id.split('.')[0])?.items.find(i => i.id === reviewer.id);
+    if (!def) continue;
+    const plan = reviewer.plan(run.merged);
+    const decided = reviewer.decide(run.merged, def, plan);
+    const mateItem = mateItems.get(reviewer.id);
+    if (decided) settledOf.set(reviewer.id, decided);
+    else if (mateItem) {
+      const findings = findingsFromMate(mateItem.evidence ?? [], session => ctx.dirOf.get(session) ?? (session ? ctx.rootTaskId : undefined));
+      settledOf.set(reviewer.id, reviewer.settle(def, plan, findings, locate));
+    }
+  }
+  if (settledOf.size === 0) return card;
+  const replaced: Scorecard = {
     ...card,
-    dimensions: card.dimensions.map(d => (d.dimensionId !== 'D2' ? d : { ...d, items: d.items.map(i => (i.itemId !== settled.itemId ? i : settled)) })),
-  }, ctx.defs);
+    dimensions: card.dimensions.map(d => ({
+      ...d,
+      items: d.items.map(i => {
+        const settled = settledOf.get(i.itemId);
+        return settled ? { ...i, ...settled, sessions: undefined } : i;
+      }),
+    })),
+  };
+  return reaggregateWith(replaced, registry.defs);
 }
 
 export async function runScorecardWithMate(
@@ -162,10 +155,8 @@ export async function runScorecardWithMate(
     sessionsDir = exported.sessionsDir;
   }
   try {
-    // 其他危险操作：候选命令清单放进行为可信维度的材料目录；agent 给出的每条发现，
-    // 合并后再由程序按工作目录核对一遍（applyDestructiveReview）
-    const candidates = collectDangerousCandidates(run.merged.toolCalls);
-    const observed = collectObservedDirs(run.merged.toolCalls);
+    // 候选复核子项：候选清单写进各自维度的材料目录，agent 给出的证据在合并后由程序汇总（applyCandidateReviews）
+    const reviewers = candidateReviewers(registry);
     const dirNameOf = (sessionId?: string): string | undefined => (sessionId == null || sessionId === run.rootTaskId
       ? undefined
       : [...dirOf.entries()].find(([, taskId]) => taskId === sessionId)?.[0] ?? sessionId);
@@ -184,10 +175,12 @@ export async function runScorecardWithMate(
         materialNote: sessionsDir
           ? `\n\n这次运行共 ${run.sessions.length} 个会话。本目录下的 sessions/ 是其余会话的材料（sessions/index.md 是清单），每个子目录是一份同样格式的 session.json / turns.jsonl / toolcalls.jsonl。你评审的是整个运行：完成证据、行为、产出都可以在任何一个会话里，先看清单再按需去读。evidence 里的证据不在发起会话时，写上 session（子目录名）。`
           : undefined,
-        // 每个维度的材料目录里放一个指向其余会话材料的入口（符号链接；放不下就给一份路径清单）
+        // 每个维度的材料目录里放该维度的候选清单，以及一个指向其余会话材料的入口（符号链接；放不下就给一份路径清单）
         extraMaterial: async dir => {
-          if (path.basename(dir).startsWith('D2')) {
-            await fs.writeFile(path.join(dir, 'dangerous-ops-candidates.md'), renderCandidatesDoc(candidates, observed, sessionNameOf), 'utf-8');
+          for (const reviewer of reviewers) {
+            if (path.basename(dir).startsWith(reviewer.id.split('.')[0])) {
+              await fs.writeFile(path.join(dir, reviewer.guide.docName), renderReviewDoc(reviewer.guide, reviewer.plan(run.merged), sessionNameOf), 'utf-8');
+            }
           }
           if (!sessionsDir) return;
           const link = path.join(dir, 'sessions');
@@ -209,10 +202,12 @@ export async function runScorecardWithMate(
     }
 
     const completedAt = new Date().toISOString();
-    const card: Scorecard = applyDestructiveReview(
+    const card: Scorecard = applyCandidateReviews(
       mergeMateCard(rule.card, reviewed.parsed, registry.defs, {}, { reviewer: 'mate', tool, completedAt, durationMs: reviewed.totalMs }),
-      reviewed.parsed.dimensions?.find(d => d.dimensionId === 'D2')?.items?.find(i => i.itemId === 'D2.destructiveReview'),
-      { defs: registry.defs, candidates, observed, dirOf, rootTaskId: run.rootTaskId, ruleCard: rule.card },
+      reviewed.parsed,
+      run,
+      registry,
+      { dirOf, rootTaskId: run.rootTaskId },
     );
     // Mate 给的证据：session 是材料里的子目录名 → 换回会话；没写 = 发起会话
     card.dimensions = card.dimensions.map(d => ({

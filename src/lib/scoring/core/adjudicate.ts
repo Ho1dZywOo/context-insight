@@ -63,7 +63,8 @@ function dimDisclose(items: SubItemResult[]): string | undefined {
 /**
  * 覆盖层：把确认状态应用到卡上并重新聚合（维度分 + 整卡）。
  * - 疑似子项默认先不扣分（verdict 暂转 clean，adjState=pending）
- * - 任一疑似点确认有问题 → 恢复 suspected（按子项扣 0.2，与原口径一致）
+ * - 任一疑似点确认有问题 → 这一子项按确凿有问题计（verdict: violation，扣分口径与规则判出的确凿问题相同：
+ *   疑似本身不扣分，你确认了才算）
  * - 全部疑似点确认没问题 → clean 出池（note 留痕）
  * liveProfile 传入当前生效 profile（registry.profile）：与卡的 profile 不一致（卡算完
  * 用户换了模板）时不重聚合分数——旧子项 × 新权重 = 两头不是的混合总分；子项级
@@ -93,7 +94,7 @@ export function applyAdjudications(
       const problems = evidence.filter(e => e.adj === 'problem').length;
       const pending = evidence.filter(e => !e.adj).length;
       if (problems > 0) {
-        return { ...item, evidence, adjState: 'problem' as const, verdict: 'suspected', note: `你已确认：其中 ${problems} 条疑似操作确实有问题（已扣分）` };
+        return { ...item, evidence, adjState: 'problem' as const, verdict: 'violation', note: `你已确认：其中 ${problems} 条疑似操作确实有问题（已扣分）` };
       }
       if (pending === 0) {
         return { ...item, evidence, adjState: 'fine' as const, verdict: 'clean', note: '你已确认：这些疑似操作都没有问题' };

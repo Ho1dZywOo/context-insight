@@ -46,7 +46,17 @@ export function applyProfile(builtins: DimensionDefinition[], profile: ScoringPr
     return true;
   }));
   if (excluded.size > 0) {
-    for (const def of defs) def.items = def.items.filter(i => !excluded.has(i.id));
+    // 规则自己能定下一部分结果的评审项（候选复核）不整项去掉：留成只按规则出结果的子项，
+    // 规则定不下的部分不评、也不算覆盖度缺口
+    for (const def of defs) {
+      def.items = def.items.filter(i => !excluded.has(i.id) || i.ruleDecidable === true);
+      for (const item of def.items) {
+        if (excluded.has(item.id) && item.ruleDecidable) {
+          item.scorerKind = 'rule';
+          item.optionalLlm = true;
+        }
+      }
+    }
   }
 
   for (const [id, w] of Object.entries(profile.itemWeights ?? {})) {

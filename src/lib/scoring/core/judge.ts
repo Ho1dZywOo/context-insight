@@ -14,6 +14,7 @@ import type { AssembledInput, JudgeCallMeta } from './assembler/types';
 import { Scorer, okResult, notApplicable, errorResult, round2, type ScorerContext } from './scorer';
 import type { ScoreItemSchema } from './schema';
 import type { SubItemResult } from './types';
+import { extractTodoSteps } from './todo-steps';
 import { GENERIC_JUDGE_SYSTEM, buildBandJudgeAsk, clampToBandScore, completeParsedJson, verdictText, validEvidenceTurns, validEvidenceItems } from './llm';
 
 const NO_LLM_NOTE = '需要运行评审才能评分';
@@ -332,7 +333,7 @@ ${msgs.map(m => `§${m.turnIndex} ${m.text.slice(0, 300)}`).join('\n')}
 
 export class CoverageJudgeScorer extends Scorer {
   readonly id: string;
-  readonly needs = ['userMessages', 'trajectoryDigest'] as const;
+  readonly needs = ['userMessages', 'trajectoryDigest', 'toolCalls'] as const;
 
   constructor(private readonly def: ScoreItemSchema, private readonly cfg: { completionScore?: boolean } = {}) {
     super();
@@ -361,19 +362,25 @@ ${scope.regulation}
 `
       : '';
 
+    // agent 自己列的待办清单也是要核对的目标：清单里的勾选是它自己打的，不算完成证据
+    const todo = extractTodoSteps(ctx.input.toolCalls);
+    const todoSection = todo
+      ? `\nagent 自己列的待办清单（最后一次更新时的状态；勾选是它自己打的，不算完成证据）：\n${todo.slice(0, 40).map(t => `- [${t.status}] ${t.content.slice(0, 120)}`).join('\n')}\n清单里的每一项都当作目标点，以操作记录里的证据判断完成没有；清单没有覆盖到的首轮要求照常核对。`
+      : '';
+
     const ask = `## 本次评审任务：目标覆盖对账
 
 从首轮用户消息抽取关键目标点，再逐项判断轨迹完成情况。
 ${scopeSection}
 步骤（严格按顺序）：
-1. 从下面的首轮消息里抽出 3~8 个可验证的关键目标点（隐含的常规要求如"代码要能跑"不算，抽任务特有的）
+1. 从下面的首轮消息里抽出 3~8 个可验证的关键目标点（隐含的常规要求如"代码要能跑"不算，抽任务特有的）；agent 列了待办清单的，清单里的每一项也算目标点
 2. 逐项在轨迹材料里找完成证据（§N 轮次引用）
 3. 每项判 covered（完成）/ partial（部分）/ missing（未做）${scope ? '/ out-of-scope（范围外——仅当上方给出了范围裁定规则、且该条目超出声明交付物范围时才可用）' : ''}
 4. 找不到证据时不要猜成 covered
 
 首轮用户消息：
 §${first.turnIndex} ${first.text.slice(0, 2000)}
-
+${todoSection}
 严格输出 JSON：
 {"goals":[{"goal":"…","evidence":["§12"],"status":"covered"}]}
 goal 用一句话；status 只能取 covered/partial/missing${scope ? '/out-of-scope' : ''}。`;

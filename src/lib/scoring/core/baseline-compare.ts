@@ -6,9 +6,9 @@
 // INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
-// 基线对比评分器：单会话基线（样例会话）——本次/基线比值 → 分。
-// 基线 = 一个标杆 session（同类任务各一，页面「设为基线」写入），不是语料分布。
-// 未设基线/基线缺该指标 → 默认 80 分（持平档，明确标注）；度量本身测不到 → 无法评判。
+// 基线对比评分器：本次 / 基线比值 → 分。基线 = 一个标杆 session（同类任务各一，页面「设为基线」
+// 写入），不是语料分布。没有基线就没有比较的依据：这一项不出分（不适用，也不算评审缺口），
+// 用量照实写在说明里；度量本身测不到 → 无法评判。
 
 import type { AssembledInput } from './assembler/types';
 import { Scorer, okResult, notApplicable, type ScorerContext } from './scorer';
@@ -40,21 +40,11 @@ export class BaselineCompareScorer extends Scorer {
 
     const base = await loadSessionBaseline(ctx.input.taskType);
     const ref = base?.metrics[this.cfg.baselineKey];
-    // 缺基线 → 默认 80 分（与基线持平档：比值公式里持平即 0.8）。
-    // 进平均、计入覆盖度，但公式/说明明确标注是默认分——设基线后重算生效。
+    // 没有基线 → 不出分（见文件头）
     if (!base || !ref) {
-      const reason = !base
-        ? '还没有设置基线'
-        : '基线里没有这项数据';
-      return okResult(ctx.def, {
-        value,
-        unit: this.cfg.unit,
-        baselineScore: 0.8,
-        score: 0.8,
-        defaulted: true,
-        formula: `${reason}，按默认 80 分计`,
-        note: '这是默认分：还没有基线可以比较。在一次表现好的运行上点「更多 → 设为基线」后生效',
-      });
+      const reason = !base ? '还没有设置基线' : '基线里没有这项数据';
+      const amount = this.cfg.unit ? `${value.toLocaleString('en-US')} ${this.cfg.unit}` : String(value);
+      return notApplicable(ctx.def, `${reason}，无法比较（本次 ${amount}）`, { naKind: 'absent' });
     }
     const pos = ratioScore(value, ref.value);
     const grade = ratioGrade(value, ref.value);

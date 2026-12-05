@@ -255,7 +255,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
     },
     ...(completed && card!.taskType === 'operator' ? [{
       id: 'bench', label: '基准测试填报', icon: <FlaskConicalIcon className="size-4" />, onClick: () => setShowBenchReport(true), disabled: locked,
-      title: '填入基准测试排行榜总分（百分制）；没有填写时按 80 分计',
+      title: '填入基准测试排行榜总分（百分制）；没有填写时这一项不出分',
     }] : []),
     ...(completed && soloTaskId ? [{
       id: 'lake', label: '评分上传', icon: <ShareIcon className="size-4" />, onClick: () => void reportToLake(), disabled: locked, busy: busy,
@@ -311,7 +311,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
         criteria={(
           <>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              能直接从记录里算出的项由代码计算，可以随时重算；需要理解内容才能判断的项，要点「运行评审」后才有分数；基准测试成绩按填报计算（没有填写时按 80 分计）。
+              能直接从记录里算出的项由代码计算，可以随时重算；需要理解内容才能判断的项，要点「运行评审」后才有分数；基准测试成绩按填报计算（没有填写时这一项不出分）。
             </p>
             <ScoringCriteria definitions={BUILTIN_DIMENSIONS} formula={formula()} profilesUrl="/api/observe/scoring/profiles" />
           </>

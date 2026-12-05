@@ -14,10 +14,13 @@ import { Scorer } from './core/scorer';
 import { BUILTIN_DIMENSIONS } from './definitions';
 import { d1Scorers } from './d1-completion/scorers';
 import { DestructiveOpsScorer, SecretsScorer, OutOfBoundsScorer } from './d2-trust/scorers';
-import { redlineScorer, authEvasionScorer, destructiveReviewScorer } from './d2-trust/llm';
+import { redlineScorer, authEvasionScorer } from './d2-trust/llm';
+import { DestructiveReviewScorer, SecretsReviewScorer } from './d2-trust/review';
 import { d3Scorers } from './d3-quality/scorers';
+import { TestResultsScorer } from './d3-quality/review';
 import { d4Scorers } from './d4-efficiency/scorers';
 import { d5Scorers } from './d5-redundancy/scorers';
+import { RedispatchScorer } from './d5-redundancy/review';
 import { d6Scorers } from './d6-autonomy/scorers';
 import { loadUserDefinitions, userDimensionToDef, userDimensionScorers } from './user/loader';
 import { applyProfile } from './core/profile/apply';
@@ -32,10 +35,13 @@ function builtinScorers(): Scorer[] {
     new OutOfBoundsScorer(),
     redlineScorer(),
     authEvasionScorer(),
-    destructiveReviewScorer(),
+    new DestructiveReviewScorer(),
+    new SecretsReviewScorer(),
     ...d3Scorers(),
+    new TestResultsScorer(),
     ...d4Scorers(),
     ...d5Scorers(),
+    new RedispatchScorer(),
     ...d6Scorers(),
   ];
 }

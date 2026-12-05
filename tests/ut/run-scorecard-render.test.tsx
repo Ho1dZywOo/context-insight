@@ -277,19 +277,15 @@ describe('RunScorecard', () => {
     expect(document.querySelector('[data-score-criteria]')).toBeNull();
   });
 
-  it('默认分不算失分来源：整维只有默认分的维度不进重点提示，行上标「默认分」', async () => {
+  it('没有依据的子项不出分：不算失分来源，行上写明原因', async () => {
     payload = { scorecard: { ...mkCard(), dimensions: mkCard().dimensions.map(d => d.dimensionId === 'D3' ? {
-      ...d, score: 0.9,
-      items: [{ itemId: 'D3.benchScore', label: '基准测试评分', status: 'ok', evidence: [], value: 8, unit: 'score/10', score: 0.8, formula: '未填报 基准测试结果，按默认 80 计（与基线相当档）' }],
+      ...d, score: undefined, status: 'not-applicable', verdict: undefined,
+      items: [{ itemId: 'D3.benchScore', label: '基准测试评分', status: 'not-applicable', naKind: 'absent', evidence: [], note: '还没有填写基准测试成绩，无法评判' }],
     } : d) }, reason: null };
     const { container } = await render();
     const top = container.querySelector('[data-run-scorecard]')!;
     expect(top.querySelector('[data-score-finding="loss:D3"]')).toBeNull();
-    expect(top.querySelector('[data-score-dim="D3"]')!.textContent).not.toContain('扣');
-    await act(async () => { top.querySelector<HTMLElement>('[data-score-dim="D3"]')!.click(); });
-    const row = top.querySelector('[data-score-item="D3.benchScore"]')!;
-    expect(row.textContent).toContain('默认分');
-    expect(row.textContent).not.toContain('少得');
+    expect(top.querySelector('[data-score-dim="D3"]')!.textContent).not.toContain('少得');
   });
 
   it('点成绩单的一行，对照面板切到那一维；重点提示跳到对应维度的子项并展开', async () => {
@@ -375,7 +371,7 @@ describe('RunScorecard', () => {
 
     // 材料不足的两项收成一行，不逐条占位
     const group = top.querySelector<HTMLElement>('[data-score-detail="D3"] [data-score-unscoreable="2"]')!;
-    expect(group.textContent).toContain('另有 2 项材料不足，无法评判');
+    expect(group.textContent).toContain('另有 2 项无法评判');
     expect(top.querySelector('[data-score-item="D3.safeCoding"]')).toBeNull();
     // 要评审的那一项照常逐条列出
     expect(top.querySelector('[data-score-item="D3.correctness"]')!.textContent).toContain('待评审');

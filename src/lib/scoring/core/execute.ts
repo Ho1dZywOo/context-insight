@@ -125,6 +125,11 @@ async function perSessionMean(scorer: Scorer, def: ScoreItemSchema, run: RunInpu
   };
 }
 
+/** 证据落成「来源会话 + 会话内轮次序号」：合并算的子项按轮次找到所属会话；只看发起会话的子项证据都归发起会话 */
+function localize(r: SubItemResult, fold: ScoreItemSchema['fold'], owners: ReturnType<typeof turnOwnersOf>, root: string): SubItemResult {
+  if (fold !== 'root') return tagRunEvidence(r, owners);
+  return r.evidence.some(e => e.member == null) ? { ...r, evidence: r.evidence.map(e => (e.member ? e : { ...e, member: root })) } : r;
+}
 export async function executeScorecard(opts: ExecuteOptions): Promise<ExecuteResult> {
   const { subject, defs, scorerOf, run, llm, journal } = opts;
   const owners = turnOwnersOf(run);
@@ -171,7 +176,9 @@ export async function executeScorecard(opts: ExecuteOptions): Promise<ExecuteRes
       const { itemDef, scorer } = tasks[idx];
       const needsLlm = itemDef.scorerKind === 'llm';
       if (needsLlm && !countedLlm) {
-        results.set(itemDef.id, naResult(itemDef.id, itemDef.name));
+        // 规则自己能定下的结果照常出（没有候选的评审子项不是评审缺口），定不下的留待评审
+        const settled = await scorer.settleWithoutModel?.({ input: inputForItem(itemDef.fold, run), def: itemDef });
+        results.set(itemDef.id, settled ? localize(settled, itemDef.fold, owners, run.rootTaskId) : naResult(itemDef.id, itemDef.name));
         continue;
       }
       const itemMeta = { dimensionId: itemDef.dimension, itemId: itemDef.id, itemName: itemDef.name };
@@ -188,16 +195,11 @@ export async function executeScorecard(opts: ExecuteOptions): Promise<ExecuteRes
           input: inputForItem(itemDef.fold, run), def: itemDef, llm: countedLlm, samples: 1, subjectId: subject.id,
           progress: tracked ? current => opts.onProgress?.({ done: llmDone, total: llmTotal, current: `${label} · ${current}` }) : undefined,
         });
-        if (merged) {
-          r = tagRunEvidence(r, owners);
-          // 规则子项逐会话各算一遍，给出「哪几个会话拉低了这一项」
-          if (itemDef.scorerKind === 'rule') {
-            const sessions = await perSessionBreakdown(scorer, itemDef, run);
-            if (sessions) r = { ...r, sessions };
-          }
-        } else {
-          const root = run.rootTaskId;
-          r = r.evidence.some(e => e.member == null) ? { ...r, evidence: r.evidence.map(e => e.member ? e : { ...e, member: root }) } : r;
+        r = localize(r, itemDef.fold, owners, run.rootTaskId);
+        // 规则子项逐会话各算一遍，给出「哪几个会话拉低了这一项」
+        if (merged && itemDef.scorerKind === 'rule') {
+          const sessions = await perSessionBreakdown(scorer, itemDef, run);
+          if (sessions) r = { ...r, sessions };
         }
         results.set(itemDef.id, r);
         if (tracked) journal?.result(itemMeta, r);

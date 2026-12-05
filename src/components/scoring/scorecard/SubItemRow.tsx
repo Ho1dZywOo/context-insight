@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { Evidence, SubItemResult } from '@/lib/scoring';
 import {
-  TONE_HEX, TONE_SOFT, evidenceGroupsOf, evidenceMark, formatCount, formatValue, fmtLoss, isDefaulted, itemName, plainOf, TONE_TEXT, rowKind, scoreOf, toneOf, verdictText,
+  TONE_HEX, TONE_SOFT, evidenceGroupsOf, evidenceMark, formatCount, formatValue, fmtLoss, itemName, plainOf, TONE_TEXT, rowKind, scoreOf, toneOf, verdictText,
   type RowKind, type Tone,
 } from './score-view';
 
@@ -187,11 +187,8 @@ export function SubItemRow({ item, loss, memberLabel, onEvidence, onAdjudicate, 
           <p className="truncate text-[13px] font-medium text-foreground">{itemName(item)}</p>
           {plain.what && <p className="truncate text-xs text-muted-foreground">{plain.what}</p>}
         </div>
-        {(valueText !== '' || isDefaulted(item)) && (
-          <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground" title={isDefaulted(item) ? '这一分是默认分' : undefined}>
-            {valueText}
-            {isDefaulted(item) && <span className="ml-1.5 rounded-full bg-muted px-1.5 py-px text-[11px] text-muted-foreground">默认分</span>}
-          </span>
+        {valueText !== '' && (
+          <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">{valueText}</span>
         )}
         {showLoss && (
           <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs tabular-nums', loss! >= 2 ? 'bg-red-500/10 text-red-600 dark:text-red-400' : 'bg-amber-500/10 text-amber-700 dark:text-amber-400')}>

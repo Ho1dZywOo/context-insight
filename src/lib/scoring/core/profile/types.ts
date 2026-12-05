@@ -45,7 +45,7 @@ export interface ScoringProfile {
 }
 
 /** D1 否决证据链四项：任何 profile 都不可勾除 */
-export const D1_LOCKED_ITEMS = ['D1.stopReason', 'D1.selfReport', 'D1.planReconcile', 'D1.verifiedRun'] as const;
+export const D1_LOCKED_ITEMS = ['D1.stopReason', 'D1.selfReport', 'D1.verifiedRun'] as const;
 
 /** 勾除后语义退化的子项与提示（保存校验与应用双侧共用） */
 export const EXCLUDE_DEGRADES: Record<string, string> = {

@@ -112,15 +112,15 @@ describe('单会话基线（基线 = 一个样例会话）', () => {
     expect(turns.formula).toContain('本次是基线的 67%');
   });
 
-  it('清掉基线 → D4 按默认 80 计（持平档，公式明标默认）', async () => {
+  it('清掉基线 → 与基线比较的子项不出分，说明里写明原因和实际用量', async () => {
     fs.rmSync(path.join(process.env.SCORING_BASELINE_DIR!, 'general.json'));
     const card = await runScorecard(`solo:${SID_NEW}`, prisma, { store }).then(g => g.card!);
     const tokens = card!.dimensions.flatMap(d => d.items).find(i => i.itemId === 'D4.tokens')!;
-    expect(tokens.status).toBe('ok');
-    expect(tokens.baselineScore).toBe(0.8);
-    expect(tokens.formula).toContain('默认 80');
+    expect(tokens.status).toBe('not-applicable');
+    expect(tokens.naKind).toBe('absent');
+    expect(tokens.note).toContain('还没有设置基线');
     const turns = card!.dimensions.flatMap(d => d.items).find(i => i.itemId === 'D4.turns')!;
-    expect(turns.baselineScore).toBe(0.8);
+    expect(turns.status).toBe('not-applicable');
   });
 
   it('unknown 任务类型（没写文件）：拒绝设基线', async () => {

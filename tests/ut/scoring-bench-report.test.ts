@@ -107,15 +107,15 @@ const RUN = `solo:${SID_OP}`;
 
 describe('端到端：填报 → 重算 → D3 基准测试评分', { timeout: 60_000 }, () => {
 
-  it('算子任务未填报：默认持平分 0.8 并明标', async () => {
+  it('算子任务未填报：没有依据不出分（不适用，不算评审缺口）', async () => {
     await importFixture(SID_OP, writeFixture(SID_OP, OP_LINES));
     const card = await runScorecard(`solo:${SID_OP}`, prisma, { store }).then(g => g.card!);
     expect(card!.taskType).toBe('operator');
     const item = d3Item(card!, 'D3.benchScore');
-    expect(item.status).toBe('ok');
-    expect(item.score).toBe(0.8);
-    expect(item.formula).toContain('默认 80');
-    expect(item.note).toContain('默认分');
+    expect(item.status).toBe('not-applicable');
+    expect(item.naKind).toBe('absent');
+    expect(item.note).toContain('还没有填写基准测试成绩');
+    expect(item.score ?? null).toBeNull();
   });
 
   it('非算子任务：不适用（无法评判）', async () => {

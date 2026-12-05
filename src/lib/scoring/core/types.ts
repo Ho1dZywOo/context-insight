@@ -69,8 +69,6 @@ export interface SubItemResult {
   effScore?: number | null;
   /** 该子项在维度内的加权占比（仅加权维的计分子项有）；展示层据此算「这一项让总分少了几分」 */
   weightInDim?: number;
-  /** 这一分是默认分，不是评出来的（未设基线按 80 计 / 基准测试未填报按 80 计）——展示层标出来 */
-  defaulted?: boolean;
   /** 逐条材料的结果（LLM 子项用：每条候选的结论与材料指纹），跨次评审据此比对结论
    *  翻转——只比材料没变的候选，材料变了的结论不同不算模型不稳 */
   cases?: Array<{ key: string; outcome: string; material: string }>;

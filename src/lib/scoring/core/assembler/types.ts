@@ -29,6 +29,8 @@ export interface ScoreTurn {
   createdAtISO: string | null;
   createdAtTsISO: string | null;
   model: string | null;
+  /** 这一轮模型给出的结束状态（stop / end_turn / tool-calls / length / error …，各框架写法不一；没有记录为 null） */
+  finishReason?: string | null;
 }
 
 export interface ScoreToolCall {

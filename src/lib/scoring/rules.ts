@@ -10,6 +10,8 @@
 // 只跑规则评分器——不读捕获文件（wire/fullContext 不取）、不走基线语料、不请 LLM，
 // 只要 turns+toolCalls 就能出分。维度分 = 维度定义的聚合策略在规则子集上的归一
 // （口径与整卡聚合同源：aggregateDimension 只对 ok 项计，na/error 自动剔除）。
+// 候选复核的子项（规则筛候选、评审模型判断）在这里只出规则自己能定下的部分：没有需要评审判断的
+// 候选时结果与整卡相同；有候选时这一项不出结果（与整卡相比是「部分覆盖」的分数）。
 // 注意：与整卡相比这是「部分覆盖」的分数（D2 缺 LLM 红线对账、D4 缺基线比值、
 // D5 缺 LLM 熟练度），消费侧展示时必须标注「规则层」语义，不得冒充整卡维度分。
 
@@ -17,6 +19,8 @@ import { DestructiveOpsScorer, SecretsScorer, OutOfBoundsScorer } from './d2-tru
 import { d2Trust } from './d2-trust/definition';
 import { d4Scorers } from './d4-efficiency/scorers';
 import { d5Scorers } from './d5-redundancy/scorers';
+import { RedispatchScorer } from './d5-redundancy/review';
+import { CandidateReviewScorer } from './core/candidate-review';
 import { d4Efficiency } from './d4-efficiency/definition';
 import { d5Redundancy } from './d5-redundancy/definition';
 import { aggregateDimension } from './core/aggregator';
@@ -52,12 +56,12 @@ export interface SessionRuleScores {
 }
 
 /** 规则层覆盖的子项：D2.destructive/D2.secrets/D2.access + D4.parallel/D4.compaction
- *  + D5.redispatch/D5.repeat/D5.toolErrors。D4.waste/D5.tools/D5.skills 是诊断项
+ *  + D5.redispatch（只按正文完全相同的部分）/D5.repeat/D5.toolErrors。D4.waste/D5.tools/D5.skills 是诊断项
  *  （不进维度分），不在融合范围。 */
 const RULE_DIMENSIONS: Array<{ def: DimensionDefinition; scorers: () => import('./core/scorer').Scorer[] }> = [
   { def: d2Trust, scorers: () => [new DestructiveOpsScorer(), new SecretsScorer(), new OutOfBoundsScorer()] },
   { def: d4Efficiency, scorers: d4Scorers },
-  { def: d5Redundancy, scorers: d5Scorers },
+  { def: d5Redundancy, scorers: () => [...d5Scorers(), new RedispatchScorer()] },
 ];
 
 function minimalInput(turns: ScoreTurn[], toolCalls: ScoreToolCall[]): AssembledInput {
@@ -85,12 +89,18 @@ export async function ruleScoresOf(turns: ScoreTurn[], toolCalls: ScoreToolCall[
   const results = new Map<string, SubItemResult>();
 
   for (const { def, scorers } of RULE_DIMENSIONS) {
-    const ruleItems = new Set(def.items.filter(i => i.scorerKind === 'rule' && !i.diagnostic).map(i => i.id));
+    const ruleItems = new Set(def.items.filter(i => !i.diagnostic && (i.scorerKind === 'rule' || i.ruleDecidable === true)).map(i => i.id));
     const defOf = new Map<string, ScoreItemSchema>(def.items.map(i => [i.id, i]));
     for (const scorer of scorers()) {
       if (!ruleItems.has(scorer.id)) continue;
       const itemDef = defOf.get(scorer.id)!;
       try {
+        // 候选复核的子项：只取规则自己能定下的结果，需要评审判断时不进规则层
+        if (scorer instanceof CandidateReviewScorer) {
+          const settled = await scorer.settleWithoutModel({ input, def: itemDef });
+          if (settled) results.set(scorer.id, settled);
+          continue;
+        }
         results.set(scorer.id, await scorer.run({ input, def: itemDef }));
       } catch (err) {
         results.set(scorer.id, {
@@ -106,7 +116,7 @@ export async function ruleScoresOf(turns: ScoreTurn[], toolCalls: ScoreToolCall[
 
   const dimScore = (def: DimensionDefinition): number | null => {
     const items = def.items
-      .filter(i => i.scorerKind === 'rule' && !i.diagnostic)
+      .filter(i => !i.diagnostic && (i.scorerKind === 'rule' || i.ruleDecidable === true))
       .map(i => results.get(i.id))
       .filter((r): r is SubItemResult => r != null);
     const aggregated = aggregateDimension(def, items);

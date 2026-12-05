@@ -20,9 +20,10 @@ export interface MateAgentEvidence {
   session?: string;
   note?: string;
   impact?: string;
-  /** 其他危险操作（D2.destructiveReview）：候选清单里的编号、它认定的被删改的绝对路径 */
+  /** 候选复核子项：结论指向候选清单里的哪一条 */
   index?: number;
-  path?: string;
+  /** 该子项自己的结论字段（如是否认定有问题、删改的绝对路径），由各子项的汇总步骤读取 */
+  [fact: string]: string | number | boolean | null | undefined;
 }
 export interface MateAgentItem {
   itemId?: string;
