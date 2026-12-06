@@ -10,6 +10,8 @@
 // 三条防误判纪律（Phoenix 验证过）写进分类 prompt；证据两可时判不扣。
 
 import { Scorer, okResult, ev, round2, type ScorerContext } from '../core/scorer';
+import type { AssembledInput } from '../core/assembler/types';
+import type { ScoreUserMessage } from '../core/assembler/types';
 import type { SubItemResult } from '../core/types';
 import { MessageClassificationScorer } from '../core/judge';
 import type { ScoreToolCall } from '../core/assembler/types';
@@ -24,6 +26,7 @@ const NOTIFY_SHAPE_RE = /^<(task|system-reminder|transcript|command-message|comm
 const DOC_RELAY_RE = /^#{1,6}\s+\S/;
 
 const normalizeForMsg = (t: string) => t.toLowerCase().replace(/[\s，。！？,.!?！？"'「」]/g, '');
+export { normalizeForMsg };
 
 /** 派发工具（task/agent/dispatch）args 里出现过的文本 = 派发提示词回放（含 fork 子会话平铺成主链 user 轮的形态）。
  *  探针窗口给到 20000：fork 回放可能贴在长派发词尾部，窗口太小漏判（代价可忽略——task 类调用数量级很小） */
@@ -47,9 +50,13 @@ function isHumanMessage(text: string, probes: string[]): boolean {
 const HUMAN_EXPOSED = ['userMessages', 'toolCalls'] as const;
 
 /** 用户发言（排除系统注入、派发回放，以及 run 里其他会话收到的派发提示） */
-function humanMessagesOf(input: ScorerContext['input']): Array<{ turnIndex: number; text: string; at: string | null }> {
+export function humanUserMessages(input: Pick<AssembledInput, 'userMessages' | 'toolCalls'>): ScoreUserMessage[] {
   const probes = dispatchProbes(input.toolCalls);
   return input.userMessages.filter(m => !m.relay && isHumanMessage(m.text, probes));
+}
+
+function humanMessagesOf(input: ScorerContext['input']): ScoreUserMessage[] {
+  return humanUserMessages(input);
 }
 
 /** 次数按用户发言条数归一：每百条用户发言里出现几次。会话越长，同样的次数越不算问题；

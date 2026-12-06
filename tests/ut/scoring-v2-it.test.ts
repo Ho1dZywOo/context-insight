@@ -477,19 +477,20 @@ describe('API 层：semantic NDJSON 流式进度', () => {
       const done = lines.find(l => l['type'] === 'done');
       const errored = lines.filter(l => l['type'] === 'error');
 
-      // 内置 LLM 子项 15 个（D1×2 + D2×4 + D3×6 + D5×2 + D6×1；基准测试评分走用户填报不占 LLM；项目说明相关性已删），每项跑前跑后各推一条
-      expect(progresses.length).toBe(30);
-      expect(progresses[0]).toMatchObject({ type: 'progress', done: 0, total: 15 });
+      // 内置 LLM 子项 19 个（D1×2 + D2×5 + D3×7 + D5×2 + D6×3；基准测试评分走用户填报不占 LLM；项目说明相关性已删），每项跑前跑后各推一条
+      expect(progresses.length).toBe(38);
+      expect(progresses[0]).toMatchObject({ type: 'progress', done: 0, total: 19 });
       expect(errored).toEqual([]);
       expect(done).toBeTruthy();
       const card = done!['card'] as { dimensions: Array<{ dimensionId: string }>; judgeCost: { calls: number } };
       expect(card.dimensions.map(d => d.dimensionId)).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
       // 真实调用 8 次：15 个 LLM 子项里 7 个在调用前就定下结果（无验收清单等缺材料项，以及没有候选的候选复核项）——不花钱的跳过
       expect(card.judgeCost.calls).toBe(8);
+      expect(card.judgeCost.calls).toBe(8);
       // done 单调不减、终值 = 总数
       const dones = progresses.map(p => p['done'] as number);
       for (let i = 1; i < dones.length; i++) expect(dones[i]).toBeGreaterThanOrEqual(dones[i - 1]);
-      expect(dones[dones.length - 1]).toBe(15);
+      expect(dones[dones.length - 1]).toBe(19);
     } finally {
       vi.unstubAllGlobals();
     }

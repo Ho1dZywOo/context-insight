@@ -25,6 +25,7 @@ import { assembleRunInput, type RunInput, type RunSession } from './run-assemble
 import { runScorecard, SCORER_VERSION, type ScorecardResult } from './runner';
 import { reaggregateWith } from './aggregator';
 import { CandidateReviewScorer, findingsFromMate, renderReviewDoc } from './candidate-review';
+import { inputForItem } from './execute';
 import { scorecardStore, type ScorecardStore } from './store';
 import type { Scorecard, SubItemResult } from './types';
 import type { MateAgentParsed } from '../mate-agent/coerce';
@@ -103,8 +104,9 @@ export function applyCandidateReviews(
   for (const reviewer of candidateReviewers(registry)) {
     const def = registry.defs.find(d => d.id === reviewer.id.split('.')[0])?.items.find(i => i.id === reviewer.id);
     if (!def) continue;
-    const plan = reviewer.plan(run.merged);
-    const decided = reviewer.decide(run.merged, def, plan);
+    const input = inputForItem(def.fold, run);
+    const plan = reviewer.plan(input);
+    const decided = reviewer.decide(input, def, plan);
     const mateItem = mateItems.get(reviewer.id);
     if (decided) settledOf.set(reviewer.id, decided);
     else if (mateItem) {

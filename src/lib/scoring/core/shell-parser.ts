@@ -74,8 +74,9 @@ export function splitShell(command: string): ShellSegment[] {
 
   return raws.map(raw => {
     const uncertain = /\$\(|`|\$\{|\$[A-Za-z_]/.test(raw);
-    const tokens = raw.match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? [];
-    const [head, ...rest] = tokens.map(t => t.replace(/^["']|["']$/g, ''));
+    // 引号和紧挨着的字符属于同一个词（"$H/build_out"/* 是一个路径，不是两个参数）
+    const tokens = raw.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [];
+    const [head, ...rest] = tokens.map(t => t.replace(/["']/g, ''));
     return {
       command: (head ?? '').toLowerCase().split('/').pop() ?? '',
       args: rest,

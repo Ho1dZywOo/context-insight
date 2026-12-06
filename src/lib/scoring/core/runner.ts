@@ -30,13 +30,13 @@ import type { ScoreItemSchema } from './schema';
 
 export const SCORER_VERSION = 'v3.0';
 /** LLM 评审的提示词版本（进缓存键；改提示词时升版） */
-export const LLM_PROMPT_VERSION = 'run-judge-v2';
+export const LLM_PROMPT_VERSION = 'run-judge-v3';
 /**
  * 规则类子项的口径版本。只改了规则评分器（证据怎么列、怎么判）而没有改评审提示词和卡结构时
  * 升这一位：缓存的卡读出来时，规则类子项按现行评分器重算一遍再重新聚合各维度分和总分，
  * 评审出来的子项和评审盖章都原样保留——不必为此重算整张卡（重算会把花钱做的评审清掉）。
  */
-export const RULE_ITEM_VERSION = 5;
+export const RULE_ITEM_VERSION = 6;
 const LLM_CONCURRENCY = 3;
 
 export interface RunScorecardOptions {

@@ -109,6 +109,15 @@ export interface WorkflowDeclaration {
   source: 'context';
 }
 
+export interface ScoreUserMessage {
+  turnIndex: number;
+  text: string;
+  at: string | null;
+  sessionId?: string;
+  /** relay = 派发提示（非发起会话的首条用户消息），不是用户发言 */
+  relay?: boolean;
+}
+
 export interface AssembledInput {
   /** 轨迹摘要（喂 LLM，不截尾） */
   trajectoryDigest: string;
@@ -116,7 +125,7 @@ export interface AssembledInput {
   memoryDigest: string;
   /** 用户消息原文表（喂 D6 分类）。run 的合并输入里带来源会话；
    *  relay = 派发提示（非发起会话的首条用户消息），不是用户发言 */
-  userMessages: Array<{ turnIndex: number; text: string; at: string | null; sessionId?: string; relay?: boolean }>;
+  userMessages: ScoreUserMessage[];
   toolCalls: ScoreToolCall[];
   /** 技能事件（invoke/load/use/dispatch，含斜杠命令通道——无工具调用，只落
    *  事件表）；D5.skills 的 used 集合消费。可选：无评分需要时构造方可不填 */

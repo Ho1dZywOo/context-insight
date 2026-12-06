@@ -218,7 +218,8 @@ export function candidateOf(f: ReviewFinding, candidates: ReviewCandidate[]): Re
  * 结论怎么汇总（settle）。直连模型与本机 Agent 两条评审路径共用这三件事。
  */
 export abstract class CandidateReviewScorer extends Scorer {
-  readonly needs = ['toolCalls'] as const;
+  /** 要用的材料：候选只从工具调用里挑；子项要用轮次或用户消息时在自己的类里改写 */
+  readonly needs: readonly (keyof AssembledInput)[] = ['toolCalls'];
   abstract readonly guide: CandidateReviewGuide;
   /** 没有候选时的说明（「没有派出子任务」这类） */
   protected abstract emptyNote(input: AssembledInput): string;
