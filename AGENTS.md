@@ -84,7 +84,9 @@ src/cli/
 ├── errors.ts             # Error hierarchy
 ├── config.ts             # Config management
 ├── commands/             # sessions, session, turn, search, compare, stats,
-│                         # import, delete, config, analyze, upload, export, export-md
+│                         # import, delete, config, analyze, upload, export, export-md,
+│                         # run (import-bundle / runs), score
+├── score-text.ts         # `ctxi score --format text` 的简版报告
 ├── hooks/                # useApi, useKeyboard, useNavigation, useTable
 ├── utils/                # format, colors, table (with padEndVisual/truncateVisual)
 └── tui/
