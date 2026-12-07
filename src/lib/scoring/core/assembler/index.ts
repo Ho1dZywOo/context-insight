@@ -43,6 +43,7 @@ export async function assembleInput(taskId: string, prisma: PrismaClient, framew
     input: {
       trajectoryDigest,
       memoryDigest: (raw.fullContext?.memoryFiles ?? '').slice(0, 8000),
+      workDirs: raw.session.directory ? [raw.session.directory] : [],
       userMessages,
       toolCalls: raw.toolCalls,
       skillEvents: raw.skillEvents,

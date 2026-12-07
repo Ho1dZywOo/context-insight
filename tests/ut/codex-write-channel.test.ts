@@ -30,7 +30,7 @@ import { GET as runFileRestoreGET } from '@/app/api/observe/run/[runId]/file-res
 import { GET as runDirRestoreGET } from '@/app/api/observe/run/[runId]/dir-restore/route';
 import { parseApplyPatch, isApplyPatchArgs } from '@/lib/apply-patch';
 import { extractFilePath } from '@/lib/file-restore';
-import { isCodeWrite } from '@/lib/scoring/core/test-parser';
+import { isCodeWrite } from '@/lib/scoring/core/code-change';
 
 const FIXTURE = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../data/codex-write-channel.json'), 'utf8')) as {
   session: { taskId: string; framework: string; label: string };

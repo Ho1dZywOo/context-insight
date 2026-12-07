@@ -32,6 +32,8 @@ export interface ReviewCandidate {
   toolName: string;
   /** 交给评审模型看的材料（已经截断） */
   text: string;
+  /** 这条命令在运行哪个检查：命令里出现的脚本、用例集文件名（排序后）。同一个检查后来又运行了的，以最近一次为准 */
+  check?: string;
 }
 
 /** 评审模型对一条候选给出的结论 */

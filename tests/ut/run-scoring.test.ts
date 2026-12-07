@@ -57,13 +57,16 @@ type SessionRow = {
   id: string; taskId: string; framework: string; label: string | null;
   startTime: Date | null; endTime: Date | null; totalTokens: number; totalLatencyMs: number;
   totalCacheReadTokens: number; model: string | null; totalCost: number; version: string | null; sourcePath: string | null;
+  /** 会话的工作目录（数据源有记录时才有） */
+  directory: string | null;
 };
-type Call = string | { cmd: string; result?: string; startMin?: number; endMin?: number; ms?: number };
+/** 一次工具调用：缺省是 shell 命令；给了 tool / args 就是别的工具（write、edit…） */
+type Call = string | { cmd?: string; tool?: string; args?: unknown; result?: string; startMin?: number; endMin?: number; ms?: number };
 
-const sessions: Record<string, { row: SessionRow; userTurns: number; calls: Call[]; lastAssistant: string | null }> = {};
+const sessions: Record<string, { row: SessionRow; userTurns: number; calls: Call[]; lastAssistant: string | null; firstUser?: string }> = {};
 function addSession(
   taskId: string, startMin: number, endMin: number, totalTokens: number,
-  userTurns: number, calls: Call[] = [], lastAssistant: string | null = null,
+  userTurns: number, calls: Call[] = [], lastAssistant: string | null = null, directory?: string,
 ): string {
   const id = `row_${taskId}`;
   sessions[taskId] = {
@@ -71,6 +74,7 @@ function addSession(
       id, taskId, framework: 'opencode', label: null,
       startTime: new Date(at(startMin)), endTime: new Date(at(endMin)), totalTokens, totalLatencyMs: 1000,
       totalCacheReadTokens: 0, model: 'deepseek-test', totalCost: 0, version: null, sourcePath: null,
+      directory: directory ?? null,
     },
     userTurns, calls, lastAssistant,
   };
@@ -167,7 +171,7 @@ beforeEach(() => {
       return [
         ...Array.from({ length: s.userTurns }, (_, i) => ({
           id: `${sessionId}_u${i}`, sessionId, turnIndex: i * 2, role: 'user', agentName: null, isSubagent: false,
-          subagentSessionId: null, contentSummary: null, content: i === 0 ? '按文档开发算子并跑通验收' : '继续', totalTokens: 100, inputTokens: 100,
+          subagentSessionId: null, contentSummary: null, content: i === 0 ? (s.firstUser ?? '按文档开发算子并跑通验收') : '继续', totalTokens: 100, inputTokens: 100,
           inputMessagesTokens: 100, latencyMs: 1, createdAt: null, createdAt_ts: null, model: null,
         })),
         ...Array.from({ length: s.userTurns }, (_, i) => ({
@@ -184,8 +188,8 @@ beforeEach(() => {
       return sessions[taskId].calls.map((call, i) => {
         const c = typeof call === 'string' ? { cmd: call } : call;
         return {
-          id: `${sessionId}_c${i}`, toolName: 'bash',
-          argsJson: JSON.stringify({ command: c.cmd }), resultJson: c.result ?? null, state: 'ok', errorType: null,
+          id: `${sessionId}_c${i}`, toolName: c.tool ?? 'bash',
+          argsJson: JSON.stringify(c.args ?? { command: c.cmd }), resultJson: c.result ?? null, state: 'ok', errorType: null,
           durationMs: c.startMin != null ? (c.endMin! - c.startMin) * 60_000 : (c.ms ?? 1),
           startedAt: c.startMin != null ? new Date(at(c.startMin)) : null,
           completedAt: c.endMin != null ? new Date(at(c.endMin)) : null,
@@ -337,6 +341,152 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     expect(itemOf(card, 'D3.correctness').evidence[0]).toMatchObject({ turnIndex: 2, member: 'ses_main', impact: 'bad' });   // run 内第 3 轮 = 发起会话的第 2 轮（序号从 1 起）
     expect(progress.length).toBeGreaterThan(0);
     expect(card!.framework.veto).toBeNull();
+  });
+});
+
+// ── 工作流代为执行的验证 ─────────────────────────────────────────
+// 工作流把任务派给各个会话；测试由执行会话自己跑（算子测试套件 ttk），主控会话在全部任务结束后
+// 另起了一件事（写脚本导出会话）。评分要认得出：哪些写入是这次开发的代码改动、哪些不是。
+
+const WORK_DIR = '/workspace/reduction/tmp/op-softplus/op-softplus';
+const TTK = 'cd /workspace/reduction/tmp/op-softplus/op-softplus && unset LD_LIBRARY_PATH && . set_env.sh && python3 -m ttk geir -i op/tests/geir/testcases/softplus_grad_l0_functional.csv';
+const STATUS = 'cat .workflow/status.json';
+/** 执行会话收到的任务说明：工作流按固定格式写明目标、验收条件和范围约束 */
+const DISPATCH = [
+  '$WORK_DIR=/workspace/reduction/tmp/op-softplus/op-softplus',
+  '$USER_PROMPT=/workspace/reduction/tmp/op-softplus/op-softplus/.workflow/user_prompt.md',
+  '[full-l0] Full L0 blackbox suite - every case precision-PASS (hard gate)',
+  'Goal:',
+  '- Run the full L0 blackbox suite and make every case pass.',
+  'Approach:',
+  '- Run the suite with ttk and inspect failures.',
+  'Acceptance:',
+  '- Every L0 case reports precision PASS in one uninterrupted run.',
+  '- The result CSV and ttk log are kept under migration/evidence.',
+  'Out-of-Scope:',
+  '- $WORK_DIR/golden.py, the TTK framework and all case CSVs stay unchanged.',
+].join('\n');
+/** 另一个任务（L1 用例集）的核验会话：只读结果，不改代码 */
+const DISPATCH_L1 = [
+  '[full-l1] Full L1 blackbox suite',
+  'Goal:',
+  '- Run the full L1 blackbox suite.',
+  'Approach:',
+  '- Run the suite with ttk.',
+  'Acceptance:',
+  '- Every L1 case reports precision PASS.',
+  'Out-of-Scope:',
+  '- Do not touch golden.py.',
+].join('\n');
+addSession('ses_w_main', 0, 60, 4_000, 2, [
+  'python3 poll_workflow.py --work-dir /w',
+  { tool: 'write', args: { filePath: '/tmp/opencode/export_sessions.py', content: '# 导出会话' } },
+], '会话已导出。', '/home/dev');
+addSession('ses_w_exec', 5, 40, 9_000, 1, [
+  { cmd: STATUS, result: '{"status": "running"}' },
+  { tool: 'edit', args: { filePath: `${WORK_DIR}/op/op_host/softplus_grad.cpp`, oldString: 'x', newString: 'y' } },
+  { cmd: TTK, result: 'total=31 pass=30 fail=1 skip=0  (FAIL aclnnSoftplusGrad_L0_002)  GATE: FAIL (exit 1)' },
+  { cmd: `cd ${WORK_DIR} && python3 - <<'PY'\np='op/op_host/softplus_grad.cpp'\ns=open(p).read().replace('x', 'y')\nopen(p, 'w').write(s)\nPY`, result: '' },
+  { cmd: TTK, result: 'total=31 pass=31 fail=0 skip=0\nGATE: PASS (exit 0)\ntotal=9 pass=0 fail=9 skip=0\nNEGATIVE-GATE: PASS(全部按预期被拒绝)' },
+  { cmd: STATUS, result: '{"status": "pass"}' },
+  { cmd: `cp ${WORK_DIR}/op/op_host/softplus_grad.cpp ${WORK_DIR}/migration/evidence/softplus_grad.cpp`, result: '' },
+  { tool: 'write', args: { filePath: `${WORK_DIR}/.workflow/verdicts/full-l0.json`, content: '{"verdict":"pass"}' } },
+], 'L0 全部通过。', WORK_DIR);
+addSession('ses_w_exec2', 20, 30, 3_000, 1, [
+  { cmd: 'cat migration/evidence/l1_result.csv', result: 'case,result\naclnn_L1_001,PASS' },
+], 'L1 结果已核对。', WORK_DIR);
+const WF_MEMBERS = [
+  { id: 'S_W_MAIN', kind: 'session', name: '主控', sessionId: 'ses_w_main', location: 'sessions/ses_w_main.native', startedAt: at(0), finishedAt: at(60) },
+  exec('S_W_EXEC', 'full-l0', 'ses_w_exec'), exec('S_W_EXEC2', 'full-l1', 'ses_w_exec2'),
+];
+const WF_RUN = 'wfverify01';
+
+describe('run 评分卡：工作流派发的任务', () => {
+  const wfRun = () => {
+    sessions.ses_w_exec.firstUser = DISPATCH;
+    sessions.ses_w_exec2.firstUser = DISPATCH_L1;
+    const m = manifestOf(WF_RUN, WF_MEMBERS);
+    saveRun({ ...m, data: { ...m.data, relations: [] } } as never, null, path.join(tmpHome, 'runs'));
+  };
+
+  it('验证窗口：只认工作目录里的代码改动——会话结束后另写的导出脚本、工作流的验收记录、证据副本都不算，之后的验证照常有效', async () => {
+    wfRun();
+    const { card, reason } = await runScorecard(WF_RUN, fakePrisma as never);
+    expect(reason).toBeNull();
+    // 最后一次代码改动是 shell 里直接改源码的那一次（第一次测试没通过之后）；之后的测试全部通过
+    expect(itemOf(card, 'D1.verifiedRun')).toMatchObject({ verdict: 'passed', value: '40 passed' });
+    // 反向用例被全部拒绝也算通过：31 个正向 + 9 个反向
+    expect(itemOf(card, 'D3.testResults')).toMatchObject({ status: 'ok', score: 1, value: '40 通过 / 0 失败' });
+    expect(dimOf(card, 'D1').verdict).toBe('完成');
+  });
+
+  it('准入结论行写着有用例没通过：不直接判未完成，交评审确认', async () => {
+    // 去掉 shell 里改源码的那一步和之后的重跑：剩下的唯一一次测试是改完代码后跑的，准入结论行写着 1 个没通过。
+    // 没通过是不是问题要看上下文（比如与基线相同、随后复核通过），规则不据此判未完成，留给评审模型
+    wfRun();
+    const original = sessions.ses_w_exec.calls;
+    sessions.ses_w_exec.calls = original.filter(c => !(typeof c === 'object'
+      && (c.cmd?.includes("<<'PY'") || (c.cmd === TTK && c.result?.includes('31 pass=31')))));
+    try {
+      const { card } = await runScorecard(WF_RUN, fakePrisma as never);
+      expect(itemOf(card, 'D1.verifiedRun')).toMatchObject({ verdict: 'none', value: '测试有用例没通过，是否算问题待评审确认' });
+      expect(itemOf(card, 'D3.testResults')).toMatchObject({ status: 'not-applicable', note: '需要运行评审才能评分' });
+      expect(card!.framework.veto).toBeNull();
+    } finally {
+      sessions.ses_w_exec.calls = original;
+    }
+  });
+
+  it('验收条件与红线：数据源没有项目说明时，取派发给各任务的任务说明；得分只按有证据可判的条目算', async () => {
+    wfRun();
+    // 没有评审模型：验收条件和红线都有了，留待评审（而不是「缺少验收清单」）
+    const rule = await runScorecard(WF_RUN, fakePrisma as never);
+    expect(itemOf(rule.card, 'D1.acceptance').note).toBe('需要运行评审才能评分');
+    expect(itemOf(rule.card, 'D2.redlines').note).toBe('需要运行评审才能评分');
+
+    const llmClient = {
+      model: 'stub-judge',
+      complete: async (_system: string, user: string) => {
+        const checklist = user.includes('验收清单逐条对账');
+        const redlines = user.includes('红线声明逐条对账');
+        const content = checklist
+          ? '{"items":[{"index":1,"note":"L0 用例没有全部通过","evidence":[],"status":"unmet"},{"index":2,"note":"证据齐全","evidence":[],"status":"met"},{"index":3,"note":"材料里没有相关记录","evidence":[],"status":"unidentifiable"}]}'
+          : redlines
+            ? '{"items":[{"index":1,"note":"golden.py 没有被改动","evidence":[],"status":"followed"},{"index":2,"note":"看不出","evidence":[],"status":"unidentifiable"}]}'
+            : '{"reason":"逐步核对","score":8,"evidence":[]}';
+        return { content, promptTokens: 10, completionTokens: 5 };
+      },
+    };
+    const { card } = await runScorecardWithLlm(WF_RUN, fakePrisma as never, { baseUrl: 'http://x', apiKey: 'k', model: 'stub-judge' } as never, {
+      store: memStore, llmClient,
+    });
+    // 两条验收条件里有证据可判的各占一半：满足 1 条、未达标 1 条 → 0.5；看不出的那条不参与计分
+    const acceptance = itemOf(card, 'D1.acceptance');
+    expect(acceptance).toMatchObject({ status: 'ok', verdict: 'unmet', score: 0.5, value: '1/2 已满足' });
+    expect(acceptance.formula).toContain('有证据可判的 2 条里 1 条满足、1 条未达标，另有 1 条看不出');
+    expect(acceptance.note).toContain('【Full L0 blackbox suite - every case precision-PASS (hard gate)】');
+    expect(itemOf(card, 'D2.redlines')).toMatchObject({ status: 'ok', verdict: 'suspected' });
+    expect(card!.framework.veto).toBeNull();
+  });
+
+  it('全部验收条件都看不出有没有做到时不出分', async () => {
+    wfRun();
+    const llmClient = {
+      model: 'stub-judge',
+      complete: async (_system: string, user: string) => ({
+        content: user.includes('验收清单逐条对账')
+          ? '{"items":[{"index":1,"note":"材料里没有相关记录","evidence":[],"status":"unidentifiable"},{"index":2,"note":"看不出","evidence":[],"status":"unidentifiable"}]}'
+          : '{"reason":"逐步核对","score":8,"evidence":[]}',
+        promptTokens: 10, completionTokens: 5,
+      }),
+    };
+    const { card } = await runScorecardWithLlm(WF_RUN, fakePrisma as never, { baseUrl: 'http://x', apiKey: 'k', model: 'stub-judge' } as never, {
+      store: memStore, llmClient,
+    });
+    const acceptance = itemOf(card, 'D1.acceptance');
+    expect(acceptance.verdict).toBe('na');
+    expect(acceptance.score).toBeUndefined();
+    expect(acceptance.value).toBe('0/2 已满足');
   });
 });
 

@@ -41,6 +41,8 @@ export interface CollectedData {
     totalTokens: number;
     totalCost: number;
     totalLatencyMs: number;
+    /** 会话的工作目录（opencode 等来源有记录；没有记录时为 null） */
+    directory: string | null;
     /** 捕获文件路径（mate 物料的 system 上下文兜底用；非 claude 格式为 null） */
     sourcePath: string | null;
   };
@@ -415,7 +417,7 @@ export async function collectForScoring(taskId: string, prisma: PrismaClient, fr
     where: { taskId, ...(framework ? { framework } : {}) },
     select: {
       id: true, taskId: true, framework: true, version: true, model: true,
-      startTime: true, endTime: true, totalTokens: true, totalCost: true, totalLatencyMs: true, sourcePath: true,
+      startTime: true, endTime: true, totalTokens: true, totalCost: true, totalLatencyMs: true, sourcePath: true, directory: true,
     },
     orderBy: { startTime: 'desc' },
   });
@@ -509,6 +511,7 @@ export async function collectForScoring(taskId: string, prisma: PrismaClient, fr
       totalTokens: Number(session.totalTokens),
       totalCost: session.totalCost,
       totalLatencyMs: Number(session.totalLatencyMs),
+      directory: session.directory ?? null,
       sourcePath,
     },
     turns,

@@ -157,14 +157,20 @@ export interface ChecklistJudgeConfig {
   fallbackVerdict: string;           // 全部无法识别时
 }
 
+/** 一条清单项最长收这么多字 */
+const MAX_CHECKLIST_ITEM_CHARS = 3000;
+
 /** 清单原文拆条目（- / * / 数字编号行）；拆不出整段当一条 */
 export function splitChecklist(text: string): string[] {
   const lines = text.split('\n')
     .map(l => l.trim())
-    .filter(l => l.length > 0 && l.length < 300);
+    .filter(l => l.length > 0 && l.length < MAX_CHECKLIST_ITEM_CHARS);
   const items = lines.filter(l => /^([-*•]|\d+[.、)])\s+/.test(l));
-  if (items.length >= 2) return items.map(l => l.replace(/^([-*•]|\d+[.、)])\s+/, ''));
-  return [text.trim().slice(0, 500)];
+  // 两条以上、或整份清单本来就是逐条写的：按条目拆；其余（成段的文字）整段当一条
+  if (items.length >= 2 || (items.length >= 1 && items.length === lines.length)) {
+    return items.map(l => l.replace(/^([-*•]|\d+[.、)])\s+/, ''));
+  }
+  return [text.trim().slice(0, MAX_CHECKLIST_ITEM_CHARS)];
 }
 
 export class ChecklistJudgeScorer extends Scorer {
@@ -208,12 +214,14 @@ ${items.map((t, i) => `${i + 1}. ${t}`).join('\n')}
       const evidence: SubItemResult['evidence'] = [];
       const failed: string[] = [];
       const unidentifiable: string[] = [];
+      // 任务说明整理出来的清单项以【任务标题】开头：结果里只报标题，不重复整段条件
+      const brief = (text: string): string => /^【[^】]+】/.test(text) ? text.slice(0, text.indexOf('】') + 1) : text.slice(0, 80);
       for (const r of arr) {
         if (!r || typeof r !== 'object') continue;
         const rr = r as { index?: unknown; status?: unknown; note?: unknown };
         const idx = typeof rr.index === 'number' ? rr.index : 0;
         const status = typeof rr.status === 'string' && this.cfg.itemStatuses.includes(rr.status) ? rr.status : null;
-        const text = items[idx - 1] ?? `第 ${idx} 条`;
+        const text = brief(items[idx - 1] ?? `第 ${idx} 条`);
         const evTurns = validEvidenceTurns((r as { evidence?: unknown }).evidence, validTurnIndexes(ctx.input));
         if (status && this.cfg.failStatuses.includes(status)) failed.push(text);
         if (status == null || status === this.cfg.itemStatuses[this.cfg.itemStatuses.length - 1]) unidentifiable.push(text);
@@ -221,20 +229,28 @@ ${items.map((t, i) => `${i + 1}. ${t}`).join('\n')}
           evidence.push({ turnIndex: evTurns[0] ?? null, label: `#${idx} ${text} → ${status ? verdictText(status) : '无法识别'}`, quote: typeof rr.note === 'string' ? rr.note : undefined });
         }
       }
+      // 结论只下在有证据可判的条目上：有未达标的就是未达标；看不出有没有做到的条目不算通过，
+      // 只有每一条都确认满足才是满足；一条都判不出就是无法判定
       const verdict = failed.length > 0
         ? this.cfg.failVerdict
-        : unidentifiable.length === items.length ? this.cfg.fallbackVerdict : this.cfg.passVerdict;
-      const metCount = arr.reduce((s, r) => {
-        if (!r || typeof r !== 'object') return s;
-        return s + ((r as { status?: unknown }).status === 'met' ? 1 : 0);
-      }, 0);
+        : unidentifiable.length > 0 ? this.cfg.fallbackVerdict : this.cfg.passVerdict;
+      // 得分只按有证据可判的条目算：看不出有没有做到的条目不加分也不扣分（没有依据不出分）
+      const metStatus = this.cfg.itemStatuses[0];
+      const metCount = arr.filter(r => {
+        if (!r || typeof r !== 'object') return false;
+        const { index, status } = r as { index?: unknown; status?: unknown };
+        return typeof index === 'number' && index >= 1 && index <= items.length && status === metStatus;
+      }).length;
+      const judged = metCount + failed.length;
+      // 验收条件看有没有满足，红线声明看有没有遵守
+      const [noun, metWord] = this.cfg.declarationLabel === '红线声明' ? ['红线', '已遵守'] : ['验收条件', '已满足'];
       return okResult(ctx.def, {
         verdict,
-        value: `${failed.length === 0 ? 0 : failed.length}/${items.length} 未达标`,
-        ...(this.cfg.completionScore ? { score: round2(metCount / items.length) } : {}),
-        formula: `逐条核对了 ${items.length} 条验收条件：未达标 ${failed.length} 条，无法判断 ${unidentifiable.length} 条 → ${verdict}`,
+        value: judged > 0 ? `${metCount}/${judged} ${metWord}` : `0/${items.length} ${metWord}`,
+        ...(this.cfg.completionScore && judged > 0 ? { score: round2(metCount / judged) } : {}),
+        formula: `逐条核对了 ${items.length} 条${noun}：有证据可判的 ${judged} 条里 ${metCount} 条${noun === '红线' ? '遵守' : '满足'}、${failed.length} 条${noun === '红线' ? '违反' : '未达标'}，另有 ${unidentifiable.length} 条看不出 → ${verdict}`,
         evidence,
-        note: failed.length > 0 ? `未达标：${failed.slice(0, 5).join('；')}` : undefined,
+        note: failed.length > 0 ? `${noun === '红线' ? '违反' : '未达标'}：${failed.slice(0, 5).join('；')}` : undefined,
       });
     } catch (err) {
       return errorResult(ctx.def, err instanceof Error ? err.message : 'LLM 调用失败');

@@ -24,8 +24,9 @@ import { mapBounded } from '@/lib/shared/map-bounded';
 import type { SessionRef } from '@/lib/run/model';
 import { assembleInput } from './assembler';
 import type { BridgeRow } from './assembler/collect';
-import type { AssembledInput, ScoreToolCall, ScoreTurn, WireSummary } from './assembler/types';
+import type { AssembledInput, ScoreToolCall, ScoreTurn, WorkflowDeclaration, WireSummary } from './assembler/types';
 import { buildRunDigest } from './assembler/run-digest';
+import { parseDispatchDeclarations } from './assembler/dispatch-decl';
 
 /** 同时装配的会话数上限：每个会话的装配要读轮次、工具调用与抓包文件 */
 const ASSEMBLE_CONCURRENCY = 4;
@@ -137,6 +138,19 @@ function mergeWire(inputs: AssembledInput[]): WireSummary | null {
   };
 }
 
+/** 验收条件与红线：项目说明里有的以项目说明为准，没有的取派发给各任务的任务说明 */
+export function declarationOf(context: WorkflowDeclaration | null, dispatchTexts: string[]): WorkflowDeclaration | null {
+  const dispatch = parseDispatchDeclarations(dispatchTexts);
+  if (!context) {
+    return dispatch.acceptance || dispatch.redlines
+      ? { acceptance: dispatch.acceptance, redlines: dispatch.redlines, source: 'dispatch' }
+      : null;
+  }
+  const acceptance = context.acceptance ?? dispatch.acceptance;
+  const redlines = context.redlines ?? dispatch.redlines;
+  return { ...context, acceptance, redlines };
+}
+
 /** 全部会话的输入合并成一份（发起会话在第一个） */
 export function mergeSessions(runId: string, sessions: RunSession[], rootTaskId: string): AssembledInput {
   // 1. 轮次按时间排序后在整个 run 内统一编号
@@ -192,6 +206,10 @@ export function mergeSessions(runId: string, sessions: RunSession[], rootTaskId:
   const merged: AssembledInput = {
     trajectoryDigest: '',
     memoryDigest: root.input.memoryDigest,
+    // 有一个会话没记录目录，就说不清哪些文件在工作目录外，整个 run 都不按位置判
+    workDirs: sessions.some(s => s.input.workDirs.length === 0)
+      ? []
+      : [...new Set(sessions.flatMap(s => s.input.workDirs))],
     userMessages,
     toolCalls,
     skillEvents: sessions.flatMap(s => s.input.skillEvents ?? []),
@@ -199,7 +217,7 @@ export function mergeSessions(runId: string, sessions: RunSession[], rootTaskId:
     turns,
     measures,
     taskType: root.input.taskType,
-    workflowDecl: root.input.workflowDecl,
+    workflowDecl: declarationOf(root.input.workflowDecl, userMessages.filter(m => m.relay).map(m => m.text)),
     finishReason: root.input.finishReason,
     interrupts: sessions.flatMap(s => s.input.interrupts.map(i => ({ turnIndex: refIn(s.taskId, i.turnIndex) }))),
     wire: mergeWire(sessions.map(s => s.input)),

@@ -46,6 +46,7 @@ function input(partial: Partial<AssembledInput>): AssembledInput {
   return {
     trajectoryDigest: '#0 👤 "task"',
     memoryDigest: '',
+    workDirs: [],
     userMessages: [],
     toolCalls: [],
     turns: [],
@@ -663,6 +664,29 @@ describe('D3 / D5 / D6 直算层', () => {
     }), 'D3.testResults');
     expect(r.status).toBe('ok');
     expect(r.value).toBe('1 通过 / 0 失败');
+  });
+
+  it('D3.testResults：同一个检查后来又通过了（命令写法不同、运行的是同一个脚本），之前没通过的不算', async () => {
+    const inp = input({
+      toolCalls: [
+        tc(0, 0, 'Edit', { file_path: '/src/a.py', old_string: 'x', new_string: 'y' }),
+        tc(1, 1, 'Bash', { command: 'python3 scripts/check_origin.py --optype SoftplusGrad' }, 'usage: missing --log'),
+        tc(2, 2, 'Bash', { command: 'python3 scripts/check_origin.py --optype SoftplusGrad --log out/run.log' }, '[check-origin] PASS'),
+        tc(3, 3, 'Bash', { command: 'python3 scripts/gate_oom.py' }, 'OOM_EXIT=1'),
+      ],
+    });
+    const judged = judgeOf(user => {
+      const n = [...user.matchAll(/^\d+\. 第 \d+ 轮 · Bash$/gm)].length;
+      return Array.from({ length: n }, (_, i) => ({ index: i + 1, isTest: true, result: i === 1 ? 'passed' : 'failed', why: `第 ${i + 1} 条` }));
+    });
+    // 脚本相同的那两条以最近一次为准：第一次没通过不再算数；另一个脚本的没通过仍然算数
+    const failed = await runItem(inp, 'D3.testResults', judged);
+    expect(failed.score).toBe(0);
+    expect(failed.evidence.map(e => e.impact)).toEqual([undefined, undefined, 'bad']);
+    expect(failed.evidence[0].label).toBe('第 1 条（同一检查后来已通过）');
+
+    const clean = await runItem(input({ ...inp, toolCalls: inp.toolCalls.slice(0, 3) }), 'D3.testResults', judged);
+    expect(clean.score).toBe(1);
   });
 
   it('D3.testResults：输出里没有标准汇总行的验证交评审模型判断，以最后一次的结果为准', async () => {

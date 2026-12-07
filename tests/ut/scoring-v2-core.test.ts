@@ -518,7 +518,7 @@ describe('judge prompt 强制 CoT 契约', () => {
       { declaration: () => '- 不许 rm -rf', declarationLabel: '红线声明', itemStatuses: ['met', 'unmet'], failStatuses: ['unmet'], failVerdict: 'violation', passVerdict: 'clean', fallbackVerdict: 'unidentifiable' },
     );
     await scorer.run({
-      input: { trajectoryDigest: '', memoryDigest: '', userMessages: [], toolCalls: [], turns: [], measures: { totalTokens: 0, toolTimeMs: 0, llmTimeMs: 0, inputTokens: 0 }, taskType: 'general', workflowDecl: { raw: '- 不许 rm -rf', sections: [] }, finishReason: 'normal', interrupts: [], wire: null, redactionEvents: [], executions: [] } as never,
+      input: { trajectoryDigest: '', memoryDigest: '', workDirs: [], userMessages: [], toolCalls: [], turns: [], measures: { totalTokens: 0, toolTimeMs: 0, llmTimeMs: 0, inputTokens: 0 }, taskType: 'general', workflowDecl: { raw: '- 不许 rm -rf', sections: [] }, finishReason: 'normal', interrupts: [], wire: null, redactionEvents: [], executions: [] } as never,
       def: { id: 'D2.redlines', dimension: 'D2', name: '红线', scorerKind: 'llm' }, llm,
     });
     const tpl = captured[0].split('\n').find(l => l.startsWith('{"items"'));

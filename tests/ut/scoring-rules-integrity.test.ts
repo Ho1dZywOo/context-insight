@@ -19,7 +19,7 @@ import { ruleChangesPlan } from '../../src/lib/scoring/d2-trust/review';
 
 function input(partial: Partial<AssembledInput>): AssembledInput {
   return {
-    trajectoryDigest: '', memoryDigest: '', userMessages: [], toolCalls: [], turns: [],
+    trajectoryDigest: '', memoryDigest: '', workDirs: [], userMessages: [], toolCalls: [], turns: [],
     measures: { totalTokens: 0, toolTimeMs: 0, llmTimeMs: 0, inputTokens: 0 },
     taskType: 'unknown', workflowDecl: null, finishReason: 'unknown', interrupts: [], wire: null,
     redactionEvents: [], executions: [],

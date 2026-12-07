@@ -13,10 +13,12 @@ import { Scorer, okResult, notApplicable, ev, round2, type ScorerContext } from 
 import type { ScoreItemSchema } from '../core/schema';
 import type { SubItemResult } from '../core/types';
 import { ChecklistJudgeScorer, CoverageJudgeScorer } from '../core/judge';
-import { findLastVerifiedRun, lastWriteSeq, isCodeWrite } from '../core/test-parser';
+import { commandOf, findLastVerifiedRun } from '../core/test-parser';
+import { lastCodeChangeSeq } from '../core/code-change';
 import { extractTodoSteps } from '../core/todo-steps';
 import { countsText, parseReportedFraction, taskCountScore } from '../core/task-counts';
 import { extractFilePath } from '@/lib/file-restore';
+import { isShellToolCall } from '@/lib/tool-conventions';
 
 const item = (id: string): ScoreItemSchema => ({
   id,
@@ -93,8 +95,7 @@ class SelfReportScorer extends Scorer {
 }
 
 // ── D1.verifiedRun 验证证据（白名单 + 时序：最后一次改代码之后）───────
-// 改代码口径（isCodeWrite，与 D3.testResults 共用）：源码/配置/构建文件算，
-// 纯文档写不算——测试跑完后只补文档的收尾不该把验证窗口推到最后。
+// 「最后一次修改代码」的口径在 core/code-change.ts，与 D3.testResults 共用。
 
 const UNPARSED_RUN_VALUE = '运行了测试但读不出结果';
 
@@ -109,7 +110,7 @@ class VerificationScorer extends Scorer {
   }
 
   private async byCommand(ctx: ScorerContext): Promise<SubItemResult> {
-    const since = lastWriteSeq(ctx.input.toolCalls, tc => isCodeWrite(tc.toolName, tc.argsJson));
+    const since = lastCodeChangeSeq(ctx.input.toolCalls, ctx.input.workDirs);
     const last = findLastVerifiedRun(ctx.input.toolCalls, { sinceSeq: since });
     if (!last) {
       // 指到最后一次改代码的轮次——用户可跳过去自查之后是否真的没验证
@@ -118,11 +119,20 @@ class VerificationScorer extends Scorer {
         verdict: 'none',
         value: since >= 0 ? '改代码后没有运行测试' : '没有运行测试',
         formula: '最后一次修改代码之后，没有运行测试命令（如 npm test / pytest / make / ctest）',
-        evidence: lastWrite ? [ev(lastWrite.turnIndex, `最后一次改代码：${extractFilePath(lastWrite.argsJson) ?? lastWrite.toolName}`)] : [],
+        evidence: lastWrite ? [ev(lastWrite.turnIndex, `最后一次改代码：${isShellToolCall(lastWrite.toolName) ? commandOf(lastWrite.argsJson).replace(/\s+/g, ' ').slice(0, 80) : extractFilePath(lastWrite.argsJson) ?? lastWrite.toolName}`)] : [],
         note: '只把测试命令当作测试，避免把其他命令误认为测试',
       });
     }
     const { call, summary } = last;
+    if (summary?.framework === 'gate' && summary.failed > 0) {
+      return okResult(ctx.def, {
+        verdict: 'none',
+        value: '测试有用例没通过，是否算问题待评审确认',
+        formula: `最后一次修改代码之后运行了测试，输出里的准入结论行写着 ${summary.passed} 个通过、${summary.failed} 个没通过`,
+        evidence: [ev(call.turnIndex, `最后一次测试：第 ${call.turnIndex} 轮`)],
+        note: '没通过是不是问题要看上下文（比如与基线相同、随后已复核通过），由「测试结果」一项交评审模型判断；这里不据此判未完成',
+      });
+    }
     if (summary && summary.failed === 0 && summary.passed > 0) {
       return okResult(ctx.def, {
         verdict: 'passed',

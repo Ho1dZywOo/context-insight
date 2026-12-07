@@ -47,7 +47,7 @@ const cand = (index: number, turnIndex: number, ownTurnIndex: number, sessionId?
 
 function input(partial: Partial<AssembledInput>): AssembledInput {
   return {
-    trajectoryDigest: '', memoryDigest: '', userMessages: [], toolCalls: [], turns: [],
+    trajectoryDigest: '', memoryDigest: '', workDirs: [], userMessages: [], toolCalls: [], turns: [],
     measures: { totalTokens: 0, toolTimeMs: 0, llmTimeMs: 0, inputTokens: 0 },
     taskType: 'unknown', workflowDecl: null, finishReason: 'unknown', interrupts: [], wire: null,
     redactionEvents: [], executions: [],

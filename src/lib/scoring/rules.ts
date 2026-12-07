@@ -68,6 +68,7 @@ function minimalInput(turns: ScoreTurn[], toolCalls: ScoreToolCall[]): Assembled
   return {
     trajectoryDigest: '',
     memoryDigest: '',
+    workDirs: [],
     userMessages: [],
     toolCalls,
     turns,
