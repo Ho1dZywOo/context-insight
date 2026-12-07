@@ -10,7 +10,7 @@
 // （用户决策 #2）→ import.json 汇总。分钟级导入不做同步长请求——job 化 +
 // 进度轮询（对齐 opsbot upload-to-lake 先例）；manifest 先落盘 + 会话导入
 // 幂等 = 崩溃/重启后重新发起即续传。会话枚举与正文文件识别在 bundle-payload
-// （lake 双记录布局 <sid>.native/，jsonl / sqlite 两族载荷，源类型经 registry
+// （lake 双记录布局 <sid>.native/，正文是 jsonl，源类型经 registry
 // 内容纠偏），本模块只做编排：逐会话以识别出的 sourceType 复用现有
 // importSession 管线（(taskId, framework) 幂等合并）。
 
@@ -300,13 +300,13 @@ export async function runImportJob(
     state.currentSid = entry.sid;
     if (!entry.payload) {
       state.missingFile += 1;
-      warnings.push(`会话 ${entry.sid} 目录无可导入正文（jsonl / sqlite），跳过`);
+      warnings.push(`会话 ${entry.sid} 目录无可导入正文（需要以会话 id 命名的 jsonl 文件），跳过`);
       continue;
     }
     try {
       // 现有管线：载荷按 bundle-payload 识别出的 sourceType 走对应适配器
       // （claude-jsonl 经 readCcSessionMeta 的 insight-export framework 声明回
-      // 原生 framework 行；sqlite 族走 opencode-db / context-insight）；
+      // 原生 framework 行）；
       // (taskId, framework) 唯一索引保证重导入幂等
       const { path: payloadPath, sourceType } = entry.payload;
       const result = await importSession(payloadPath, entry.sid, opts?.prisma, payloadPath, sourceType);

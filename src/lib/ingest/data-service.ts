@@ -557,6 +557,8 @@ async function importSessionInner(
       // version marker 组装，claude 布局是通用捕获入口，逻辑自持于此
       const ccMeta = readCcSessionMeta(dbPath);
       const metaCcVersion = ccMeta?.ccVersion ?? null;
+      // insight 导出件带出的工作目录（cc-session-meta 可选字段）
+      sessionMeta.directory = ccMeta?.directory ?? null;
       if (ccMeta?.producer === 'insight-export' && ccMeta.framework) {
         declaredFramework = ccMeta.framework;
       }

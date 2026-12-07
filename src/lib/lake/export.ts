@@ -9,7 +9,8 @@
 // opencode 来源会话没有捕获 jsonl，上传前由 insight DB 导出 claude-jsonl。
 // 输出 = lake 仓库布局（sessions/<sid>/<sid>.jsonl + sessions/<sid>/subagents/），
 // 重新导入经 claude-jsonl adapter 走标准管线。保真边界：turns/toolCalls/token
-// 级数据齐全；system prompt / Full Context 不含（opencode 原生 db 没有）。
+// 级数据齐全，会话的工作目录随 cc-session-meta 带出；system prompt / Full
+// Context 不含（opencode 原生 db 没有）。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,6 +34,7 @@ interface ExportTurn {
   cacheWriteTokens: number;
   isSubagent: boolean;
   subagentSessionId: string | null;
+  subagentName: string | null;
   latencyMs: number;
   ttftMs: number | null;
   finishReason: string | null;
@@ -62,7 +64,7 @@ interface ExportBridge {
 }
 
 type MinimalPrisma = {
-  session: { findFirst(args: { where: Record<string, string> }): Promise<{ id: string; taskId: string; framework: string; version: string | null } | null> };
+  session: { findFirst(args: { where: Record<string, string> }): Promise<{ id: string; taskId: string; framework: string; version: string | null; directory: string | null } | null> };
   turn: { findMany(args: { where: { sessionId: string }; orderBy: { turnIndex: 'asc' } }): Promise<ExportTurn[]> };
   toolCall: { findMany(args: { where: { turn: { sessionId: string } } }): Promise<ExportToolCall[]> };
   interactionBridge: { findMany(args: { where: { sessionId: string } }): Promise<ExportBridge[]> };
@@ -222,7 +224,9 @@ export async function exportSessionToClaudeJsonl(
   written.push(path.posix.join('sessions', sid, `${sid}.jsonl`));
 
   // cc-session-meta：文件级 producer/framework/version 声明（修复重导入
-  // framework 错变 claude-code、version 丢失）
+  // framework 错变 claude-code、version 丢失）。工作目录是会话的属性而不是
+  // 某一行的属性，jsonl 行里没有它的位置，也在这里带出——评分按它区分改动的
+  // 是不是工作目录里的代码
   fs.writeFileSync(
     path.join(sessionDir, `${sid}.meta.json`),
     JSON.stringify({
@@ -230,6 +234,7 @@ export async function exportSessionToClaudeJsonl(
         producer: 'insight-export',
         framework: session.framework,
         ccVersion: session.version ?? undefined,
+        directory: session.directory ?? undefined,
         sid,
       })),
     }, null, 2) + '\n',
@@ -251,13 +256,16 @@ export async function exportSessionToClaudeJsonl(
     written.push(path.posix.join('sessions', sid, 'subagents', `${subId}.jsonl`));
 
     const bridge = bridges.find(b => b.subagentSessionId === subId) ?? null;
+    // 名字以轮次上记的为准（opencode 会话的轮次记的是代理类型），派发关系里的
+    // 任务标题只在轮次没有名字时兜底——重新导入后子代理的名字与导出前一致
+    const name = subTurns.find(t => t.subagentName)?.subagentName ?? bridge?.subagentName ?? null;
     const meta = {
       toolUseId: bridge?.dispatchToolCallId ?? null,
-      name: bridge?.subagentName ?? null,
+      name,
       agentType: bridge?.subagentType ?? null,
       ...envelopeFields(xLake('cc-subagent-meta', {
         toolUseId: bridge?.dispatchToolCallId ?? null,
-        name: bridge?.subagentName ?? null,
+        name,
         agentType: bridge?.subagentType ?? null,
         subagentSessionId: subId,
       })),
