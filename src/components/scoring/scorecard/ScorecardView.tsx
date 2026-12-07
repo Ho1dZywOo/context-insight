@@ -17,6 +17,7 @@
 // 骨架不认识评分对象：卡上的数据照实摆，证据往哪跳、评审怎么发起、评分标准公示什么都由调用方传进来。
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { cn } from '@/lib/utils';
 import { AlertTriangleIcon, LoaderIcon } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import type { Evidence, Scorecard } from '@/lib/scoring/definitions';
@@ -57,6 +58,8 @@ export interface ScorecardViewProps {
   reviewFailure?: string | null;
   /** 出错时的动作（重试） */
   errorActions?: ReactNode;
+  /** 卡是按旧定义算的：说明原因，并给出重新计算 / 重新评审的入口 */
+  outdated?: ReactNode;
   notice: string | null;
   /** 评审进行中的横幅；state 为 loading 时它顶替评分卡，为 ok 时挂在评分卡上方 */
   progress?: ReactNode;
@@ -72,6 +75,16 @@ export interface ScorecardViewProps {
   onRequestReview?: () => void;
   /** 「评分怎么算的」弹窗正文（评分标准公示） */
   criteria?: ReactNode;
+}
+
+/** 挂在评分卡上方的提示条：警示（琥珀色）或失败（红色） */
+export function ScorecardBanner({ tone, children, ...rest }: { tone: 'warn' | 'bad'; children: ReactNode } & Omit<React.HTMLAttributes<HTMLDivElement>, 'className'>) {
+  return (
+    <div {...rest} className={cn('flex items-start gap-2 rounded-2xl px-4 py-3 text-[13px]', tone === 'bad' ? 'bg-red-500/10 text-red-700 dark:text-red-400' : 'bg-amber-500/10 text-amber-700 dark:text-amber-400')}>
+      <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
+      {children}
+    </div>
+  );
 }
 
 export function ScorecardView(props: ScorecardViewProps) {
@@ -142,24 +155,16 @@ export function ScorecardView(props: ScorecardViewProps) {
         </div>
       )}
       <div className="space-y-4">
-        {notice && (
-          <div className="flex items-start gap-2 rounded-2xl bg-amber-500/10 px-4 py-3 text-[13px] text-amber-700 dark:text-amber-400" data-scorecard-notice>
-            <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
-            <p>{notice}</p>
-          </div>
-        )}
+        {props.outdated}
+        {notice && <ScorecardBanner tone="warn" data-scorecard-notice><p>{notice}</p></ScorecardBanner>}
         {progress}
         {props.reviewFailure && (
-          <div
-            className="flex items-start gap-2 rounded-2xl bg-red-500/10 px-4 py-3 text-[13px] text-red-700 dark:text-red-400"
-            data-scorecard-review-failure
-          >
-            <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
+          <ScorecardBanner tone="bad" data-scorecard-review-failure>
             <p>
               <span className="font-medium">评审没有跑成，下面仍是规则评分。</span>
               <span className="text-foreground/80">{props.reviewFailure}</span>
             </p>
-          </div>
+          </ScorecardBanner>
         )}
         {state === 'loading' && !progress && (
           <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">

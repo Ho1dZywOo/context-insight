@@ -28,10 +28,11 @@ import { ScoringCriteria } from '@/components/scoring/ScoringCriteria';
 import { UserDimensionManager } from '@/components/scoring/UserDimensionManager';
 import { ProfileManager } from '@/components/scoring/ProfileManager';
 import { BenchReportDialog } from '@/components/scoring/BenchReportDialog';
-import { ScorecardView, type ScorecardState } from '@/components/scoring/scorecard/ScorecardView';
+import { ScorecardBanner, ScorecardView, type ScorecardState } from '@/components/scoring/scorecard/ScorecardView';
 import { ReviewProgressCard } from '@/components/scoring/scorecard/ReviewProgress';
 import { ReviewerActions } from '@/components/scoring/scorecard/ReviewerActions';
 import { MoreActions, type MoreAction } from '@/components/scoring/scorecard/MoreActions';
+import { OUTDATED_TEXT } from '@/components/scoring/scorecard/score-view';
 import { useReviewRun } from '@/components/scoring/scorecard/useReviewRun';
 
 type CardState = 'ok' | 'none' | 'error';
@@ -293,6 +294,17 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
           <Button variant="outline" size="sm" className="rounded-full" onClick={() => { if (reviewError) setReviewError(null); else void read().then(got => setSnap({ ...got, epoch: dataEpoch })); }}>
             {reviewError ? '返回评分卡' : '重试'}
           </Button>
+        )}
+        // 评分定义更新后，已有的卡不改写：说明原因，请用户重新计算（没评审过的卡）或重新评审
+        outdated={card?.outdated && card.status !== 'aborted' && (
+          <ScorecardBanner tone="warn" data-scorecard-outdated={card.outdated}>
+            <p className="min-w-0 flex-1">{OUTDATED_TEXT[card.outdated]}</p>
+            {!offline && (
+              <Button size="sm" className="h-7 shrink-0 rounded-full px-3 text-xs" disabled={locked} onClick={() => void (card.review ? review.start() : recompute())}>
+                {card.review ? '重新评审' : '重新计算'}
+              </Button>
+            )}
+          </ScorecardBanner>
         )}
         notice={notice}
         progress={review.run && <ReviewProgressCard run={review.run} />}

@@ -431,6 +431,13 @@ export function fmtDateTime(iso: string): string {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+/** 卡按旧定义算的说明：评分定义更新后，已有的卡不会自动改写，要重新计算或重新评审 */
+export const OUTDATED_TEXT: Record<NonNullable<Scorecard['outdated']>, string> = {
+  rules: '评分规则已更新，这张卡是按旧规则算的。',
+  items: '评分细则已更新，这张卡没有按最新的子项清单计算。',
+  profile: '评分模板已更换，这张卡是按原来的模板算的。',
+};
+
 /** 评审溯源的一句话：谁评的、什么时候评完；没评过就说是规则评分 */
 export function reviewLine(card: Scorecard): string {
   const when = fmtDateTime(card.review?.completedAt ?? card.computedAt);
@@ -438,14 +445,6 @@ export function reviewLine(card: Scorecard): string {
   if (!card.review) return `按规则评分（未运行评审）${rule} · ${when}`;
   const who = card.review.reviewer === 'mate' ? '本机 Agent' : '模型';
   return `${who}${card.review.tool ? ` · ${card.review.tool}` : ''} 评审${rule} · ${when}`;
-}
-
-/** 判定规则更新后重新计算过、总分有变化：最近一次的前后分数；没有这样的记录返回 null */
-export function ruleRefreshLine(card: Scorecard): string | null {
-  const last = card.meta?.refreshLog?.at(-1);
-  if (!last) return null;
-  const pct = (v: number | null) => (v == null ? '无分' : `${Math.round(v * 100)} 分`);
-  return `判定规则更新后重新计算：${pct(last.totalBefore)} → ${pct(last.totalAfter)}（${fmtDateTime(last.at)}）`;
 }
 
 /** 「评分怎么算的」里的算式：参与维度 权重×得分 加总 → × 覆盖度 = 总分；否决 / 无分时退化回权重清单 */

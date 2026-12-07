@@ -27,7 +27,6 @@ import { findPreset } from '../../src/lib/scoring/core/profile/presets';
 import { isNaReviewGap } from '../../src/lib/scoring/core/aggregator';
 import { SCORECARD_SCHEMA } from '../../src/lib/scoring/core/types';
 import { ruleScoresOf } from '../../src/lib/scoring/rules';
-import { refreshRuleItems } from '../../src/lib/scoring/core/runner';
 import { CoverageJudgeScorer } from '../../src/lib/scoring/core/judge';
 import { extractTodoSteps } from '../../src/lib/scoring/core/todo-steps';
 
@@ -265,54 +264,6 @@ describe('计划执行并入目标覆盖：agent 自己列的待办清单进提�
     const plain = judgeOf(() => ({}));
     await new CoverageJudgeScorer(def).run({ input: { ...base, toolCalls: [tc(0, 1, 'Bash', { command: 'ls' })] }, def, samples: 1, llm: plain } as never).catch(() => null);
     expect(plain.prompts[0]).not.toContain('agent 自己列的待办清单');
-  });
-});
-
-describe('规则重算时刷新评审项里规则能定下的结果', () => {
-  const merged = input({
-    toolCalls: [
-      tc(0, 1, 'Write', { file_path: '/f.ts', content: 'x' }),
-      tc(1, 2, 'Bash', { command: 'npx vitest run' }, 'Tests  4 passed | 1 failed'),
-    ],
-  });
-  const run = {
-    runId: 'r1', rootTaskId: 'root', merged,
-    sessions: [{ sessionId: 'root', taskId: 'root', input: merged, startedAt: new Date(0).toISOString() } as never],
-  };
-
-  it('没有评审过的卡：规则能直接读出结果的评审项跟着换新，需要评审的保留', async () => {
-    const registry = await loadRegistry();
-    const rule = await executeScorecard({ subject: { kind: 'run', id: 'r1' }, defs: registry.defs, scorerOf: registry.scorerOf, run });
-    const stale = await refreshRuleItems({
-      schema: SCORECARD_SCHEMA, subject: { kind: 'run', id: 'r1' }, status: 'completed', computedAt: new Date(0).toISOString(),
-      dimensions: rule.dimensions, framework: { totalScore: 0, coverage: 1, grade: 'C', weightsUsed: {}, veto: null },
-      context: null, judgeCost: null,
-    } as unknown as Scorecard, run as never, registry);
-    const item = (id: string) => stale.dimensions.flatMap(d => d.items).find(i => i.itemId === id)!;
-    expect(item('D3.testResults')).toMatchObject({ status: 'ok', score: 0.8, value: '4 通过 / 1 失败' });
-    expect(item('D5.redispatch')).toMatchObject({ status: 'not-applicable', naKind: 'absent' });
-    expect(isNaReviewGap(item('D3.correctness'))).toBe(true);
-    expect(isNaReviewGap(item('D5.redispatch'))).toBe(false);
-  });
-
-  it('评审过的卡：评审出来的子项原样保留', async () => {
-    const registry = await loadRegistry();
-    const rule = await executeScorecard({ subject: { kind: 'run', id: 'r1' }, defs: registry.defs, scorerOf: registry.scorerOf, run });
-    const fresh = await refreshRuleItems({
-      schema: SCORECARD_SCHEMA, subject: { kind: 'run', id: 'r1' }, status: 'completed', computedAt: new Date(0).toISOString(),
-      dimensions: rule.dimensions, framework: { totalScore: 0, coverage: 1, grade: 'C', weightsUsed: {}, veto: null },
-      context: null, judgeCost: null,
-    } as unknown as Scorecard, run as never, registry);
-    const reviewed = {
-      ...fresh,
-      review: { reviewer: 'llm' as const, completedAt: new Date(1).toISOString() },
-      dimensions: fresh.dimensions.map(d => ({
-        ...d,
-        items: d.items.map(i => (i.itemId === 'D3.testResults' ? { ...i, status: 'not-applicable' as const, score: null, note: '评审时的结论' } : i)),
-      })),
-    };
-    const kept = await refreshRuleItems(reviewed as Scorecard, run as never, registry);
-    expect(kept.dimensions.flatMap(d => d.items).find(i => i.itemId === 'D3.testResults')).toMatchObject({ status: 'not-applicable', note: '评审时的结论' });
   });
 });
 

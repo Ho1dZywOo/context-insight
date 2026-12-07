@@ -160,19 +160,39 @@ afterEach(() => {
 });
 
 describe('RunScorecard', () => {
-  it('卡上标明判定规则版本；规则更新后重新计算且分数有变化的，写出重新计算前后的分数', async () => {
+  it('卡上标明判定规则版本；按现行的评分定义算的卡没有「按旧定义算的」提示', async () => {
     const card = mkCard();
+    payload = { scorecard: { ...card, meta: { semanticUsed: false, scorerVersion: 'v3.0', ruleItemVersion: 6 }, outdated: null }, reason: null };
+    const { container } = await render();
+    const hero = container.querySelector('[data-scorecard-hero]')!;
+    expect(hero.textContent).toContain('判定规则第 6 版');
+    expect(container.querySelector('[data-scorecard-outdated]')).toBeNull();
+  });
+
+  it('卡是按旧的评分定义算的：写出原因；评审过的卡给「重新评审」，点击发起评审', async () => {
     payload = {
-      scorecard: {
-        ...card,
-        meta: { semanticUsed: false, scorerVersion: 'v3.0', ruleItemVersion: 3, refreshLog: [{ at: '2026-12-05T03:00:00.000Z', ruleItemVersion: 3, totalBefore: 0.52, totalAfter: 0.55 }] },
-      },
+      scorecard: { ...mkCard(), outdated: 'rules', review: { reviewer: 'llm', tool: 'deepseek-v4-pro', completedAt: '2026-12-04T03:00:00.000Z' } },
       reason: null,
     };
     const { container } = await render();
-    const hero = container.querySelector('[data-scorecard-hero]')!;
-    expect(hero.textContent).toContain('判定规则第 3 版');
-    expect(hero.querySelector('[data-score-rule-refresh]')!.textContent).toContain('判定规则更新后重新计算：52 分 → 55 分');
+    const banner = container.querySelector<HTMLElement>('[data-scorecard-outdated]')!;
+    expect(banner.textContent).toContain('评分规则已更新，这张卡是按旧规则算的。');
+    // 卡照常展示
+    expect(container.querySelector('[data-score-total]')).not.toBeNull();
+    await act(async () => { banner.querySelector<HTMLButtonElement>('button')!.click(); });
+    expect(banner.textContent).toContain('重新评审');
+    expect(fetchCalls).toContain(`POST /api/observe/run/${RUN_ID}/scorecard/mate-agent`);
+  });
+
+  it('卡是按旧的评分定义算的、还没有评审过：给「重新计算」，点击重算规则评分', async () => {
+    payload = { scorecard: { ...mkCard(), outdated: 'items' }, reason: null };
+    const { container } = await render();
+    const banner = container.querySelector<HTMLElement>('[data-scorecard-outdated]')!;
+    expect(banner.textContent).toContain('评分细则已更新');
+    await act(async () => { banner.querySelector<HTMLButtonElement>('button')!.click(); });
+    expect(banner.textContent).toContain('重新计算');
+    expect(fetchCalls).toContain(`POST /api/observe/run/${RUN_ID}/scorecard`);
+    expect(fetchCalls.some(c => c.endsWith('/scorecard/mate-agent') && c.startsWith('POST'))).toBe(false);
   });
 
   it('带判定依据的证据：已扣分的问题每条列出依据；疑似问题条数多时按类分组，「还有 N 条」展开后每条也带依据', async () => {

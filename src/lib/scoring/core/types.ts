@@ -23,6 +23,9 @@ export type ScoreSubject =
 
 export type ScoreSubjectKind = ScoreSubject['kind'];
 
+/** 缓存卡按旧定义算的原因：rules = 判定规则版本不同；items = 子项清单不同（新增或下线了子项）；profile = 评分模板不同 */
+export type CardOutdated = 'rules' | 'items' | 'profile';
+
 export interface Evidence {
   /** 证据所在轮的序号：在该证据所属会话内的序号（run 卡上与 member 一起定位） */
   turnIndex: number | null;
@@ -119,6 +122,9 @@ export interface Scorecard {
     profile?: { id: string; name: string } | null;
   };
   dimensions: DimensionResult[];
+  /** 这张卡按旧定义算的原因（读卡时现算，不落盘）：rules = 判定规则版本不同；items = 子项清单不同；
+   *  profile = 评分模板不同；null = 与现行定义一致 */
+  outdated?: CardOutdated | null;
   judgeCost: { calls: number; tokens: number } | null;
   /** 最近一次评审盖章：谁评的、评完时刻、耗时。规则层重算与旧缓存卡无此字段（呈现层按「确定性层」显示） */
   review?: {
@@ -145,9 +151,7 @@ export interface Scorecard {
     sessionCount?: number;
     /** run 卡完整评审的盖章：提示词版本、缓存命中数 */
     llmReview?: { promptVersion: string; cacheHits: number };
-    /** 规则类子项的口径版本：比现行的小，读卡时规则类子项按现行评分器重算（评审结果保留） */
+    /** 算这张卡时用的判定规则版本；与现行版本不同时这张卡按旧定义算的（见卡上的 outdated） */
     ruleItemVersion?: number;
-    /** 规则更新后重新计算的记录：每次记下规则版本和重新计算前后的总分（分数没变的不记） */
-    refreshLog?: { at: string; ruleItemVersion: number; totalBefore: number | null; totalAfter: number | null }[];
   };
 }

@@ -22,7 +22,7 @@ import { exportMaterial, safeId } from '../mate-agent/material';
 import { mergeMateCard } from '../mate-agent/coerce';
 import { runMateAgentOrchestrated, type OrchestrateProgress } from '../mate-agent/orchestrate';
 import { assembleRunInput, type RunInput, type RunSession } from './run-assembler';
-import { runScorecard, SCORER_VERSION, type ScorecardResult } from './runner';
+import { outdatedOf, runScorecard, RULE_ITEM_VERSION, SCORER_VERSION, type ScorecardResult } from './runner';
 import { reaggregateWith } from './aggregator';
 import { CandidateReviewScorer, findingsFromMate, renderReviewDoc } from './candidate-review';
 import { inputForItem } from './execute';
@@ -139,10 +139,10 @@ export async function runScorecardWithMate(
   if ('reason' in assembled) return { card: null, reason: assembled.reason, failures: {} };
   const { input: run } = assembled;
 
-  // 规则层是确定性的：盘上有现行口径的规则卡就直接用（评审失败时盘上的卡原样不动）
+  // 规则层是确定性的：盘上有按现行定义算的规则卡（没评审过）就直接用（评审失败时盘上的卡原样不动）
   const store = options.store ?? scorecardStore();
   const cached = await store.get({ kind: 'run', id: runId });
-  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review;
+  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review && outdatedOf(cached, registry) === null;
   const rule = reusable
     ? { card: cached, reason: null }
     : await runScorecard(runId, prisma, { store, registry, assembled: run });
@@ -219,7 +219,7 @@ export async function runScorecardWithMate(
         evidence: item.evidence.map(e => ({ ...e, member: e.member ? dirOf.get(e.member) ?? e.member : run.rootTaskId })),
       }),
     }));
-    card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length };
+    card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, ruleItemVersion: RULE_ITEM_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length };
     await store.put(card);
     return { card, reason: null, failures: reviewed.failures };
   } finally {

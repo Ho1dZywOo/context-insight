@@ -24,8 +24,6 @@ import { assembleRunInput } from '@/lib/scoring/core/run-assembler';
 import { mateFailureNote, runScorecardWithMate } from '@/lib/scoring/core/run-mate';
 import { detectMateAgentTools, type MateAgentTool } from '@/lib/scoring/mate-agent/runner';
 import { pointKeyOf, recordAdjudication } from '@/lib/scoring/core/adjudicate';
-import { applyOverlays } from '@/lib/scoring/core/overlays';
-import { deriveItemScores } from '@/lib/scoring/core/aggregator';
 import { BASELINE_MEASURES } from '@/lib/scoring/core/baseline/measures';
 import { writeSessionBaseline, type SessionBaselineFile, type SessionBaselineMetric } from '@/lib/scoring/core/baseline/session-baseline';
 import { loadSessionBenchReport, writeSessionBenchReport, type SessionBenchReportFile } from '@/lib/scoring/core/bench-report/session-bench-report';
@@ -171,7 +169,7 @@ export const adjudicate = async (
   recordAdjudication(runId, pointKeyOf(item.itemId, point), body.confirmed);
   logInfo('route:observe/run/scorecard/adjudicate', '人工复核判定', { runId, itemId: item.itemId, label: body.label, member: body.member ?? null, confirmed: body.confirmed });
   const registry = await loadRegistry();
-  return NextResponse.json(deriveItemScores(await applyOverlays(card, registry.defs, registry.profile), registry.defs));
+  return NextResponse.json(await deriveForUi(card, registry));
 };
 
 /** 设为基线：把这个 run 的度量写成它的任务类型的基线。设基线时怎么量、评分时就怎么量（同一组度量函数） */
