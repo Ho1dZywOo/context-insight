@@ -23,6 +23,8 @@ export const maxDuration = 300;
 
 interface TryBody {
   taskId?: string;
+  /** solo 双行（同 sid 原生 / -proxy 捕获）消歧：限定对哪一行会话试算 */
+  framework?: string;
   dimension?: unknown;
   provider?: { baseUrl?: string; apiKey?: string; model?: string };
 }
@@ -39,7 +41,7 @@ export async function POST(request: NextRequest) {
     const dim = body.dimension;
 
     // 试算对象 = 这个会话单独成一个 run 时的评分输入（与正式评分同一套装配）
-    const assembled = await assembleRunInput(`solo:${body.taskId}`, prisma);
+    const assembled = await assembleRunInput(`solo:${body.taskId}`, prisma, undefined, body.framework);
     if ('reason' in assembled) return NextResponse.json({ error: `session not found: ${body.taskId}` }, { status: 404 });
     const input = assembled.input.merged;
 

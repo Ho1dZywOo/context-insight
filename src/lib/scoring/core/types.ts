@@ -149,6 +149,9 @@ export interface Scorecard {
     rootTaskId?: string;
     /** run 里的会话数 */
     sessionCount?: number;
+    /** 装配本卡时用的会话 framework。solo run 同一 taskId 可能两行（原生 / -proxy 捕获），
+     *  `solo:<taskId>` 缓存键与 framework 无关——读缓存时凭它判本行是否被别行卡命中 */
+    framework?: string;
     /** run 卡完整评审的盖章：提示词版本、缓存命中数 */
     llmReview?: { promptVersion: string; cacheHits: number };
     /** 算这张卡时用的判定规则版本；与现行版本不同时这张卡按旧定义算的（见卡上的 outdated） */

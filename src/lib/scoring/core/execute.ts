@@ -187,22 +187,24 @@ export async function executeScorecard(opts: ExecuteOptions): Promise<ExecuteRes
       if (tracked) opts.onProgress?.({ done: llmDone, total: llmTotal, current: label });
       try {
         if (itemDef.fold === 'per-session-mean') {
-          results.set(itemDef.id, await perSessionMean(scorer, itemDef, run, countedLlm, subject.id));
-          continue;
+          const r = await perSessionMean(scorer, itemDef, run, countedLlm, subject.id);
+          results.set(itemDef.id, r);
+          if (tracked) journal?.result(itemMeta, r);
+        } else {
+          const merged = itemDef.fold !== 'root';
+          let r = await scorer.run({
+            input: inputForItem(itemDef.fold, run), def: itemDef, llm: countedLlm, samples: 1, subjectId: subject.id,
+            progress: tracked ? current => opts.onProgress?.({ done: llmDone, total: llmTotal, current: `${label} · ${current}` }) : undefined,
+          });
+          r = localize(r, itemDef.fold, owners, run.rootTaskId);
+          // 规则子项逐会话各算一遍，给出「哪几个会话拉低了这一项」
+          if (merged && itemDef.scorerKind === 'rule') {
+            const sessions = await perSessionBreakdown(scorer, itemDef, run);
+            if (sessions) r = { ...r, sessions };
+          }
+          results.set(itemDef.id, r);
+          if (tracked) journal?.result(itemMeta, r);
         }
-        const merged = itemDef.fold !== 'root';
-        let r = await scorer.run({
-          input: inputForItem(itemDef.fold, run), def: itemDef, llm: countedLlm, samples: 1, subjectId: subject.id,
-          progress: tracked ? current => opts.onProgress?.({ done: llmDone, total: llmTotal, current: `${label} · ${current}` }) : undefined,
-        });
-        r = localize(r, itemDef.fold, owners, run.rootTaskId);
-        // 规则子项逐会话各算一遍，给出「哪几个会话拉低了这一项」
-        if (merged && itemDef.scorerKind === 'rule') {
-          const sessions = await perSessionBreakdown(scorer, itemDef, run);
-          if (sessions) r = { ...r, sessions };
-        }
-        results.set(itemDef.id, r);
-        if (tracked) journal?.result(itemMeta, r);
       } catch (err) {
         const r = errResult(itemDef.id, itemDef.name, err);
         results.set(itemDef.id, r);

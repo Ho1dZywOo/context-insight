@@ -297,6 +297,20 @@ describe('RunScorecard', () => {
     expect(document.querySelector('[data-score-criteria]')).toBeNull();
   });
 
+  it('评分怎么算的弹窗：总分公式的权重与 totalFormulaOf 同源（取卡上实际生效的 weightsUsed，不抄内置定义）', async () => {
+    const card = mkCard();
+    card.framework.weightsUsed = { D1: 0.1, D2: 0.1, D3: 0.4, D4: 0.1, D5: 0.15, D6: 0.15 };
+    payload = { scorecard: card, reason: null };
+    const { container } = await render();
+    const top = container.querySelector('[data-run-scorecard]')!;
+    await act(async () => { top.querySelector<HTMLElement>('[data-score-criteria-open]')!.click(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    const criteria = document.querySelector('[data-score-criteria]')!;
+    // 内置 D3 默认权重 30%，但卡上实际生效 40%（套用 profile 后）——公式须与 totalFormulaOf 一致取 40%
+    expect(criteria.textContent).toContain('完成质量 40%');
+    expect(criteria.textContent).not.toContain('完成质量 30%');
+  });
+
   it('没有依据的子项不出分：不算失分来源，行上写明原因', async () => {
     payload = { scorecard: { ...mkCard(), dimensions: mkCard().dimensions.map(d => d.dimensionId === 'D3' ? {
       ...d, score: undefined, status: 'not-applicable', verdict: undefined,

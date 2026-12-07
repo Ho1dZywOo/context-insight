@@ -189,7 +189,8 @@ describe('run-first 刀I3：能力闸挂载（Wire/Replay/Score + solo Audit）'
     const score = document.querySelector('[data-run-tab="score"]')
     expect(score).toBeTruthy()
     expect(score!.classList.contains('hidden')).toBe(false)
-    expect(fetchedUrls).toContain(`/api/observe/run/${encodeURIComponent(SOLO_RUN_ID)}/scorecard`)
+    // solo 卡取数带 framework（同 sid 双行消歧：捕获行评捕获行），仍走 run 级端点
+    expect(fetchedUrls).toContain(`/api/observe/run/${encodeURIComponent(SOLO_RUN_ID)}/scorecard?framework=opencode`)
     expect(fetchedUrls.some(u => u.includes('/api/observe/session/'))).toBe(false)
     // 只有一层：run 卡直接在面板上，没有总览 / 会话视图之分
     expect(score!.querySelector('[data-run-score-layer="run"]')).toBeTruthy()

@@ -28,6 +28,14 @@ export async function deriveForUi(card: Scorecard, registry: Registry): Promise<
   return { ...derived, outdated: outdatedOf(card, registry) };
 }
 
+/** solo 双行消歧谓词：请求的 framework 与卡上记的装配 framework 是否相容。
+ *  未消歧（framework 缺省）或存量卡没记 framework（字段上线前现算的）无从判别，
+ *  一律放行维持旧行为。getDerivedScorecard 的缓存命中与 adjudicate 读槽共用——两处
+ *  必须同一判定，否则 solo 双行下会命中别行现算的卡。 */
+export function cardMatchesFramework(meta: Scorecard['meta'] | undefined, framework: string | undefined): boolean {
+  return framework == null || meta?.framework == null || meta.framework === framework;
+}
+
 /** runId → 派生评分卡；run 不存在时 card 为 null */
 export async function getDerivedScorecard(
   runId: string,
@@ -37,7 +45,10 @@ export async function getDerivedScorecard(
   const store = opts.store ?? scorecardStore();
   const cached = await store.get({ kind: 'run', id: runId });
   // 旧版本的卡算法不同，不拿来展示，按现行口径重算；现行版本的缓存卡原样返回（是不是按旧定义算的由 deriveForUi 标明）
+  // solo run 同一个任务有两行记录（原生 / 捕获），共用同一个缓存键：卡上记的会话类型与本行不符，
+  // 说明读到的是另一行的卡，按本行重算。卡上没有记会话类型的旧卡照常使用。
   const got = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted'
+    && cardMatchesFramework(cached.meta, opts.framework)
     ? { card: cached, reason: null }
     : await runScorecard(runId, opts.prisma, { store, registry, framework: opts.framework });
   return got.card ? { card: await deriveForUi(got.card, registry), reason: got.reason } : got;

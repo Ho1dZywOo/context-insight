@@ -19,7 +19,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError, logInfo } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { resolveRunScope } from '@/lib/run/observe/scope';
-import { deriveForUi, getDerivedScorecard, loadRegistry, runScorecard, runScorecardWithLlm, scorecardStore } from '@/lib/scoring';
+import { cardMatchesFramework, deriveForUi, getDerivedScorecard, loadRegistry, runScorecard, runScorecardWithLlm, scorecardStore } from '@/lib/scoring';
 import { assembleRunInput } from '@/lib/scoring/core/run-assembler';
 import { mateFailureNote, runScorecardWithMate } from '@/lib/scoring/core/run-mate';
 import { detectMateAgentTools, type MateAgentTool } from '@/lib/scoring/mate-agent/runner';
@@ -32,6 +32,11 @@ import type { Scorecard } from '@/lib/scoring/core/types';
 const notFound = (runId: string) =>
   NextResponse.json({ error: `Run not found: ${runId}`, reason: 'run-not-found' }, { status: 404 });
 
+/** 评分端点的 solo 消歧参数：solo run 同一 taskId 可能两行（捕获 / 原生），
+ *  framework 限定评哪一行；bundle run 无此参数 */
+const frameworkOf = (request: NextRequest): string | undefined =>
+  request.nextUrl.searchParams.get('framework') ?? undefined;
+
 const respond = (runId: string, got: Awaited<ReturnType<typeof getDerivedScorecard>>): NextResponse => {
   if (!got.card) {
     return NextResponse.json(
@@ -43,20 +48,20 @@ const respond = (runId: string, got: Awaited<ReturnType<typeof getDerivedScoreca
 };
 
 export const GET = async (
-  _request: NextRequest,
+  request: NextRequest,
   ctx: { params: Promise<{ runId: string }> },
 ) => {
   const { runId } = await ctx.params;
-  return respond(runId, await getDerivedScorecard(runId, { prisma }));
+  return respond(runId, await getDerivedScorecard(runId, { prisma, framework: frameworkOf(request) }));
 };
 
 export const POST = async (
-  _request: NextRequest,
+  request: NextRequest,
   ctx: { params: Promise<{ runId: string }> },
 ) => {
   const { runId } = await ctx.params;
   if (!(await resolveRunScope(runId, prisma))) return notFound(runId);
-  return respond(runId, await runScorecard(runId, prisma).then(async got => (got.card ? { card: await deriveForUi(got.card, await loadRegistry()), reason: got.reason } : got)));
+  return respond(runId, await runScorecard(runId, prisma, { framework: frameworkOf(request) }).then(async got => (got.card ? { card: await deriveForUi(got.card, await loadRegistry()), reason: got.reason } : got)));
 };
 
 const NDJSON_HEADERS = {
@@ -98,6 +103,7 @@ async function doneCard(card: Scorecard): Promise<Scorecard> {
 }
 
 export async function semantic(request: NextRequest, runId: string): Promise<NextResponse> {
+  const framework = frameworkOf(request);
   let apiKey = '';
   try {
     const body = await request.json() as { provider?: { baseUrl?: string; apiKey?: string; model?: string } };
@@ -110,7 +116,7 @@ export async function semantic(request: NextRequest, runId: string): Promise<Nex
 
     return reviewStream(runId, 'route:observe/run/scorecard/semantic', async (send, onProgress) => {
       logInfo('route:observe/run/scorecard/semantic', '完整评审开始', { runId, model: provider.model });
-      const got = await runScorecardWithLlm(runId, prisma, provider, { onProgress });
+      const got = await runScorecardWithLlm(runId, prisma, provider, { onProgress, framework });
       if (!got.card) send({ type: 'error', message: got.reason === 'run-not-found' ? 'Run not found' : '这个 run 里没有可评的会话' });
       else send({ type: 'done', card: await doneCard(got.card) });
     });
@@ -127,6 +133,7 @@ export async function mateAgentGET(): Promise<NextResponse> {
 }
 
 export async function mateAgentPOST(request: NextRequest, runId: string): Promise<NextResponse> {
+  const framework = frameworkOf(request);
   const body = await request.json().catch(() => ({})) as { tool?: string };
   const tool = body.tool as MateAgentTool;
   if (tool !== 'claude' && tool !== 'opencode') {
@@ -134,7 +141,7 @@ export async function mateAgentPOST(request: NextRequest, runId: string): Promis
   }
   return reviewStream(runId, 'route:observe/run/scorecard/mate-agent', async (send, onProgress) => {
     logInfo('route:observe/run/scorecard/mate-agent', 'Mate 评审开始', { runId, tool });
-    const got = await runScorecardWithMate(runId, prisma, tool, { onProgress });
+    const got = await runScorecardWithMate(runId, prisma, tool, { onProgress, framework });
     if (!got.card) {
       send({ type: 'error', message: got.reason === 'run-not-found' ? 'Run not found' : '这个 run 里没有可评的会话' });
       return;
@@ -151,6 +158,7 @@ export const adjudicate = async (
   ctx: { params: Promise<{ runId: string }> },
 ) => {
   const { runId } = await ctx.params;
+  const framework = frameworkOf(request);
   const body = await request.json() as {
     itemId?: string; member?: string; turnIndex?: number | null; label?: string; confirmed?: 'problem' | 'fine';
   };
@@ -159,6 +167,11 @@ export const adjudicate = async (
   }
   const card = await scorecardStore().get({ kind: 'run', id: runId });
   if (!card) return NextResponse.json({ error: '还没有评分卡——先计算/评审出卡再确认' }, { status: 404 });
+  // solo 双行共用 solo:<taskId> 缓存键：槽里的卡可能已被另一行现算覆盖。装配
+  // framework 与本行不符 = 命中的是别行卡，按未出卡拒（与读缓存判定同源）。
+  if (!cardMatchesFramework(card.meta, framework)) {
+    return NextResponse.json({ error: '还没有评分卡——先计算/评审出卡再确认' }, { status: 404 });
+  }
 
   const item = card.dimensions.flatMap(d => d.items).find(i => i.itemId === body.itemId);
   const point = item?.evidence.find(e => e.label === body.label && e.turnIndex === (body.turnIndex ?? null) && (e.member ?? undefined) === (body.member || undefined));
@@ -174,8 +187,9 @@ export const adjudicate = async (
 
 /** 设为基线：把这个 run 的度量写成它的任务类型的基线。设基线时怎么量、评分时就怎么量（同一组度量函数） */
 export async function baseline(request: NextRequest, runId: string): Promise<NextResponse> {
+  const framework = frameworkOf(request);
   try {
-    const assembled = await assembleRunInput(runId, prisma);
+    const assembled = await assembleRunInput(runId, prisma, undefined, framework);
     if ('reason' in assembled) return assembled.reason === 'run-not-found' ? notFound(runId) : NextResponse.json({ error: '这个 run 里没有可评的会话' }, { status: 404 });
     const { merged, sessions } = assembled.input;
     if (merged.taskType === 'unknown') {

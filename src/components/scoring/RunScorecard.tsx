@@ -40,11 +40,14 @@ type CardState = 'ok' | 'none' | 'error';
 /** Mate Agent 要评的维度数（有 LLM 子项的维度），进度条的总数 */
 const MATE_DIM_TOTAL = BUILTIN_DIMENSIONS.filter(def => def.items.some(i => i.scorerKind === 'llm')).length;
 
-/** 总分算式的一句话说明：权重从维度定义现算，不手抄 */
-function formula(): string {
+/** 总分算式的一句话说明：权重与评分卡上实际使用的权重一致，没有卡时取维度定义里的默认权重 */
+function formula(weightsUsed?: Record<string, number>): string {
+  const weights = weightsUsed ?? Object.fromEntries(
+    BUILTIN_DIMENSIONS.filter(def => (def.weightInTotal ?? 0) > 0).map(def => [def.id, def.weightInTotal!]),
+  );
   return `总分 = 各维度得分 × 权重后相加，再按已评分的项占比折算。权重：${BUILTIN_DIMENSIONS
-    .filter(def => (def.weightInTotal ?? 0) > 0)
-    .map(def => `${def.name} ${Math.round(def.weightInTotal! * 100)}%`)
+    .filter(def => (weights[def.id] ?? 0) > 0)
+    .map(def => `${def.name} ${Math.round(weights[def.id] * 100)}%`)
     .join(' · ')}。任务没有完成时总分为 0，其他维度照常评分，供参考。`;
 }
 
@@ -55,10 +58,12 @@ interface Snapshot {
   card: Scorecard | null;
 }
 
-export function RunScorecard({ runId, members, onEvidence, actions }: {
+export function RunScorecard({ runId, members, framework, onEvidence, actions }: {
   runId: string;
   /** run 的会话清单（证据芯片、逐会话结果用它们的名字） */
   members: Array<{ taskId: string; displayName: string }>;
+  /** solo run 成员会话的 framework（同 sid 双行消歧——捕获行评捕获行）；bundle 无 */
+  framework?: string;
   /** 证据去哪由宿主决定：跳到来源会话的那一轮 */
   onEvidence: (e: Evidence) => void;
   /** 宿主的动作（导出评分 JSON），挂在吸顶工具条尾部 */
@@ -66,7 +71,11 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
 }) {
   const { offline } = useRunHostCaps();
   const dataEpoch = useRunDataEpoch();
-  const cardUrl = `/api/observe/run/${encodeURIComponent(runId)}/scorecard`;
+  const baseUrl = `/api/observe/run/${encodeURIComponent(runId)}/scorecard`;
+  // 离线档案的 scorecard 按导出时解析的那一行归档（键无 query）：离线取卡不拼
+  // framework 消歧参数，否则运行时带 query 的键对不上无 query 的档案键。
+  const fw = !offline && framework ? `?framework=${encodeURIComponent(framework)}` : '';
+  const cardUrl = baseUrl + fw;
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [recomputing, setRecomputing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -130,8 +139,8 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
   // 评审（Mate Agent / LLM）：入口、进度流读取与骨架共用；这里只定端点与结果怎么落
   const review = useReviewRun(
     {
-      mateUrl: `${cardUrl}/mate-agent`,
-      llmUrl: `${cardUrl}/semantic`,
+      mateUrl: `${baseUrl}/mate-agent${fw}`,
+      llmUrl: `${baseUrl}/semantic${fw}`,
       llmBody: () => {
         const cfg = loadProviderConfig();
         return cfg?.apiKey && cfg.baseUrl && cfg.model
@@ -157,7 +166,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
   async function adjudicate(itemId: string, e: Evidence, confirmed: 'problem' | 'fine') {
     setAdjBusy(true);
     try {
-      const res = await fetch(`${cardUrl}/adjudicate`, {
+      const res = await fetch(`${baseUrl}/adjudicate${fw}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ itemId, member: e.member ?? null, turnIndex: e.turnIndex, label: e.label, confirmed }),
@@ -176,7 +185,7 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
   async function setBaseline() {
     setBusy(true);
     try {
-      const res = await fetch(`${cardUrl}/baseline`, { method: 'POST' });
+      const res = await fetch(`${baseUrl}/baseline${fw}`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) { setNotice(data.error ?? `HTTP ${res.status}`); return; }
       setNotice(`已设为 ${data.taskType} 类基线「${data.label}」（${data.metricsCount} 项度量）。之后重算时，「完成效率」会与它比较。`);
@@ -325,11 +334,11 @@ export function RunScorecard({ runId, members, onEvidence, actions }: {
             <p className="text-xs leading-relaxed text-muted-foreground">
               能直接从记录里算出的项由代码计算，可以随时重算；需要理解内容才能判断的项，要点「运行评审」后才有分数；基准测试成绩按填报计算（没有填写时这一项不出分）。
             </p>
-            <ScoringCriteria definitions={BUILTIN_DIMENSIONS} formula={formula()} profilesUrl="/api/observe/scoring/profiles" />
+            <ScoringCriteria definitions={BUILTIN_DIMENSIONS} formula={formula(card?.framework.weightsUsed)} profilesUrl="/api/observe/scoring/profiles" />
           </>
         )}
       />
-      <UserDimensionManager open={showUserDefs} onOpenChange={setShowUserDefs} onChanged={() => { if (!locked) void recompute(); }} taskId={rootTaskId} />
+      <UserDimensionManager open={showUserDefs} onOpenChange={setShowUserDefs} onChanged={() => { if (!locked) void recompute(); }} taskId={rootTaskId} framework={framework} />
       <ProfileManager open={showProfile} onOpenChange={setShowProfile} onChanged={() => { if (!locked) void recompute(); }} onOpenD7={() => { setShowProfile(false); setShowUserDefs(true); }} />
       <Dialog open={reportConfirm != null} onOpenChange={o => { if (!o) setReportConfirm(null); }}>
         <DialogContent className="sm:max-w-md">

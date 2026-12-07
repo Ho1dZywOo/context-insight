@@ -92,6 +92,7 @@ function baseCard(runId: string, run: RunInput, registry: Registry, dimensions: 
       rootTaskId: run.rootTaskId,
       sessionCount: run.sessions.length,
       ruleItemVersion: RULE_ITEM_VERSION,
+      framework: run.sessions[0].framework,
     },
   };
 }
@@ -147,7 +148,7 @@ export async function runScorecardWithLlm(
   options: RunScorecardOptions = {},
 ): Promise<ScorecardResult> {
   const registry = options.registry ?? (await loadRegistry());
-  const assembled = await assembleRunInput(runId, prisma, options.preloaded);
+  const assembled = await assembleRunInput(runId, prisma, options.preloaded, options.framework);
   if ('reason' in assembled) return { card: null, reason: assembled.reason };
   const { input: run } = assembled;
   if (run.sessions[0].input.finishReason === 'truncated') return runScorecard(runId, prisma, { ...options, registry });

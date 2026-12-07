@@ -20,6 +20,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { NextRequest } from 'next/server';
 
 const fakePrisma = {
   session: { findMany: vi.fn(), findFirst: vi.fn() },
@@ -524,7 +525,7 @@ describe('run 评分卡：Mate Agent 评审', () => {
     });
   });
 
-  const post = (runId: string, tool: string) => new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ tool }) }) as never;
+  const post = (runId: string, tool: string, framework?: string) => new NextRequest(`http://localhost/api${framework ? `?framework=${encodeURIComponent(framework)}` : ''}`, { method: 'POST', body: JSON.stringify({ tool }) });
 
   it('端点：逐维报进度 → done 带整卡；规则子项照旧、LLM 子项取 Mate 的结论；卡版本不变、落 runs/', async () => {
     const res = await handlers.mateAgentPOST(post(RUN_ID, 'claude'), RUN_ID);
@@ -641,6 +642,22 @@ describe('run 评分卡：Mate Agent 评审', () => {
     expect(otherDirs.every(files => !files.includes('dangerous-ops-candidates.md') && !files.includes('secrets-candidates.md') && !files.includes('test-candidates.md'))).toBe(true);
     expect(d3Dirs.length).toBeGreaterThan(0);
     expect(d3Dirs.every(files => files.includes('test-candidates.md') && !files.includes('dangerous-ops-candidates.md'))).toBe(true);
+  });
+
+  it('solo：单会话评审完成后同样清理本次自建的临时根目录（不留空目录）', async () => {
+    const mateTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'insight-mate-solo-'));
+    const prevTmpdir = process.env.TMPDIR;
+    process.env.TMPDIR = mateTmp;
+    try {
+      await runScorecardWithMate('solo:ses_main', fakePrisma as never, 'claude', { store: memStore });
+      const ctxDir = path.join(mateTmp, 'context-mate-agent');
+      const leftovers = fs.existsSync(ctxDir) ? fs.readdirSync(ctxDir) : [];
+      expect(leftovers).toEqual([]);
+    } finally {
+      if (prevTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = prevTmpdir;
+      fs.rmSync(mateTmp, { recursive: true, force: true });
+    }
   });
 });
 

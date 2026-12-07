@@ -23,6 +23,7 @@ import { scoreExportFileName } from "@/lib/observe/score-export-name";
 import { runMemberUrlFor } from "@/lib/observe/member-url";
 import { isSoloRunId, soloTaskIdOf } from "@/lib/run/identity";
 import { useRunDataEpoch } from "@/lib/run/data-epoch";
+import { useRunHostCaps } from "@/lib/run/host-caps";
 import type { RunMemberRow } from "@/lib/run/member-rows";
 import { buildMainAgentTurnMap, type TurnDigest } from "@/lib/shared/turn-digest";
 import type { Evidence } from "@/lib/scoring";
@@ -40,7 +41,10 @@ export interface RunScoreTabProps {
 
 export function RunScoreTab({ runId, runName, members, onMemberChange, onOpenTurn }: RunScoreTabProps) {
   const dataEpoch = useRunDataEpoch();
+  const { offline } = useRunHostCaps();
   const [exporting, setExporting] = useState(false);
+  /** solo run 成员会话的 framework（同 sid 双行消歧——评分页与导出取同一行） */
+  const soloFramework = isSoloRunId(runId) ? members[0]?.framework : undefined;
   /** 各会话的 轮次序号 → turnId 映射（按数据纪元取，取不到只损失跳转） */
   const turnMaps = useRef(new Map<string, Map<number, string>>());
 
@@ -75,7 +79,9 @@ export function RunScoreTab({ runId, runName, members, onMemberChange, onOpenTur
     if (exporting) return;
     setExporting(true);
     try {
-      const res = await fetch(`/api/observe/run/${encodeURIComponent(runId)}/score-export`);
+      // 离线档案的 score-export 键无 query（export-html 按无 query 归档）：离线不拼 framework
+      const fw = !offline && soloFramework ? `?framework=${encodeURIComponent(soloFramework)}` : '';
+      const res = await fetch(`/api/observe/run/${encodeURIComponent(runId)}/score-export${fw}`);
       if (!res.ok) {
         const err = await res.json().catch(() => null);
         notifyError("Export score failed", err?.error ?? "Unknown error");
@@ -114,7 +120,7 @@ export function RunScoreTab({ runId, runName, members, onMemberChange, onOpenTur
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-muted/30" data-run-score-layer="run">
       <ScrollFade className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-2">
-        <RunScorecard runId={runId} members={members} onEvidence={e => void openEvidence(e)} actions={exportButton} />
+        <RunScorecard runId={runId} members={members} framework={soloFramework} onEvidence={e => void openEvidence(e)} actions={exportButton} />
       </ScrollFade>
     </div>
   );

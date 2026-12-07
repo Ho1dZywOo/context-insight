@@ -37,6 +37,8 @@ export interface RunMateReviewOptions {
   concurrency?: number;
   /** 测试注入：材料根目录 */
   rootDir?: string;
+  /** 单会话 run：同一个 taskId 有两行（捕获 / 原生）时限定评哪一行 */
+  framework?: string;
 }
 
 export interface RunMateReviewResult extends ScorecardResult {
@@ -135,14 +137,15 @@ export async function runScorecardWithMate(
   options: RunMateReviewOptions = {},
 ): Promise<RunMateReviewResult> {
   const registry = await loadRegistry();
-  const assembled = await assembleRunInput(runId, prisma);
+  const assembled = await assembleRunInput(runId, prisma, undefined, options.framework);
   if ('reason' in assembled) return { card: null, reason: assembled.reason, failures: {} };
   const { input: run } = assembled;
 
   // 规则层是确定性的：盘上有按现行定义算的规则卡（没评审过）就直接用（评审失败时盘上的卡原样不动）
   const store = options.store ?? scorecardStore();
   const cached = await store.get({ kind: 'run', id: runId });
-  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review && outdatedOf(cached, registry) === null;
+  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review && outdatedOf(cached, registry) === null
+    && (options.framework == null || cached.meta?.framework == null || cached.meta?.framework === options.framework);
   const rule = reusable
     ? { card: cached, reason: null }
     : await runScorecard(runId, prisma, { store, registry, assembled: run });
@@ -219,10 +222,12 @@ export async function runScorecardWithMate(
         evidence: item.evidence.map(e => ({ ...e, member: e.member ? dirOf.get(e.member) ?? e.member : run.rootTaskId })),
       }),
     }));
-    card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, ruleItemVersion: RULE_ITEM_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length };
+    card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, ruleItemVersion: RULE_ITEM_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length, framework: run.sessions[0].framework };
     await store.put(card);
     return { card, reason: null, failures: reviewed.failures };
   } finally {
-    if (!options.rootDir && run.sessions.length > 1) await fs.rm(rootDir, { recursive: true, force: true }).catch(() => undefined);
+    // rootDir 本次自建（未注入）时清理，与会话数无关：单会话（solo）评审同样由
+    // exportMaterial 建出 run-<id>-<ts>/<safeId(taskId)>/ 两层目录，不删会逐步累积
+    if (!options.rootDir) await fs.rm(rootDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
