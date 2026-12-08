@@ -497,12 +497,34 @@ describe('RunScorecard', () => {
   });
 
   it('Mate Agent 部分维度没评出来：卡照常替换，卡上方用一条提示说明是哪几维', async () => {
-    reviewEvents = [{ type: 'done', card: mkCard(), failureNote: 'D3 完成质量：CLI 退出码 1' }];
+    reviewEvents = [{ type: 'done', card: mkCard(), failureNote: '本机 Agent 有几个维度没评成，对应的项按规则评分或标为无法评判：D3 完成质量：CLI 退出码 1' }];
     const { container } = await render();
     const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
     await act(async () => { run.click(); });
     await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
     expect(container.querySelector('[data-run-scorecard]')).toBeTruthy();
     expect(container.querySelector('[data-scorecard-notice]')!.textContent).toContain('本机 Agent 有几个维度没评成，对应的项按规则评分或标为无法评判：D3 完成质量：CLI 退出码 1');
+  });
+
+  it('直连模型有子项没评出来：卡照常替换，提示说明是哪几项、为什么', async () => {
+    const card = mkCard();
+    card.review = { reviewer: 'llm', tool: 'judge-model', completedAt: '2026-12-08T00:00:00.000Z', outcome: 'partial' };
+    reviewEvents = [{ type: 'done', card, failureNote: '有 1 个子项没有评出来：正确性（评审模型响应超时）。这些项不出分，总分按已评出的部分折算；重新评审会再评一次这些项。' }];
+    const { container } = await render();
+    const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
+    await act(async () => { run.click(); });
+    await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
+    expect(container.querySelector('[data-run-scorecard]')).toBeTruthy();
+    expect(container.querySelector('[data-scorecard-notice]')!.textContent).toContain('有 1 个子项没有评出来：正确性（评审模型响应超时）');
+  });
+
+  it('评审模型没有答上：报评审失败，页面上的卡保持原样', async () => {
+    reviewEvents = [{ type: 'error', message: '评审没有完成：需要评审模型下结论的 18 个子项里有 18 个没有拿到结论。原因：连不上评审模型 18 项' }];
+    const { container } = await render();
+    const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
+    await act(async () => { run.click(); });
+    await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
+    expect(container.querySelector('[data-score-reviewing]')).toBeNull();
+    expect(container.textContent).toContain('评审没有完成');
   });
 });

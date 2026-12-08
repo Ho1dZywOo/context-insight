@@ -14,7 +14,8 @@
 // - 标准输出只有报告（JSON 或简版文字），进度和导入情况都写到标准错误
 // - 报告格式与页面「导出评分」拿到的文件相同（insight-score-export@2）
 // 失败一律抛 InsightError（入口负责打印并以状态码 1 退出）：bundle 无效、会话导入失败、
-// 运行不存在、模型配置缺失、评审过程出错。
+// 运行不存在、模型配置缺失、评审没有完成（评审模型没有答上，多数子项没拿到结论）。
+// 评审只完成了一部分时照常出报告，同时在标准错误上说明哪几项没评出来。
 
 import { Command, Option } from 'commander';
 import fs from 'node:fs';
@@ -23,6 +24,7 @@ import type { PrismaClient } from '@prisma/client';
 import { InsightError } from '../errors';
 import { renderScoreText } from '../score-text';
 import { resolveLlmProvider, type LlmConfigValues } from '@/lib/scoring/llm-config';
+import { reviewFailureMessage, reviewPartialNote } from '@/lib/scoring/core/review-status';
 import { insightDataHome } from '@/lib/ingest/import-paths';
 import { isSoloRunId } from '@/lib/run/identity';
 import { readRun } from '@/lib/run/run-store';
@@ -152,8 +154,11 @@ export async function runScoreReview(target: string, opts: ScoreOptions, deps: S
       onProgress: opts.quiet ? undefined : p => say(`  进度 ${p.done}/${p.total}：${p.current}`),
     });
     if (!got.card) {
+      if (got.reason === 'review-failed') throw new InsightError(got.reviewStatus ? reviewFailureMessage(got.reviewStatus) : '评审没有完成');
       throw new InsightError(got.reason === 'run-not-found' ? `运行不存在：${runId}` : `运行 ${runId} 里没有可评的会话`);
     }
+    // 有一小部分子项没评出来：报告照常出，但必须说出来（--quiet 只关进度，不关这一条）
+    if (got.reviewStatus && got.card.review?.outcome === 'partial') io.err(`${reviewPartialNote(got.reviewStatus)}\n`);
 
     const [{ deriveForUi }, { scoreExportOf }] = await Promise.all([
       import('@/lib/scoring/core/scorecard-read'),

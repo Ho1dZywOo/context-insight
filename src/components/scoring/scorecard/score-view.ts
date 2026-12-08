@@ -401,11 +401,15 @@ export function findingsOf(card: Scorecard, dims: DimSummary[]): Finding[] {
       detail: '确认有问题才扣分', loss: null, dimId: pendingDim.dimensionId, itemId: null, action: 'confirm',
     });
   }
+  // 没评出来的分两种：评审时出了错的（重新评审会再评一次），和还没评审过的
   const gap = card.framework.coverageGap?.length ?? 0;
+  const errored = card.dimensions.reduce((n, d) => n + d.items.filter(i => rowKind(i) === 'error').length, 0);
   if (gap > 0) {
+    const rest = gap - errored;
     out.push({
-      key: 'coverage', tone: 'warn', title: `${gap} 项还没评审，总分先按 ${pct(coverage)} 折算`,
-      detail: '运行评审后这些项会出分', loss: null, dimId: null, itemId: null, action: 'review',
+      key: 'coverage', tone: 'warn',
+      title: errored > 0 ? `${errored} 项评审时没有评出来${rest > 0 ? `、${rest} 项还没评审` : ''}，总分先按 ${pct(coverage)} 折算` : `${gap} 项还没评审，总分先按 ${pct(coverage)} 折算`,
+      detail: errored > 0 ? '重新评审会再评一次这些项' : '运行评审后这些项会出分', loss: null, dimId: null, itemId: null, action: 'review',
     });
   }
   return out;

@@ -138,6 +138,36 @@ describe('ctxi score', () => {
     expect(review).not.toHaveBeenCalled();
   });
 
+  it('review failed because the model never answered: fails with the reason, outputs no report', async () => {
+    const review = vi.fn(async () => ({
+      card: null, reason: 'review-failed' as const,
+      reviewStatus: {
+        outcome: 'failed' as const, modelItems: 18, judged: 0, calls: { calls: 3, ok: 0, failed: 3, failedKinds: { unreachable: 3 } },
+        failures: Array.from({ length: 18 }, (_, i) => ({ itemId: `D3.item${i}`, label: `子项 ${i}`, kind: 'unreachable' as const, message: '连不上评审模型（http://127.0.0.1:9/v1/chat/completions）：fetch failed' })),
+      },
+    }));
+    await expect(runScoreReview('op-run-down', { llm: LLM }, depsWithReview(review), testIo())).rejects.toThrow(InsightError);
+    await expect(runScoreReview('op-run-down', { llm: LLM }, depsWithReview(review), testIo())).rejects.toThrow(/评审没有完成：需要评审模型下结论的 18 个子项里有 18 个没有拿到结论。原因：连不上评审模型 18 项/);
+    expect(io.lines).toEqual([]);
+  });
+
+  it('review only partly completed: still outputs the report and says on stderr which items were missed (also with --quiet)', async () => {
+    const card = cardOf('op-run-part');
+    card.review = { ...card.review!, outcome: 'partial' };
+    const reviewStatus = {
+      outcome: 'partial' as const, modelItems: 18, judged: 17, calls: { calls: 20, ok: 19, failed: 1, failedKinds: {} },
+      failures: [{ itemId: 'D3.correctness', label: '正确性', kind: 'timeout' as const, message: '评审模型响应超时' }],
+    };
+    const review = vi.fn(async () => ({ card, reason: null, reviewStatus }));
+    for (const quiet of [false, true]) {
+      io = { lines: [], errors: [] };
+      const report = await runScoreReview('op-run-part', { llm: LLM, quiet }, depsWithReview(review), testIo());
+      expect(report.scorecard?.review?.outcome).toBe('partial');
+      expect(report.scorecard?.framework.totalScore).toBe(0.84);
+      expect(io.errors.join('\n')).toContain('有 1 个子项没有评出来：正确性（评审模型响应超时）');
+    }
+  });
+
   it('run that does not exist: reports it as an error', async () => {
     const review = vi.fn(async () => ({ card: null, reason: 'run-not-found' as const }));
     await expect(runScoreReview('op-missing', { llm: LLM }, depsWithReview(review), testIo())).rejects.toThrow(/运行不存在：op-missing/);
@@ -170,6 +200,23 @@ describe('ctxi score', () => {
       const card = cardOf('op-text');
       card.framework.veto = { triggered: true, reasons: ['改代码后没有运行测试'] };
       expect(renderScoreText(await reportOf(card))).toContain('触发否决（改代码后没有运行测试）');
+    });
+
+    it('names the reason for each item that was not scored', async () => {
+      const card = cardOf('op-text');
+      card.review = { ...card.review!, outcome: 'partial' };
+      card.framework.coverage = 0.9;
+      card.dimensions = [{
+        dimensionId: 'D3', name: '完成质量', english: 'Quality', role: 'weighted', status: 'error',
+        items: [
+          { itemId: 'D3.correctness', label: '正确性', status: 'error', evidence: [], error: { message: '评审模型响应超时（300s）', kind: 'timeout' } },
+          { itemId: 'D3.safeCoding', label: '安全编码', status: 'not-applicable', note: '需要运行评审才能评分', evidence: [], naKind: 'gap' },
+        ],
+      }];
+      card.framework.coverageGap = ['D3.correctness 正确性', 'D3.safeCoding 安全编码'];
+      const text = renderScoreText(await reportOf(card));
+      expect(text).toContain('  D3.correctness 正确性（评审模型响应超时）');
+      expect(text).toContain('  D3.safeCoding 安全编码（评审没有给出结论）');
     });
 
     it('says so when the root session was truncated', async () => {

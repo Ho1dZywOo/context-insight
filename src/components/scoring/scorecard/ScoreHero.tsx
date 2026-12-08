@@ -87,7 +87,7 @@ export function ScoreHero({ card, dims, segments, onOpenCriteria }: {
   const facts = [
     counts.total > 0 ? `${counts.scored} / ${counts.total} 项已出分` : null,
     counts.na > 0 ? `${counts.na} 项无法评判` : null,
-    counts.error > 0 ? `${counts.error} 项出错` : null,
+    counts.error > 0 ? `${counts.error} 项没评出来` : null,
   ].filter(Boolean);
   return (
     <section

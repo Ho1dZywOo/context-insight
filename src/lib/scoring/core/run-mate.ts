@@ -223,6 +223,8 @@ export async function runScorecardWithMate(
       }),
     }));
     card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, ruleItemVersion: RULE_ITEM_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length, framework: run.sessions[0].framework };
+    // 有维度没评成 = 这次评审只完成了一部分（没评到的子项在卡上是不适用，等评审）
+    if (Object.keys(reviewed.failures).length > 0 && card.review) card.review = { ...card.review, outcome: 'partial' };
     await store.put(card);
     return { card, reason: null, failures: reviewed.failures };
   } finally {

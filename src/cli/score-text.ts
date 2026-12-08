@@ -11,6 +11,7 @@
 
 import type { ScoreExportFile } from '@/lib/scoring/core/score-export';
 import { verdictText } from '@/lib/scoring/core/verdict-text';
+import { REVIEW_ERROR_TEXT } from '@/lib/scoring/core/review-error';
 
 const pct = (v: number | null | undefined): string => (v == null ? '—' : String(Math.round(v * 100)));
 
@@ -47,8 +48,16 @@ export function renderScoreText(report: ScoreExportFile): string {
     .map(i => `  [${d.dimensionId}] ${i.label}  ${pct(i.effScore)} / 100${i.note ? `  ${i.note}` : ''}`));
   if (deductions.length) lines.push('扣了分的子项：', ...deductions);
 
+  // 没评出来的子项：评审时出错的带上原因，还没评审的照实说
   const gaps = fw.coverageGap ?? [];
-  if (gaps.length) lines.push('没有评出来的子项：', ...gaps.map(g => `  ${g}`));
+  if (gaps.length) {
+    const errored = new Map(card.dimensions.flatMap(d => d.items).filter(i => i.status === 'error').map(i => [i.itemId, i]));
+    lines.push('没有评出来的子项：', ...gaps.map(g => {
+      const item = errored.get(g.split(' ')[0]);
+      const why = item ? `（${item.error?.kind ? REVIEW_ERROR_TEXT[item.error.kind] : '评分出错'}）` : card.review ? '（评审没有给出结论）' : '（还没评审）';
+      return `  ${g}${why}`;
+    }));
+  }
 
   const review = card.review;
   if (review) {

@@ -13,6 +13,8 @@
 // 3. 子项互不依赖 → 并行执行；结果按维度/子项原序回填，与串行版完全一致
 // 评分对象是 run：子项按定义里的算法声明（fold）拿到自己的输入——合并后的全部会话、
 // 只取发起会话的要求、或发起会话自己的数据；只有一个会话时三者是同一份数据。
+// 评审模型的每一次调用都记在 ReviewCallLedger 里；评完由它给这次评审下结论（reviewStatusOf），
+// 出错的子项同时标上原因（error.kind）。
 
 import type { DimensionDefinition, ScoreItemSchema } from './schema';
 import type { Scorer } from './scorer';
@@ -22,9 +24,7 @@ import type { JudgeJournal } from './judge-log';
 import type { RunInput } from './run-assembler';
 import { aggregateDimension } from './aggregator';
 import { errorResult, round2 } from './scorer';
-
-/** 会调 LLM 的子项类型（进度与过程日志只记这些） */
-const LLM_KINDS = new Set<string>(['llm', 'rule-with-llm']);
+import { ReviewCallLedger, reviewStatusOf, usesLlm, type ReviewStatus } from './review-status';
 
 export interface ExecuteOptions {
   subject: ScoreSubject;
@@ -45,6 +45,8 @@ export interface ExecuteResult {
   judgeCalls: number;
   judgeTokens: number;
   durationMs: number;
+  /** 这次评审评成了没有：需要评审模型的子项有多少拿到了结论、没拿到的原因 */
+  review: ReviewStatus;
 }
 
 /** 子项算法 → 评分器这次拿到的输入 */
@@ -133,17 +135,18 @@ function localize(r: SubItemResult, fold: ScoreItemSchema['fold'], owners: Retur
 export async function executeScorecard(opts: ExecuteOptions): Promise<ExecuteResult> {
   const { subject, defs, scorerOf, run, llm, journal } = opts;
   const owners = turnOwnersOf(run);
-  const usesLlm = (itemDef: ScoreItemSchema) => LLM_KINDS.has(itemDef.scorerKind);
   const llmTotal = defs.reduce((s, d) => s + d.items.filter(usesLlm).length, 0);
   let llmDone = 0;
   let judgeCalls = 0;
   let judgeTokens = 0;
-  const countedLlm: LlmClient | undefined = llm
+  // 评审模型的调用先过调用记录（按子项记成功 / 失败，连不上时停止后续调用），再记用量
+  const ledger = llm ? new ReviewCallLedger(llm) : null;
+  const countedLlm: LlmClient | undefined = ledger
     ? {
-      model: llm.model,
+      model: ledger.client.model,
       complete: async (system: string, user: string, meta?: import('./assembler/types').JudgeCallMeta) => {
         judgeCalls++;
-        const r = await llm.complete(system, user, meta);
+        const r = await ledger.client.complete(system, user, meta);
         judgeTokens += r.promptTokens + r.completionTokens;
         return r;
       },
@@ -224,7 +227,7 @@ export async function executeScorecard(opts: ExecuteOptions): Promise<ExecuteRes
     if (journal) {
       const statusCounts: Record<string, number> = {};
       for (const r of results.values()) statusCounts[r.status] = (statusCounts[r.status] ?? 0) + 1;
-      journal.footer({ durationMs: Date.now() - t0, judgeCalls, judgeTokens, items: statusCounts });
+      journal.footer({ durationMs: Date.now() - t0, judgeCalls, judgeTokens, items: statusCounts, channel: ledger?.summary() ?? null });
     }
   }
 
@@ -232,7 +235,7 @@ export async function executeScorecard(opts: ExecuteOptions): Promise<ExecuteRes
   for (const def of defs) {
     const items = def.items
       .filter(itemDef => scorerOf.has(itemDef.id))
-      .map(itemDef => results.get(itemDef.id))
+      .map(itemDef => withErrorKind(results.get(itemDef.id), ledger))
       .filter((r): r is SubItemResult => r != null);
     const agg = aggregateDimension(def, items);
     dimensions.push({
@@ -248,7 +251,14 @@ export async function executeScorecard(opts: ExecuteOptions): Promise<ExecuteRes
       items,
     });
   }
-  return { dimensions, judgeCalls, judgeTokens, durationMs: Date.now() - t0 };
+  const review = reviewStatusOf(defs, dimensions, ledger);
+  return { dimensions, judgeCalls, judgeTokens, durationMs: Date.now() - t0, review };
+}
+
+/** 出错的子项标上原因：评审模型没答上（哪一种）、回答的格式不合要求、评分程序自己出错 */
+function withErrorKind(result: SubItemResult | undefined, ledger: ReviewCallLedger | null): SubItemResult | undefined {
+  if (!result || result.status !== 'error' || !result.error || result.error.kind) return result;
+  return { ...result, error: { ...result.error, kind: ledger ? ledger.errorKindOf(result.itemId) : 'internal' } };
 }
 
 export type { Evidence };

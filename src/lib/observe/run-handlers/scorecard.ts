@@ -19,7 +19,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError, logInfo } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { resolveRunScope } from '@/lib/run/observe/scope';
-import { cardMatchesFramework, deriveForUi, getDerivedScorecard, loadRegistry, runScorecard, runScorecardWithLlm, scorecardStore } from '@/lib/scoring';
+import { cardMatchesFramework, deriveForUi, getDerivedScorecard, loadRegistry, reviewFailureMessage, reviewPartialNote, runScorecard, runScorecardWithLlm, scorecardStore, type ScoreReason } from '@/lib/scoring';
 import { assembleRunInput } from '@/lib/scoring/core/run-assembler';
 import { mateFailureNote, runScorecardWithMate } from '@/lib/scoring/core/run-mate';
 import { detectMateAgentTools, type MateAgentTool } from '@/lib/scoring/mate-agent/runner';
@@ -28,6 +28,7 @@ import { BASELINE_MEASURES } from '@/lib/scoring/core/baseline/measures';
 import { writeSessionBaseline, type SessionBaselineFile, type SessionBaselineMetric } from '@/lib/scoring/core/baseline/session-baseline';
 import { loadSessionBenchReport, writeSessionBenchReport, type SessionBenchReportFile } from '@/lib/scoring/core/bench-report/session-bench-report';
 import type { Scorecard } from '@/lib/scoring/core/types';
+import type { ReviewStatus } from '@/lib/scoring/core/review-status';
 
 const notFound = (runId: string) =>
   NextResponse.json({ error: `Run not found: ${runId}`, reason: 'run-not-found' }, { status: 404 });
@@ -37,10 +38,17 @@ const notFound = (runId: string) =>
 const frameworkOf = (request: NextRequest): string | undefined =>
   request.nextUrl.searchParams.get('framework') ?? undefined;
 
+/** 没有出卡的原因，给页面看的一句话（评审流与普通响应共用） */
+function noCardMessage(runId: string, got: { card: Scorecard | null; reason: ScoreReason; reviewStatus?: ReviewStatus }): string {
+  if (got.reason === 'run-not-found') return `Run not found: ${runId}`;
+  if (got.reason === 'review-failed' && got.reviewStatus) return reviewFailureMessage(got.reviewStatus);
+  return '这个 run 里没有可评的会话';
+}
+
 const respond = (runId: string, got: Awaited<ReturnType<typeof getDerivedScorecard>>): NextResponse => {
   if (!got.card) {
     return NextResponse.json(
-      { error: got.reason === 'run-not-found' ? `Run not found: ${runId}` : '这个 run 里没有可评的会话', reason: got.reason },
+      { error: noCardMessage(runId, got), reason: got.reason },
       { status: got.reason === 'run-not-found' ? 404 : 200 },
     );
   }
@@ -117,8 +125,9 @@ export async function semantic(request: NextRequest, runId: string): Promise<Nex
     return reviewStream(runId, 'route:observe/run/scorecard/semantic', async (send, onProgress) => {
       logInfo('route:observe/run/scorecard/semantic', '完整评审开始', { runId, model: provider.model });
       const got = await runScorecardWithLlm(runId, prisma, provider, { onProgress, framework });
-      if (!got.card) send({ type: 'error', message: got.reason === 'run-not-found' ? 'Run not found' : '这个 run 里没有可评的会话' });
-      else send({ type: 'done', card: await doneCard(got.card) });
+      // 评审模型没有答上：报评审失败，页面上的卡保持原样；只完成一部分：出卡，并说明哪几项没评出来
+      if (!got.card) send({ type: 'error', message: noCardMessage(runId, got) });
+      else send({ type: 'done', card: await doneCard(got.card), ...(got.reviewStatus && got.card.review?.outcome === 'partial' ? { failureNote: reviewPartialNote(got.reviewStatus) } : {}) });
     });
   } catch (error) {
     let message = error instanceof Error ? error.message : 'Unknown error';
@@ -143,12 +152,14 @@ export async function mateAgentPOST(request: NextRequest, runId: string): Promis
     logInfo('route:observe/run/scorecard/mate-agent', 'Mate 评审开始', { runId, tool });
     const got = await runScorecardWithMate(runId, prisma, tool, { onProgress, framework });
     if (!got.card) {
-      send({ type: 'error', message: got.reason === 'run-not-found' ? 'Run not found' : '这个 run 里没有可评的会话' });
+      send({ type: 'error', message: noCardMessage(runId, got) });
       return;
     }
     const failureNote = mateFailureNote(got.failures);
+    // 本机 Agent 是按维度失败的，没评到的子项在卡上按规则评分或标为无法评判
+    const fullNote = failureNote ? `本机 Agent 有几个维度没评成，对应的项按规则评分或标为无法评判：${failureNote}` : '';
     logInfo('route:observe/run/scorecard/mate-agent', 'Mate 评审完成', { runId, tool, failedDims: Object.keys(got.failures).join(',') });
-    send({ type: 'done', card: await doneCard(got.card), ...(failureNote ? { failureNote } : {}) });
+    send({ type: 'done', card: await doneCard(got.card), ...(fullNote ? { failureNote: fullNote } : {}) });
   });
 }
 

@@ -12,6 +12,8 @@
 // 过程日志的搭建、卡的上下文摘要。
 // 1. 发起会话被截断 → status:'aborted' 的卡直接返回，不写盘（也不进基线语料）
 // 2. withSemantic=false 时 LLM 评分器整体 skip（不报 error，标 not-applicable）
+// 3. 评审模型没有答上时：少数子项没评出来，卡照常出、记为 partial；多数没评出来这次评审判失败，
+//    不出卡、不写盘（盘上原有的卡不动），把原因带回给调用方
 
 import type { PrismaClient } from '@prisma/client';
 import type { AIProviderConfig } from '@/lib/ai/analyzer';
@@ -24,6 +26,7 @@ import { JudgeJournal } from './judge-log';
 import { TrackedLlmClient } from './llm';
 import { CachedLlmClient, llmCacheDir } from './llm-cache';
 import { scorecardStore, fileIdOfSubject, type ScorecardStore } from './store';
+import type { ReviewStatus } from './review-status';
 import { SCORECARD_SCHEMA, type CardOutdated, type Scorecard } from './types';
 import { loadRegistry, type Registry } from '../registry';
 
@@ -58,11 +61,13 @@ export interface RunScorecardOptions {
   assembled?: RunInput;
 }
 
-export type ScoreReason = 'run-not-found' | 'no-sessions' | null;
+export type ScoreReason = 'run-not-found' | 'no-sessions' | 'review-failed' | null;
 
 export interface ScorecardResult {
   card: Scorecard | null;
   reason: ScoreReason;
+  /** 评审没有完成（reason 为 review-failed）时的说明：哪些子项没拿到结论、原因是什么 */
+  reviewStatus?: ReviewStatus;
 }
 
 function contextOf(run: RunInput): NonNullable<Scorecard['context']> {
@@ -166,16 +171,20 @@ export async function runScorecardWithLlm(
     subject: { kind: 'run', id: runId }, defs: registry.defs, scorerOf: registry.scorerOf, run,
     llm: cached, journal: journal ?? undefined, concurrency: options.llmConcurrency ?? LLM_CONCURRENCY, onProgress: options.onProgress,
   });
+  // 评审模型没有答上：盘上原有的卡不动，这次评审不出卡
+  if (executed.review.outcome === 'failed') {
+    return { card: null, reason: 'review-failed', reviewStatus: executed.review };
+  }
   const completedAt = new Date().toISOString();
   const card = baseCard(runId, run, registry, executed.dimensions);
   card.computedAt = completedAt;
   card.judgeCost = { calls: executed.judgeCalls, tokens: executed.judgeTokens };
-  card.review = { reviewer: 'llm', tool: llm.model, completedAt, durationMs: executed.durationMs };
+  card.review = { reviewer: 'llm', tool: llm.model, completedAt, durationMs: executed.durationMs, outcome: executed.review.outcome };
   card.meta = {
     ...card.meta!, semanticUsed: true,
     ...(journal ? { judgeLogFile: journal.file } : {}),
     llmReview: { promptVersion: LLM_PROMPT_VERSION, cacheHits: cached.hits },
   };
   await (options.store ?? scorecardStore()).put(card);
-  return { card, reason: null };
+  return { card, reason: null, reviewStatus: executed.review };
 }

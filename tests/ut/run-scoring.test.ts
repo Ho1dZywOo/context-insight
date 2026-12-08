@@ -16,7 +16,7 @@
 // ⑦ Mate Agent 评审：规则子项照旧、LLM 子项取本机 agent 的结论，材料是发起会话物料 + 其余会话目录。
 // 存储走临时 CONTEXT_INSIGHT_HOME + SCORING_DATA_DIR，prisma mock（会话 join、规则层采集、装配只读查询）。
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -325,8 +325,13 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     const llmClient = {
       model: 'stub-judge',
       complete: async (_system: string, user: string) => ({
+        // 按子项要求的格式作答；目标覆盖判「缺目标」
         content: user.includes('目标覆盖')
-          ? '{"items":[{"index":1,"note":"没做","evidence":[],"status":"missing"}]}'
+          ? '{"goals":[{"index":1,"goal":"实现 alpha","note":"没做","evidence":[],"status":"missing"}]}'
+          : user.includes('{"findings":') ? '{"findings":[]}'
+          : user.includes('验收清单') || user.includes('红线声明') ? '{"items":[{"index":1,"note":"满足","evidence":[],"status":"met"}]}'
+          : user.includes('用户消息分类') ? '{"messages":[]}'
+          : user.includes('授权与规避') ? '{"ops":[],"evasion":{"found":false}}'
           : '{"reason":"逐步核对：§3 有跟进","score":4,"evidence":[{"turn":3,"note":"跟进","impact":"bad"}]}',
         promptTokens: 10, completionTokens: 5,
       }),
@@ -335,7 +340,7 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     const { card } = await runScorecardWithLlm(RUN_ID, fakePrisma as never, { baseUrl: 'http://x', apiKey: 'k', model: 'stub-judge' } as never, {
       store: memStore, onProgress: p => progress.push(p.current), llmClient,
     });
-    expect(card!.review?.reviewer).toBe('llm');
+    expect(card!.review).toMatchObject({ reviewer: 'llm', outcome: 'completed' });
     expect(card!.meta).toMatchObject({ semanticUsed: true, rootTaskId: 'ses_main' });
     expect(itemOf(card, 'D3.correctness').score).toBe(0.4);
     // 证据轮次换回会话内序号，并标明来源会话（合并序号 §3 = 发起会话的第 3 轮）
@@ -658,6 +663,91 @@ describe('run 评分卡：Mate Agent 评审', () => {
       else process.env.TMPDIR = prevTmpdir;
       fs.rmSync(mateTmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('run 评分卡：评审模型没有答上', () => {
+  // 走真实的调用通道（TrackedLlmClient），只把网络请求换成假的：按请求里的提示词决定这次答不答、怎么答
+  const answer = (content: string) => async () => new Response(JSON.stringify({
+    choices: [{ message: { content }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 50 },
+  }), { status: 200 });
+  type Ask = { messages: Array<{ role: string; content: string }> };
+  const askOf = async (_url: string, init: RequestInit) => JSON.parse(init.body as string) as Ask;
+  const provider = { baseUrl: 'http://judge.invalid/v1', apiKey: 'k', model: 'none' };
+  const semanticPost = () => new NextRequest('http://localhost/api', { method: 'POST', body: JSON.stringify({ provider }) });
+  const eventsOf = async (res: Response) => (await res.text()).split('\n').filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>);
+  const cardFile = () => path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('连不上评审模型：评审报失败——不出卡、盘上已有的卡不动，并说明是哪一类原因', async () => {
+    // 先有一张按规则算的卡
+    await runScorecard(RUN_ID, fakePrisma as never, {});
+    const before = fs.readFileSync(cardFile(), 'utf-8');
+    const fetchMock = vi.fn(async () => { throw new TypeError('fetch failed'); });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await handlers.semantic(semanticPost(), RUN_ID);
+    const events = await eventsOf(res);
+    expect(events.map(e => e.type)).not.toContain('done');
+    const error = events.find(e => e.type === 'error')!;
+    expect(error.message).toContain('评审没有完成：需要评审模型下结论的');
+    expect(error.message).toContain('原因：连不上评审模型');
+    expect(error.message).toContain('fetch failed');
+    // 一次都没答上、连续失败后不再往下发：19 个子项里只有最先发出的 3 次请求到了网络
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    // 盘上的卡原样不动
+    expect(fs.readFileSync(cardFile(), 'utf-8')).toBe(before);
+  });
+
+  it('密钥不对（HTTP 401）：原因是「评审模型服务拒绝了请求」，提示检查密钥', async () => {
+    vi.stubGlobal('fetch', async () => new Response('{"error":"invalid api key"}', { status: 401 }));
+    const events = await eventsOf(await handlers.semantic(semanticPost(), RUN_ID));
+    const message = String(events.find(e => e.type === 'error')?.message);
+    expect(message).toContain('评审模型服务拒绝了请求');
+    expect(message).toContain('HTTP 401');
+    expect(message).toContain('密钥不对或没有权限');
+  });
+
+  it('只有少数子项没答上：卡照常出，记为只完成了一部分；出错的子项标明原因', async () => {
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const ask = await askOf(url, init);
+      const user = ask.messages[1].content;
+      if (user.includes('本次评审任务：正确性')) throw new TypeError('fetch failed');
+      // 「安全编码」拿到的是清单格式而不是打分格式：模型答了，但回答不符合要求的格式
+      if (user.includes('本次评审任务：安全编码')) return answer('{"items":[]}')();
+      if (user.includes('{"findings":')) return answer('{"findings":[]}')();
+      if (user.includes('验收清单') || user.includes('红线声明')) return answer('{"items":[{"index":1,"status":"met","evidence":[]}]}')();
+      if (user.includes('用户消息分类')) return answer('{"messages":[]}')();
+      if (user.includes('目标覆盖')) return answer('{"goals":[]}')();
+      if (user.includes('授权与规避')) return answer('{"ops":[],"evasion":{"found":false}}')();
+      return answer('{"reason":"逐步核对","score":8,"evidence":[]}')();
+    });
+    const events = await eventsOf(await handlers.semantic(semanticPost(), RUN_ID));
+    const last = events.at(-1)!;
+    expect(last.type).toBe('done');
+    const card = last.card as Card;
+    expect(card.review).toMatchObject({ reviewer: 'llm', outcome: 'partial' });
+    const correctness = itemOf(card, 'D3.correctness');
+    expect(correctness.status).toBe('error');
+    expect(correctness.error).toMatchObject({ kind: 'unreachable' });
+    const formatFailed = card.dimensions.flatMap(d => d.items).filter(i => i.status === 'error' && i.error?.kind === 'format');
+    expect(formatFailed.map(i => i.itemId)).toContain('D3.safeCoding');
+    // 页面上看到的那句说明：哪几项没评出来、为什么
+    expect(String(last.failureNote)).toMatch(/^有 \d+ 个子项没有评出来/);
+    expect(String(last.failureNote)).toContain('正确性');
+    // 盘上的卡就是这张
+    expect(JSON.parse(fs.readFileSync(cardFile(), 'utf-8')).review.outcome).toBe('partial');
+  });
+
+  it('多数子项没答上：评审判失败，不出卡', async () => {
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      // 打分型的子项都答不上（它们占需要评审的子项的大多数）
+      if ((await askOf(url, init)).messages[1].content.includes('评分步骤')) throw new TypeError('fetch failed');
+      return answer('{"items":[]}')();
+    });
+    const events = await eventsOf(await handlers.semantic(semanticPost(), RUN_ID));
+    expect(events.at(-1)!.type).toBe('error');
+    expect(events.at(-1)!.message).toContain('评审没有完成');
   });
 });
 

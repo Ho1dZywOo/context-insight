@@ -18,6 +18,7 @@ import { ChevronDownIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { REVIEW_ERROR_TEXT } from '@/lib/scoring/core/review-error';
 import type { Evidence, SubItemResult } from '@/lib/scoring';
 import {
   TONE_HEX, TONE_SOFT, evidenceGroupsOf, evidenceMark, formatCount, formatValue, fmtLoss, itemName, plainOf, TONE_TEXT, rowKind, scoreOf, toneOf, verdictText,
@@ -210,7 +211,11 @@ export function SubItemRow({ item, loss, memberLabel, onEvidence, onAdjudicate, 
           )}
           {kind === 'unreviewed' && <p className="text-xs text-muted-foreground">运行评审后这一项会出分。</p>}
           {kind === 'na' && item.note && <p className="text-xs text-muted-foreground">无法评判：{item.note}</p>}
-          {kind === 'error' && <p className="text-xs text-red-500">{item.error?.message ?? '这一项计算出错'}</p>}
+          {kind === 'error' && (
+            <p className="text-xs text-red-500" title={item.error?.message}>
+              {item.error?.kind && item.error.kind !== 'internal' ? `${REVIEW_ERROR_TEXT[item.error.kind]}，这一项没有评出来，重新评审会再评一次` : (item.error?.message ?? '这一项计算出错')}
+            </p>
+          )}
           {kind === 'pending' && (
             <div className="space-y-1.5" data-item-adjudicate>
               <p className="text-xs text-muted-foreground">逐条确认：有问题才扣分，确认没问题的不再提示。</p>

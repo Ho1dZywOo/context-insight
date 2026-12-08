@@ -15,6 +15,8 @@ export type { Scorecard, DimensionResult, SubItemResult, Evidence, ScoreSubject 
 export { SCORECARD_SCHEMA, LEGACY_SCORECARD_SCHEMA } from './core/types';
 export { normalizeCard, fileIdOfSubject } from './core/store';
 export { runScorecard, runScorecardWithLlm, SCORER_VERSION, RULE_ITEM_VERSION, type RunScorecardOptions, type ScorecardResult, type ScoreReason } from './core/runner';
+export { reviewFailureMessage, reviewPartialNote, type ReviewStatus } from './core/review-status';
+export { REVIEW_ERROR_TEXT, type ReviewErrorKind } from './core/review-error';
 export { getDerivedScorecard, deriveForUi, cardMatchesFramework } from './core/scorecard-read';
 export { assembleRunInput, rootIndexOf, type RunInput, type RunSession, type RunAssembled } from './core/run-assembler';
 export { buildScoreExport, SCORE_EXPORT_SCHEMA, type ScoreExportFile } from './core/score-export';

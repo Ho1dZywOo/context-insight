@@ -11,6 +11,7 @@
 // 装配器备的料和维度定义集；聚合器 / 存储 / 呈现对两者一视同仁。
 
 import type { DimensionRole } from './schema';
+import type { ReviewErrorKind } from './review-error';
 
 export const SCORECARD_SCHEMA = 'workflow-scorecard@3' as const;
 /** 上一代卡（只有 sessionId、隐含会话对象）：读时归一为 subject = session，盘上文件不动 */
@@ -65,7 +66,8 @@ export interface SubItemResult {
   /** na 归因（覆盖度口径）：absent = 材料客观缺失（评过了，结论是不适用——不进覆盖度）；
    * gap = 评审缺口（未开启 LLM 评审 / Mate 未给出——拉低覆盖度）。缺省按 note 归类 */
   naKind?: 'absent' | 'gap';
-  error?: { message: string };
+  /** 出错的原因：评审模型没答上（连不上、超时、被拒绝、没有正文）、回答的格式不合要求、评分程序自己出错 */
+  error?: { message: string; kind?: ReviewErrorKind };
   /** 疑似人工复核态（adjudicate 覆盖层写入）：pending=待确认（先不扣分），problem=确认有问题（扣分），fine=全部排除 */
   adjState?: 'pending' | 'problem' | 'fine';
   /** 子项有效分（0-1，展示层「得分/满分」用）：数值分优先，判定型按三态口径折算，扣分制按费率算；聚合不读它 */
@@ -133,6 +135,9 @@ export interface Scorecard {
     tool?: string;
     completedAt: string;
     durationMs?: number;
+    /** 这次评审评成了没有：completed = 需要评审的子项都拿到了结论；partial = 有一部分没拿到（见各子项的 error / not-applicable）。
+     *  多数没拿到评审直接判失败、不出卡，所以卡上不会出现 failed */
+    outcome?: 'completed' | 'partial';
   } | null;
   /** 概要：对象身份信息（模型/工具/版本等）——不参与任何评分，跨对象对比时的参考上下文；
    *  run 卡 = 全部会话的模型并集与全 run 合计（轮次/token） */

@@ -153,7 +153,8 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
       onStart: () => { setNotice(null); setReviewError(null); },
       onDone: (got, failureNote) => {
         setSnap({ epoch: dataEpoch, state: 'ok', card: got });
-        if (failureNote) setNotice(`本机 Agent 有几个维度没评成，对应的项按规则评分或标为无法评判：${failureNote}`);
+        // 评审只完成了一部分：哪几项没评出来、为什么，说明由服务端写全，页面照实显示
+        if (failureNote) setNotice(failureNote);
       },
       onError: setReviewError,
       onNotice: setNotice,
