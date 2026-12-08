@@ -11,6 +11,7 @@
 // 装配器备的料和维度定义集；聚合器 / 存储 / 呈现对两者一视同仁。
 
 import type { DimensionRole } from './schema';
+import type { ReviewErrorKind } from './review-error';
 
 export const SCORECARD_SCHEMA = 'workflow-scorecard@3' as const;
 /** 上一代卡（只有 sessionId、隐含会话对象）：读时归一为 subject = session，盘上文件不动 */
@@ -23,6 +24,9 @@ export type ScoreSubject =
 
 export type ScoreSubjectKind = ScoreSubject['kind'];
 
+/** 缓存卡按旧定义算的原因：rules = 判定规则版本不同；items = 子项清单不同（新增或下线了子项）；profile = 评分模板不同 */
+export type CardOutdated = 'rules' | 'items' | 'profile';
+
 export interface Evidence {
   /** 证据所在轮的序号：在该证据所属会话内的序号（run 卡上与 member 一起定位） */
   turnIndex: number | null;
@@ -32,8 +36,15 @@ export interface Evidence {
   quote?: string;
   /** 疑似点人工复核结果：problem = 确认有问题（扣分），fine = 确认没问题（出疑似池） */
   adj?: 'problem' | 'fine';
-  /** 证据倾向：good = 做得好（加分依据），bad = 问题（扣分依据）——展示分组用，不填为中性 */
-  impact?: 'good' | 'bad';
+  /**
+   * 证据倾向：good = 做得好（加分依据），bad = 确凿的问题（扣分依据），
+   * suspect = 疑似的问题（只披露、不扣分，等人工确认）——展示分组用，不填为中性
+   */
+  impact?: 'good' | 'bad' | 'suspect';
+  /** 证据归类名：同一类的证据在页面上归成一组 */
+  group?: string;
+  /** 判定依据：这条证据是怎么判出来的（实际路径、与工作目录的关系等） */
+  detail?: string;
 }
 
 export interface SubItemResult {
@@ -55,15 +66,14 @@ export interface SubItemResult {
   /** na 归因（覆盖度口径）：absent = 材料客观缺失（评过了，结论是不适用——不进覆盖度）；
    * gap = 评审缺口（未开启 LLM 评审 / Mate 未给出——拉低覆盖度）。缺省按 note 归类 */
   naKind?: 'absent' | 'gap';
-  error?: { message: string };
+  /** 出错的原因：评审模型没答上（连不上、超时、被拒绝、没有正文）、回答的格式不合要求、评分程序自己出错 */
+  error?: { message: string; kind?: ReviewErrorKind };
   /** 疑似人工复核态（adjudicate 覆盖层写入）：pending=待确认（先不扣分），problem=确认有问题（扣分），fine=全部排除 */
   adjState?: 'pending' | 'problem' | 'fine';
   /** 子项有效分（0-1，展示层「得分/满分」用）：数值分优先，判定型按三态口径折算，扣分制按费率算；聚合不读它 */
   effScore?: number | null;
   /** 该子项在维度内的加权占比（仅加权维的计分子项有）；展示层据此算「这一项让总分少了几分」 */
   weightInDim?: number;
-  /** 这一分是默认分，不是评出来的（未设基线按 80 计 / 基准测试未填报按 80 计）——展示层标出来 */
-  defaulted?: boolean;
   /** 逐条材料的结果（LLM 子项用：每条候选的结论与材料指纹），跨次评审据此比对结论
    *  翻转——只比材料没变的候选，材料变了的结论不同不算模型不稳 */
   cases?: Array<{ key: string; outcome: string; material: string }>;
@@ -114,6 +124,9 @@ export interface Scorecard {
     profile?: { id: string; name: string } | null;
   };
   dimensions: DimensionResult[];
+  /** 这张卡按旧定义算的原因（读卡时现算，不落盘）：rules = 判定规则版本不同；items = 子项清单不同；
+   *  profile = 评分模板不同；null = 与现行定义一致 */
+  outdated?: CardOutdated | null;
   judgeCost: { calls: number; tokens: number } | null;
   /** 最近一次评审盖章：谁评的、评完时刻、耗时。规则层重算与旧缓存卡无此字段（呈现层按「确定性层」显示） */
   review?: {
@@ -122,6 +135,9 @@ export interface Scorecard {
     tool?: string;
     completedAt: string;
     durationMs?: number;
+    /** 这次评审评成了没有：completed = 需要评审的子项都拿到了结论；partial = 有一部分没拿到（见各子项的 error / not-applicable）。
+     *  多数没拿到评审直接判失败、不出卡，所以卡上不会出现 failed */
+    outcome?: 'completed' | 'partial';
   } | null;
   /** 概要：对象身份信息（模型/工具/版本等）——不参与任何评分，跨对象对比时的参考上下文；
    *  run 卡 = 全部会话的模型并集与全 run 合计（轮次/token） */
@@ -143,5 +159,7 @@ export interface Scorecard {
     framework?: string;
     /** run 卡完整评审的盖章：提示词版本、缓存命中数 */
     llmReview?: { promptVersion: string; cacheHits: number };
+    /** 算这张卡时用的判定规则版本；与现行版本不同时这张卡按旧定义算的（见卡上的 outdated） */
+    ruleItemVersion?: number;
   };
 }

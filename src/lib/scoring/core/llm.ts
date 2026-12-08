@@ -14,6 +14,28 @@ import { buildChatUrl, stripJsonFence, type AIProviderConfig } from '@/lib/ai/an
 import type { JudgeCallMeta, LlmClient } from './assembler/types';
 import type { JudgeJournal } from './judge-log';
 import type { Band, ScoreItemSchema } from './schema';
+import type { ChannelErrorKind } from './review-error';
+
+/**
+ * 评审模型这一路没有给出可用的回答。kind 说明是哪一种：
+ * unreachable = 连不上服务；timeout = 等不到回答；rejected = 服务拒绝了请求（密钥、模型名、限流、服务端错误）；empty = 回答没有正文。
+ * 模型给了回答但内容不合要求的情况不在这里——那是评分器解析时发现的，记在子项的 error.kind 上。
+ */
+export class LlmChannelError extends Error {
+  constructor(readonly kind: ChannelErrorKind, message: string, readonly status?: number) {
+    super(message);
+    this.name = 'LlmChannelError';
+  }
+}
+
+/** HTTP 状态码对应的原因（给使用者看的提示） */
+function httpHint(status: number): string {
+  if (status === 401 || status === 403) return '密钥不对或没有权限';
+  if (status === 404) return '服务地址或模型名称不对';
+  if (status === 429) return '请求过于频繁，被限流';
+  if (status >= 500) return '模型服务出错';
+  return '请求被拒绝';
+}
 
 export class TrackedLlmClient implements LlmClient {
   readonly model: string;
@@ -59,17 +81,19 @@ export class TrackedLlmClient implements LlmClient {
         });
       } catch (e) {
         const timedOut = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError' || /aborted.*timeout/i.test(e.message));
-        this.journal?.response(this.sessionId, meta, { attempt, maxTokens, latencyMs: Date.now() - t0, promptChars, error: e instanceof Error ? e.message : String(e), ...(timedOut ? { retryReason: 'timeout' as const } : {}) });
+        const cause = e instanceof Error ? e.message : String(e);
+        this.journal?.response(this.sessionId, meta, { attempt, maxTokens, latencyMs: Date.now() - t0, promptChars, error: cause, ...(timedOut ? { retryReason: 'timeout' as const } : {}) });
         if (timedOut && attempt === 1) continue;
-        if (timedOut) throw new Error(`LLM 调用超时（${TIMEOUT_MS / 1000}s · model=${this.provider.model}），重试一次仍超时`);
-        throw e;
+        const urlForError = chatUrl.replace(/\?.*$/, '');
+        if (timedOut) throw new LlmChannelError('timeout', `评审模型响应超时（${TIMEOUT_MS / 1000}s · model=${this.provider.model}），重试一次仍超时`);
+        throw new LlmChannelError('unreachable', `连不上评审模型（${urlForError}）：${cause}`);
       }
       if (!res.ok) {
         const body = (await res.text()).slice(0, 200);
         const urlForError = chatUrl.replace(/\?.*$/, '');
-        const msg = `LLM ${res.status}（${urlForError} · model=${this.provider.model}）: ${body || '无响应体'}`;
+        const msg = `评审模型服务返回 HTTP ${res.status}（${urlForError} · model=${this.provider.model}）：${body || '无响应体'}。${httpHint(res.status)}`;
         this.journal?.response(this.sessionId, meta, { attempt, maxTokens, latencyMs: Date.now() - t0, promptChars, status: res.status, error: msg });
-        throw new Error(msg);
+        throw new LlmChannelError('rejected', msg, res.status);
       }
       const data = await res.json() as {
         choices?: Array<{ message?: { content?: string; reasoning_content?: string }; finish_reason?: string }>;
@@ -99,13 +123,13 @@ export class TrackedLlmClient implements LlmClient {
       if (attempt === TOKEN_LADDER.length) {
         const finishName = finish ?? 'unknown';
         const reasoning = choice?.message?.reasoning_content ? '（reasoning_content 非空——疑似思考耗尽 token 配额）' : '';
-        const msg = `LLM 响应正文为空（finish_reason=${finishName}）${reasoning}`;
+        const msg = `评审模型没有给出正文（finish_reason=${finishName}）${reasoning}`;
         this.journal?.response(this.sessionId, meta, { attempt, maxTokens, latencyMs: Date.now() - t0, promptChars, status: res.status, stopReason: finish, error: msg, retryReason: 'empty-content' });
-        throw new Error(msg);
+        throw new LlmChannelError('empty', msg);
       }
       this.journal?.response(this.sessionId, meta, { attempt, maxTokens, latencyMs: Date.now() - t0, promptChars, status: res.status, stopReason: finish, error: `空正文（finish_reason=${finish ?? 'unknown'}）`, retryReason: 'empty-content' });
     }
-    throw new Error('LLM 响应正文为空（未收到有效 content）');
+    throw new LlmChannelError('empty', '评审模型没有给出正文（未收到有效 content）');
   }
 
   cost(): { calls: number; tokens: number } {

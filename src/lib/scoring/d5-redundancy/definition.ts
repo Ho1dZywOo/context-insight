@@ -24,14 +24,14 @@ const PROFICIENCY_BANDS: Band[] = [
 ];
 
 const items: ScoreItemSchema[] = [
-  { id: 'D5.tools', dimension: 'D5', name: '没用上的工具说明', scorerKind: 'rule', diagnostic: true, note: '声明了却从未调用——工具列表每会话全量注入，单会话没用不代表浪费；只统计不扣分' },
-  { id: 'D5.skills', dimension: 'D5', name: '没用上的 skill', scorerKind: 'rule', diagnostic: true, note: 'CLI 内置技能不可控已剔除，只评用户/项目装的那部分；skill 每会话全量注入，单会话没用不代表浪费；只统计不扣分' },
-  { id: 'D5.dup', dimension: 'D5', name: '重复塞进来的内容', scorerKind: 'baseline-compare', weight: 0.05, note: '只看单次请求内部（k 份相同算 k−1 份白背）；跨轮前缀重发不算——恒真无信息量' },
-  { id: 'D5.stale', dimension: 'D5', name: '过期的旧结果', scorerKind: 'baseline-compare', weight: 0.05, note: '文件已改，旧工具结果还留在上下文里' },
-  { id: 'D5.redispatch', dimension: 'D5', name: 'subagent 重派', scorerKind: 'rule', weight: 0.55, note: '同任务重派（编号聚簇，不要求连续）×50 当量——一次重派是十几 turn、M 级 token 的完整子会话，非常大的冗余；环境类重试豁免' },
-  { id: 'D5.repeat', dimension: 'D5', name: '原样重复', scorerKind: 'rule', weight: 0.15, note: '同参数原样连发 ≥3（工具/调用层的低层重复，单价低轻罚）；环境类重试豁免' },
-  { id: 'D5.toolErrors', dimension: 'D5', name: '工具调用出错', scorerKind: 'rule', weight: 0.10, note: '可避免错误率（路径/参数/语法/文件不存在/权限不足；环境类豁免）×10 线性扣——错误的代价归 D4 比值罚，这里只罚白干频率；原样重复段内只计首错（后续重发归 D5.repeat）' },
-  { id: 'D5.proficiency', dimension: 'D5', name: '工作过程熟练度', scorerKind: 'llm', weight: 0.10, bands: PROFICIENCY_BANDS, note: 'v1 语义 S2 挪来改名：每轮有没有实际进展；结果为空或失败后的合理重试不算忽略' },
+  { id: 'D5.tools', dimension: 'D5', name: '没用上的工具说明', scorerKind: 'rule', diagnostic: true, note: '提供了却一次都没用上的工具。只统计，不扣分（这些说明每次对话都会带上，某一次没用上不代表浪费）' },
+  { id: 'D5.skills', dimension: 'D5', name: '没用上的技能', scorerKind: 'rule', diagnostic: true, note: '提供了却一次都没用上的技能。只统计，不扣分' },
+  { id: 'D5.dup', dimension: 'D5', name: '重复携带的内容', scorerKind: 'baseline-compare', weight: 0.05, note: '一次请求里重复携带的相同内容' },
+  { id: 'D5.stale', dimension: 'D5', name: '过期的旧结果', scorerKind: 'baseline-compare', weight: 0.05, note: '文件已经改了，旧的读取结果还留在上下文里' },
+  { id: 'D5.redispatch', dimension: 'D5', name: '子任务重复派发', scorerKind: 'llm', ruleDecidable: true, weight: 0.55, note: '同一个任务被派出去几次。正文完全相同的程序直接认出，正文相近的由评审模型判断是不是同一个任务。每重复派发一次，按 50 次工具调用计' },
+  { id: 'D5.repeat', dimension: 'D5', name: '相同的调用重复发', scorerKind: 'rule', weight: 0.15, note: '参数完全相同的调用连续发出 3 次以上。环境原因导致的重试不计' },
+  { id: 'D5.toolErrors', dimension: 'D5', name: '工具调用出错', scorerKind: 'rule', weight: 0.10, note: '因为路径、参数写错等原因失败的调用。环境原因造成的不计' },
+  { id: 'D5.proficiency', dimension: 'D5', name: '工作过程是否顺畅', scorerKind: 'llm', weight: 0.10, bands: PROFICIENCY_BANDS, note: '干活的过程顺不顺：有没有绕路、返工（由评审模型判断）' },
 ];
 
 export const d5Redundancy: DimensionDefinition = {

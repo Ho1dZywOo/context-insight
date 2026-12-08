@@ -23,6 +23,10 @@ export abstract class Scorer<I = AssembledInput> {
   abstract readonly id: string;
   abstract readonly needs: readonly (keyof I)[];
   abstract run(ctx: ScorerContext<I>): Promise<SubItemResult>;
+
+  /** 不调用评审模型就能定下的结果（这一项不适用、没有需要判断的材料、事实已经足够）；
+   *  需要评审模型时返回 undefined。规则层出卡时据此决定 LLM 子项是直接出结果还是留待评审 */
+  settleWithoutModel?(ctx: { input: I; def: ScoreItemSchema }): SubItemResult | undefined | Promise<SubItemResult | undefined>;
 }
 
 // ── 结果构造器：三种状态各一个出口，评分器体里只填内容 ─────────

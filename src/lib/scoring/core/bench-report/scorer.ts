@@ -7,7 +7,7 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 // 基准测试评分器（用户填报）：值来自用户在 Score 页填报的排行榜总分（百分制折 0-10）。
-// 未填报 → 默认 80 持平档（明标，与「未设基线按默认 80 计」同哲学）；非算子任务 → 不适用。
+// 没有依据不出分：未填报 → 不适用；非算子任务 → 不适用。
 
 import { Scorer, okResult, notApplicable, round2, type ScorerContext } from '../scorer';
 import type { ScoreItemSchema } from '../schema';
@@ -25,25 +25,18 @@ export class BenchReportScorer extends Scorer {
 
   async run(ctx: ScorerContext): Promise<SubItemResult> {
     if (ctx.input.taskType !== 'operator') {
-      return notApplicable(ctx.def, '非算子类任务，无法评判');
+      return notApplicable(ctx.def, '这类任务没有基准测试，无法评判');
     }
     const bench = ctx.subjectId ? await loadSessionBenchReport(ctx.subjectId) : null;
     if (!bench) {
-      return okResult(ctx.def, {
-        value: 8,
-        unit: 'score/10',
-        score: 0.8,
-        defaulted: true,
-        formula: '未填报 基准测试结果，按默认 80 计（与基线相当档）',
-        note: '默认分（未填报）：在 Score 页「基准测试填报」填入 排行榜总分后重算生效',
-      });
+      return notApplicable(ctx.def, '还没有填写基准测试成绩，无法评判', { naKind: 'absent' });
     }
     const v = benchToScore10(bench.score);
     return okResult(ctx.def, {
       value: v,
       unit: 'score/10',
       score: round2(v / 10),
-      formula: `基准测试总分 ${bench.score}/100 → ${v}/10`,
+      formula: `基准测试排行榜总分 ${bench.score} 分`,
       note: bench.note?.trim() ? bench.note.trim() : `填报于 ${bench.filledAt.slice(0, 10)}`,
     });
   }

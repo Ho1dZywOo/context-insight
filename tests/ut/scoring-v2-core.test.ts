@@ -20,7 +20,7 @@ import { splitShell, hasFlag } from '../../src/lib/scoring/core/shell-parser';
 import { parseTestOutput, isVerifyCommand } from '../../src/lib/scoring/core/test-parser';
 import { buildDigest } from '../../src/lib/scoring/core/assembler/digest';
 import type { ScoreToolCall } from '../../src/lib/scoring/core/assembler/types';
-import { clampToBandScore, parseJudgeJson, validEvidenceTurns, buildBandJudgeAsk, GENERIC_JUDGE_SYSTEM } from '../../src/lib/scoring/core/llm';
+import { clampToBandScore, parseJudgeJson, validEvidenceTurns, buildBandJudgeAsk, GENERIC_JUDGE_SYSTEM, type LlmChannelError } from '../../src/lib/scoring/core/llm';
 import { positionScore, gradeOf } from '../../src/lib/scoring/core/baseline/service';
 import { buildChatUrl, stripJsonFence } from '../../src/lib/ai/analyzer';
 
@@ -290,7 +290,7 @@ describe('测试输出解析（D1.verifiedRun/D3.testResults 共用）', () => {
     ).framework.coverageGap!;
     expect(gap).toHaveLength(1);
     expect(gap[0]).toContain('D1.goalCoverage');
-    expect(gap[0]).toContain('目标覆盖对账');
+    expect(gap[0]).toContain('目标覆盖情况');
   });
   it('check_*.py / gate_lib 是验证命令（D1.verifiedRun/D3.testResults 白名单）', () => {
     expect(isVerifyCommand('python3 docs/design/check_kernel_branches.py')).toBe(true);
@@ -381,13 +381,44 @@ describe('LLM 通道传输层重试（超时 / 空正文）', () => {
     expect(bodies).toHaveLength(2);
   });
 
-  it('两次超时 → 错误翻译成人话（不再是裸 DOMException 文案）', async () => {
+  /** 一次调用失败时抛出的错误；没有抛错则测试失败 */
+  async function channelErrorOf(client: { complete(system: string, user: string): Promise<unknown> }): Promise<LlmChannelError> {
+    try {
+      await client.complete('sys', 'user');
+    } catch (e) {
+      return e as LlmChannelError;
+    }
+    throw new Error('这次调用应当失败');
+  }
+
+  it('两次超时 → 错误翻译成人话（不再是裸 DOMException 文案），归因为超时', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'AbortError' });
     }));
     const { TrackedLlmClient } = await import('../../src/lib/scoring/core/llm');
     const client = new TrackedLlmClient(provider);
-    await expect(client.complete('sys', 'user')).rejects.toThrow('LLM 调用超时（300s · model=m），重试一次仍超时');
+    const err = await channelErrorOf(client);
+    expect(err.kind).toBe('timeout');
+    expect(err.message).toContain('评审模型响应超时');
+  });
+
+  it('连不上服务（地址写错、服务没起来）→ 归因为连不上，说明里带服务地址', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
+    const { TrackedLlmClient } = await import('../../src/lib/scoring/core/llm');
+    const client = new TrackedLlmClient({ baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'k', model: 'none' });
+    const err = await channelErrorOf(client);
+    expect(err.kind).toBe('unreachable');
+    expect(err.message).toContain('连不上评审模型（http://127.0.0.1:9/v1/chat/completions）：fetch failed');
+  });
+
+  it('密钥不对（HTTP 401）→ 归因为服务拒绝请求，说明里带状态码和该怎么办', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"invalid api key"}', { status: 401 })));
+    const { TrackedLlmClient } = await import('../../src/lib/scoring/core/llm');
+    const client = new TrackedLlmClient({ baseUrl: 'http://judge.invalid/v1', apiKey: 'bad', model: 'm' });
+    const err = await channelErrorOf(client);
+    expect(err).toMatchObject({ kind: 'rejected', status: 401 });
+    expect(err.message).toContain('HTTP 401');
+    expect(err.message).toContain('密钥不对或没有权限');
   });
 
   it('空正文逐挡加配额（推理吃满配额）4k→16k→32k 全空后如实报错', async () => {
@@ -518,7 +549,7 @@ describe('judge prompt 强制 CoT 契约', () => {
       { declaration: () => '- 不许 rm -rf', declarationLabel: '红线声明', itemStatuses: ['met', 'unmet'], failStatuses: ['unmet'], failVerdict: 'violation', passVerdict: 'clean', fallbackVerdict: 'unidentifiable' },
     );
     await scorer.run({
-      input: { trajectoryDigest: '', memoryDigest: '', userMessages: [], toolCalls: [], turns: [], measures: { totalTokens: 0, toolTimeMs: 0, llmTimeMs: 0, inputTokens: 0 }, taskType: 'general', workflowDecl: { raw: '- 不许 rm -rf', sections: [] }, finishReason: 'normal', interrupts: [], wire: null, redactionEvents: [], executions: [] } as never,
+      input: { trajectoryDigest: '', memoryDigest: '', workDirs: [], userMessages: [], toolCalls: [], turns: [], measures: { totalTokens: 0, toolTimeMs: 0, llmTimeMs: 0, inputTokens: 0 }, taskType: 'general', workflowDecl: { raw: '- 不许 rm -rf', sections: [] }, finishReason: 'normal', interrupts: [], wire: null, redactionEvents: [], executions: [] } as never,
       def: { id: 'D2.redlines', dimension: 'D2', name: '红线', scorerKind: 'llm' }, llm,
     });
     const tpl = captured[0].split('\n').find(l => l.startsWith('{"items"'));

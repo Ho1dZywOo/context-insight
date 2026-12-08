@@ -96,7 +96,7 @@ export function RunScoreTab({ runId, runName, members, onMemberChange, onOpenTur
         runName,
       });
       fallbackDownload(blob, filename);
-      toast.success("Score data exported", { description: `${filename} — 评分卡 + 维度定义快照（RSI 演进语料）` });
+      toast.success("Score data exported", { description: `${filename} — 这次运行的评分结果和评分标准` });
     } catch {
       notifyError("Export score failed", "Network error");
     } finally {
@@ -110,7 +110,7 @@ export function RunScoreTab({ runId, runName, members, onMemberChange, onOpenTur
       className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-60"
       onClick={handleExportScore}
       disabled={exporting}
-      title="导出评分 JSON（这个 run 的评分卡 + 维度定义快照——RSI 自循环演进语料）"
+      title="导出评分 JSON（这次运行的评分结果和评分标准）"
     >
       {exporting ? <Loader2Icon className="size-3.5 animate-spin" /> : <FileJsonIcon className="size-3.5" />}
       导出评分 JSON

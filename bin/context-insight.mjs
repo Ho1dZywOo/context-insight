@@ -31,7 +31,7 @@ const ctx = resolveContext()
 
 const CLI_COMMANDS = new Set([
   'tui', 'sessions', 'session', 'stats', 'compare', 'search', 'turn',
-  'import', 'delete', 'config', 'analyze', 'export', 'export-md', 'upload',
+  'import', 'import-bundle', 'runs', 'score', 'delete', 'config', 'analyze', 'export', 'export-md', 'upload',
   'help', '--help', '-h', '--version', '-V', '-v',
 ])
 
@@ -58,7 +58,8 @@ async function main(args) {
 }
 
 function runCli(args) {
-  io.log(`CLI: ${args.join(' ')}`)
+  // 诊断信息走标准错误：子命令的标准输出留给它自己的结果（如 ctxi score 的报告）
+  io.warn(`CLI: ${args.join(' ')}`)
   // 优先 dist/cli.mjs（prepack 时的 esbuild 单文件产物）；
   // tsx 回退仅用于仓内开发态 —— npm 全局安装位置在 node_modules 内，
   // tsx 对 node_modules 内文件禁用 tsconfig paths，`@/` 别名会 ERR_MODULE_NOT_FOUND。

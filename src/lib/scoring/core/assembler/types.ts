@@ -29,6 +29,8 @@ export interface ScoreTurn {
   createdAtISO: string | null;
   createdAtTsISO: string | null;
   model: string | null;
+  /** 这一轮模型给出的结束状态（stop / end_turn / tool-calls / length / error …，各框架写法不一；没有记录为 null） */
+  finishReason?: string | null;
 }
 
 export interface ScoreToolCall {
@@ -99,12 +101,23 @@ export interface Measures {
   inputTokens: number;
 }
 
-/** 工作流声明：从 context（system prompt / memory）读，统一一个来源 */
+/** 工作流声明：验收条件与红线声明的来源只有一个结构，内容来自两处——
+ *  context = 抓包里的系统提示词与项目说明；dispatch = 派发给各任务的任务说明（数据源没有记录
+ *  系统提示词时，任务说明里的验收条件、范围约束就是这次运行的验收标准） */
 export interface WorkflowDeclaration {
   acceptance?: string;
   redlines?: string;
   taskTypeTags?: string[];
-  source: 'context';
+  source: 'context' | 'dispatch';
+}
+
+export interface ScoreUserMessage {
+  turnIndex: number;
+  text: string;
+  at: string | null;
+  sessionId?: string;
+  /** relay = 派发提示（非发起会话的首条用户消息），不是用户发言 */
+  relay?: boolean;
 }
 
 export interface AssembledInput {
@@ -112,9 +125,12 @@ export interface AssembledInput {
   trajectoryDigest: string;
   /** 项目说明（CLAUDE.md 等）节选（喂 D5 相关性评审；无捕获为空串） */
   memoryDigest: string;
+  /** 这次运行的工作目录（会话记录的目录；run 是全部会话目录的并集）。用来判断一次写入
+   *  是不是改了这次开发的文件。取不到（数据源没有记录会话目录，或任一会话没记录）时为空数组 */
+  workDirs: string[];
   /** 用户消息原文表（喂 D6 分类）。run 的合并输入里带来源会话；
    *  relay = 派发提示（非发起会话的首条用户消息），不是用户发言 */
-  userMessages: Array<{ turnIndex: number; text: string; at: string | null; sessionId?: string; relay?: boolean }>;
+  userMessages: ScoreUserMessage[];
   toolCalls: ScoreToolCall[];
   /** 技能事件（invoke/load/use/dispatch，含斜杠命令通道——无工具调用，只落
    *  事件表）；D5.skills 的 used 集合消费。可选：无评分需要时构造方可不填 */

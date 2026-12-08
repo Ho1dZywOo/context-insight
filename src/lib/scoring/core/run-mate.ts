@@ -16,15 +16,19 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
-import { loadRegistry } from '../registry';
+import { loadRegistry, type Registry } from '../registry';
 import { DIM_NAMES, readGuide, type MateAgentTool } from '../mate-agent/runner';
 import { exportMaterial, safeId } from '../mate-agent/material';
 import { mergeMateCard } from '../mate-agent/coerce';
 import { runMateAgentOrchestrated, type OrchestrateProgress } from '../mate-agent/orchestrate';
 import { assembleRunInput, type RunInput, type RunSession } from './run-assembler';
-import { runScorecard, SCORER_VERSION, type ScorecardResult } from './runner';
+import { outdatedOf, runScorecard, RULE_ITEM_VERSION, SCORER_VERSION, type ScorecardResult } from './runner';
+import { reaggregateWith } from './aggregator';
+import { CandidateReviewScorer, findingsFromMate, renderReviewDoc } from './candidate-review';
+import { inputForItem } from './execute';
 import { scorecardStore, type ScorecardStore } from './store';
-import type { Scorecard } from './types';
+import type { Scorecard, SubItemResult } from './types';
+import type { MateAgentParsed } from '../mate-agent/coerce';
 
 export interface RunMateReviewOptions {
   store?: ScorecardStore;
@@ -74,6 +78,58 @@ async function exportOtherSessions(run: RunInput, prisma: PrismaClient, rootDir:
   return { sessionsDir, dirOf };
 }
 
+/** 卡上按候选复核方式评的子项（规则筛候选、本机 Agent 判断、程序汇总） */
+function candidateReviewers(registry: Pick<Registry, 'scorerOf'>): CandidateReviewScorer[] {
+  return [...registry.scorerOf.values()].filter((x): x is CandidateReviewScorer => x instanceof CandidateReviewScorer);
+}
+
+/**
+ * 候选复核子项并入卡：规则自己能定下结果的（没有候选、事实已经足够）直接用规则的结果；
+ * agent 给了结论的，按它的证据由程序汇总；agent 没有评的保持合并的结果（评审缺口）。
+ */
+export function applyCandidateReviews(
+  card: Scorecard,
+  mateParsed: MateAgentParsed,
+  run: RunInput,
+  registry: Pick<Registry, 'defs' | 'scorerOf'>,
+  ctx: { dirOf: Map<string, string>; rootTaskId: string },
+): Scorecard {
+  const dirNameOf = (sessionId?: string): string | undefined => (sessionId == null || sessionId === ctx.rootTaskId
+    ? undefined
+    : [...ctx.dirOf.entries()].find(([, taskId]) => taskId === sessionId)?.[0] ?? sessionId);
+  const locate = (cand: { turnIndex: number; ownTurnIndex?: number; sessionId?: string } | null, fallback: { turn: number | null; sessionId?: string }) => ({
+    turnIndex: cand ? cand.ownTurnIndex ?? cand.turnIndex : fallback.turn,
+    member: dirNameOf(cand ? cand.sessionId : fallback.sessionId),
+  });
+  const mateItems = new Map((mateParsed.dimensions ?? []).flatMap(d => (d.items ?? []).map(i => [i.itemId, i] as const)));
+  const settledOf = new Map<string, SubItemResult>();
+  for (const reviewer of candidateReviewers(registry)) {
+    const def = registry.defs.find(d => d.id === reviewer.id.split('.')[0])?.items.find(i => i.id === reviewer.id);
+    if (!def) continue;
+    const input = inputForItem(def.fold, run);
+    const plan = reviewer.plan(input);
+    const decided = reviewer.decide(input, def, plan);
+    const mateItem = mateItems.get(reviewer.id);
+    if (decided) settledOf.set(reviewer.id, decided);
+    else if (mateItem) {
+      const findings = findingsFromMate(mateItem.evidence ?? [], session => ctx.dirOf.get(session) ?? (session ? ctx.rootTaskId : undefined));
+      settledOf.set(reviewer.id, reviewer.settle(def, plan, findings, locate));
+    }
+  }
+  if (settledOf.size === 0) return card;
+  const replaced: Scorecard = {
+    ...card,
+    dimensions: card.dimensions.map(d => ({
+      ...d,
+      items: d.items.map(i => {
+        const settled = settledOf.get(i.itemId);
+        return settled ? { ...i, ...settled, sessions: undefined } : i;
+      }),
+    })),
+  };
+  return reaggregateWith(replaced, registry.defs);
+}
+
 export async function runScorecardWithMate(
   runId: string,
   prisma: PrismaClient,
@@ -85,10 +141,10 @@ export async function runScorecardWithMate(
   if ('reason' in assembled) return { card: null, reason: assembled.reason, failures: {} };
   const { input: run } = assembled;
 
-  // 规则层是确定性的：盘上有现行口径的规则卡就直接用（评审失败时盘上的卡原样不动）
+  // 规则层是确定性的：盘上有按现行定义算的规则卡（没评审过）就直接用（评审失败时盘上的卡原样不动）
   const store = options.store ?? scorecardStore();
   const cached = await store.get({ kind: 'run', id: runId });
-  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review
+  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review && outdatedOf(cached, registry) === null
     && (options.framework == null || cached.meta?.framework == null || cached.meta?.framework === options.framework);
   const rule = reusable
     ? { card: cached, reason: null }
@@ -104,6 +160,13 @@ export async function runScorecardWithMate(
     sessionsDir = exported.sessionsDir;
   }
   try {
+    // 候选复核子项：候选清单写进各自维度的材料目录，agent 给出的证据在合并后由程序汇总（applyCandidateReviews）
+    const reviewers = candidateReviewers(registry);
+    const dirNameOf = (sessionId?: string): string | undefined => (sessionId == null || sessionId === run.rootTaskId
+      ? undefined
+      : [...dirOf.entries()].find(([, taskId]) => taskId === sessionId)?.[0] ?? sessionId);
+    const sessionNameOf = (sessionId?: string): string => (dirNameOf(sessionId) ? `sessions/${dirNameOf(sessionId)}` : '发起会话');
+
     const reviewed = await runMateAgentOrchestrated(
       run.rootTaskId,
       prisma,
@@ -117,8 +180,13 @@ export async function runScorecardWithMate(
         materialNote: sessionsDir
           ? `\n\n这次运行共 ${run.sessions.length} 个会话。本目录下的 sessions/ 是其余会话的材料（sessions/index.md 是清单），每个子目录是一份同样格式的 session.json / turns.jsonl / toolcalls.jsonl。你评审的是整个运行：完成证据、行为、产出都可以在任何一个会话里，先看清单再按需去读。evidence 里的证据不在发起会话时，写上 session（子目录名）。`
           : undefined,
-        // 每个维度的材料目录里放一个指向其余会话材料的入口（符号链接；放不下就给一份路径清单）
+        // 每个维度的材料目录里放该维度的候选清单，以及一个指向其余会话材料的入口（符号链接；放不下就给一份路径清单）
         extraMaterial: async dir => {
+          for (const reviewer of reviewers) {
+            if (path.basename(dir).startsWith(reviewer.id.split('.')[0])) {
+              await fs.writeFile(path.join(dir, reviewer.guide.docName), renderReviewDoc(reviewer.guide, reviewer.plan(run.merged), sessionNameOf), 'utf-8');
+            }
+          }
           if (!sessionsDir) return;
           const link = path.join(dir, 'sessions');
           try {
@@ -139,7 +207,13 @@ export async function runScorecardWithMate(
     }
 
     const completedAt = new Date().toISOString();
-    const card: Scorecard = mergeMateCard(rule.card, reviewed.parsed, registry.defs, {}, { reviewer: 'mate', tool, completedAt, durationMs: reviewed.totalMs });
+    const card: Scorecard = applyCandidateReviews(
+      mergeMateCard(rule.card, reviewed.parsed, registry.defs, {}, { reviewer: 'mate', tool, completedAt, durationMs: reviewed.totalMs }),
+      reviewed.parsed,
+      run,
+      registry,
+      { dirOf, rootTaskId: run.rootTaskId },
+    );
     // Mate 给的证据：session 是材料里的子目录名 → 换回会话；没写 = 发起会话
     card.dimensions = card.dimensions.map(d => ({
       ...d,
@@ -148,7 +222,9 @@ export async function runScorecardWithMate(
         evidence: item.evidence.map(e => ({ ...e, member: e.member ? dirOf.get(e.member) ?? e.member : run.rootTaskId })),
       }),
     }));
-    card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length, framework: run.sessions[0].framework };
+    card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, ruleItemVersion: RULE_ITEM_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length, framework: run.sessions[0].framework };
+    // 有维度没评成 = 这次评审只完成了一部分（没评到的子项在卡上是不适用，等评审）
+    if (Object.keys(reviewed.failures).length > 0 && card.review) card.review = { ...card.review, outcome: 'partial' };
     await store.put(card);
     return { card, reason: null, failures: reviewed.failures };
   } finally {

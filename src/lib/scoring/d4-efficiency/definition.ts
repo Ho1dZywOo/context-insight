@@ -16,13 +16,13 @@
 import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
 
 const items: ScoreItemSchema[] = [
-  { id: 'D4.tokens', dimension: 'D4', name: 'token 排名', scorerKind: 'baseline-compare', weight: 0.25, note: '总 token 与基线会话比比值' },
-  { id: 'D4.llmTime', dimension: 'D4', name: 'LLM 时长比值', scorerKind: 'baseline-compare', weight: 0.15, note: '模型推理耗时之和，与基线会话比比值' },
-  { id: 'D4.toolTime', dimension: 'D4', name: '工具时长比值', scorerKind: 'baseline-compare', weight: 0.15, note: '工具调用耗时之和（起止时间戳推导），与基线会话比比值' },
-  { id: 'D4.parallel', dimension: 'D4', name: '并行度', scorerKind: 'rule', weight: 0.25, note: 'Σ调用时长÷区间并集：串行=0.8（持平），1.75×并行=1.0，只奖不罚' },
-  { id: 'D4.turns', dimension: 'D4', name: '轮次比值', scorerKind: 'baseline-compare', weight: 0.10, note: '非子代理轮数与基线会话比比值——轻罚决策碎（小权重，见设计 §5 补充说明）' },
-  { id: 'D4.compaction', dimension: 'D4', name: '上下文水位', scorerKind: 'rule', fold: 'per-session-mean', weight: 0.10, note: '压缩每次 −0.2（5 次见底）：撑爆窗口 = 水位失控；手动 /compact 同样计扣（用户发起也是水位信号）' },
-  { id: 'D4.waste', dimension: 'D4', name: '浪费归因', scorerKind: 'rule', diagnostic: true, note: '不扣分只解释贵在哪：浪费已在比值里罚过一次，再按次数扣就是罚两次' },
+  { id: 'D4.tokens', dimension: 'D4', name: 'token 用量', scorerKind: 'baseline-compare', weight: 0.25, note: '一共用了多少 token，和基线相比是多是少' },
+  { id: 'D4.llmTime', dimension: 'D4', name: '模型耗时', scorerKind: 'baseline-compare', weight: 0.15, note: '模型思考和生成所花的总时间，和基线相比' },
+  { id: 'D4.toolTime', dimension: 'D4', name: '工具耗时', scorerKind: 'baseline-compare', weight: 0.15, note: '工具调用所花的总时间，和基线相比' },
+  { id: 'D4.parallel', dimension: 'D4', name: '并行情况', scorerKind: 'rule', weight: 0.25, note: '多个会话是在同时工作，还是一个接一个。完全依次执行得 80 分，两个会话始终同时工作得 100 分，只加分不扣分' },
+  { id: 'D4.turns', dimension: 'D4', name: '对话轮数', scorerKind: 'baseline-compare', weight: 0.10, note: '来回对话了多少轮，和基线相比' },
+  { id: 'D4.compaction', dimension: 'D4', name: '上下文压缩', scorerKind: 'rule', fold: 'per-session-mean', weight: 0.10, note: '上下文被压缩了几次。每压缩一次扣 20 分，压缩 5 次及以上为 0 分' },
+  { id: 'D4.waste', dimension: 'D4', name: '用量去向', scorerKind: 'rule', diagnostic: true, note: 'token 主要花在了哪里。只作解释，不扣分' },
 ];
 
 export const d4Efficiency: DimensionDefinition = {

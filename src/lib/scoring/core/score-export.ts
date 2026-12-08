@@ -12,7 +12,8 @@
 // ② 匹配关系层：维度定义快照（维度 ↔ 子项 ↔ 权重 ↔ 聚合策略，含评分配置与自定义维度——
 //   导出即当时生效口径，RSI 侧无需读码即可解释分数）。
 // 溯源信息在 source 里：insight / scorer 版本、评分配置、时刻。
-// 消费入口两份一源：页面按钮与 API GET 同款载荷（RSI 管线 curl 直拉）。
+// 消费入口同款载荷：页面按钮与 API GET（RSI 管线 curl 直拉），以及命令行 `ctxi score`
+// 刚评完直接输出的报告。
 // GET 语义 = 读最新缓存卡（没有则现算规则层）——幂等只读；要新卡先 POST scorecard 重算。
 
 import type { PrismaClient } from '@prisma/client';
@@ -68,6 +69,17 @@ export async function buildScoreExport(
   } catch (e) {
     scorecardError = e instanceof Error ? e.message : 'scorecard-failed';
   }
+  return scoreExportOf(scorecard, run, registry, scorecardError);
+}
+
+/** 一张卡 → 导出文件（报告的组装只在这一处：分数层 + 匹配关系层 + 溯源信息）。
+ *  card 传派生形态（页面同款）；算不出卡时传 null 并说明原因 */
+export function scoreExportOf(
+  card: Scorecard | null,
+  run: ScoreExportRunMeta,
+  registry: Registry,
+  scorecardError?: string,
+): ScoreExportFile {
   return {
     schema: SCORE_EXPORT_SCHEMA,
     version: 2,
@@ -78,8 +90,8 @@ export async function buildScoreExport(
       scorecardSchema: SCORECARD_SCHEMA,
       profile: registry.profile,
     },
-    run: { ...run, sessionCount: scorecard?.meta?.sessionCount ?? null },
-    scorecard,
+    run: { ...run, sessionCount: card?.meta?.sessionCount ?? null },
+    scorecard: card,
     scorecardError,
     dimensions: registry.defs,
   };

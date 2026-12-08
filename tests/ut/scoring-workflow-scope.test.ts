@@ -20,6 +20,7 @@ function input(partial: Partial<AssembledInput>): AssembledInput {
   return {
     trajectoryDigest: '#0 👤 "task"',
     memoryDigest: '',
+    workDirs: [],
     userMessages: [{ turnIndex: 0, text: '完成设计文档，并开发完整版本、跑通端到端测试', at: null }],
     toolCalls: [],
     turns: [],

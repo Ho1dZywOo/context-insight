@@ -9,7 +9,7 @@
 'use client';
 
 // 基准测试填报：把基准测试排行榜总分（百分制）填到本 run，
-// D3「基准测试评分」子项按它折算 0-10；未填报按默认 80 持平档计。
+// D3「基准测试评分」子项按它折算 0-10；未填报时这一项不出分。
 
 import { useCallback, useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -91,7 +91,7 @@ export function BenchReportDialog({ open, onOpenChange, runId, onSaved }: {
         <DialogHeader>
           <DialogTitle>基准测试填报</DialogTitle>
           <DialogDescription>
-            从基准测试排行榜抄本会话产出任务的总分（百分制），折算 0-10 计入 D3「基准测试评分」；未填报按默认 80（持平档）计。保存后立即生效，不需要重算、不影响已完成的评审。
+            填入这次任务在基准测试排行榜上的总分（百分制）。没有填写时这一项不出分。保存后立即生效，不需要重新计算，也不影响已经完成的评审。
           </DialogDescription>
         </DialogHeader>
         {loading ? (

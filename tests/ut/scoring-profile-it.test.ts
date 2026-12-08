@@ -147,12 +147,13 @@ describe('激活 quick → runScorecard 体现', () => {
     expect(card!.framework.coverage).toBeGreaterThan((globalThis as Record<string, unknown>).__coverageDefault as number);
   });
 
-  it('算子开发模板：weightsUsed 即模板权重（D1 固定 10%，D2–D6 合计 90%，D3 40%）', async () => {
+  it('算子开发模板：weightsUsed 按参与的维度归一（D1 固定 10%，D2–D6 合计 90%；没评审时 D6 不出分，权重分给其余维度）', async () => {
     await ACTIVATE('preset:operator');
     const card = await runScorecard(`solo:${SID}`, prisma, { store }).then(g => g.card!);
     expect(card!.framework.profile).toEqual({ id: 'preset:operator', name: '算子开发' });
-    expect(card!.framework.weightsUsed['D3']).toBeCloseTo(0.40, 2);
-    expect(card!.framework.weightsUsed['D1']).toBeCloseTo(0.10, 2);
+    expect(card!.framework.weightsUsed['D6']).toBeUndefined();     // 规则项只统计不扣分，没评审时这一维不出分
+    expect(card!.framework.weightsUsed['D3']).toBeCloseTo(0.44, 2); // 0.40 ÷ 0.90
+    expect(card!.framework.weightsUsed['D1']).toBeCloseTo(0.11, 2); // 0.10 ÷ 0.90
   });
 
   it('删激活的用户配置回落默认；删模板 400', async () => {
@@ -211,7 +212,7 @@ describe('自定义项：真实 profile 文件 → loadRegistry → 评分器出
     });
     expect(r.status).toBe('ok');
     expect(r.score).toBe(0.9);
-    expect(r.formula).toContain('9/10');
+    expect(r.formula).toContain('评审模型打分 9 分');
     expect(r.formula).not.toContain('拉回最近档');
 
     const ruleResult = await registry.scorerOf.get('D6.turns-cap')!.run({

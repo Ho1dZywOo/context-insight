@@ -202,7 +202,6 @@ const RULE_ITEMS: Record<string, { verdict?: string; score?: number; value?: num
   'D3.benchScore': { score: 0.8 },
   'D3.testResults': { verdict: 'passed', score: 1 },
   'D3.nakedWrite': { score: 0.6 },
-  'D4.tokens': { score: 0.8 },
   'D4.llmTime': { score: 0.8 },
   'D4.turns': { score: 0.8 },
   'D5.redispatch': { score: 0.8 },
@@ -268,10 +267,11 @@ describe('mergeMateCard：规则层取代码卡 + LLM 项取 mate', () => {
   it('D4/D5/D6 规则分与代码卡一致（不经 mate 重算）', () => {
     const card = mergeMateCard(mkRuleCard(), mateParsed, BUILTIN_DIMENSIONS, {});
     const d4 = card.dimensions.find(d => d.dimensionId === 'D4')!;
-    expect(d4.items.find(i => i.itemId === 'D4.tokens')!.score).toBe(0.8);
+    expect(d4.items.find(i => i.itemId === 'D4.tokens')!.score).toBeUndefined();
     const d6 = card.dimensions.find(d => d.dimensionId === 'D6')!;
     expect(d6.items.find(i => i.itemId === 'D6.interrupts')!.value).toBe(0);
-    expect(d6.score).toBe(1);
+    // D6 的规则项只统计不扣分，没有评审结论时这一维不出分
+    expect(d6.score).toBeUndefined();
   });
 
   it('review 盖章：路由传入的评审来源/工具/完成时间原样落卡', () => {

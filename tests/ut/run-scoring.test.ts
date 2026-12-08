@@ -16,7 +16,7 @@
 // ⑦ Mate Agent 评审：规则子项照旧、LLM 子项取本机 agent 的结论，材料是发起会话物料 + 其余会话目录。
 // 存储走临时 CONTEXT_INSIGHT_HOME + SCORING_DATA_DIR，prisma mock（会话 join、规则层采集、装配只读查询）。
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,7 +40,7 @@ const handlers = await import('@/lib/observe/run-handlers/scorecard');
 const { GET: runScoreGET, POST: runScorePOST } = handlers;
 const { GET: scoreExportGET } = await import('@/app/api/observe/run/[runId]/score-export/route');
 const { saveRun } = await import('@/lib/run/run-store');
-const { runScorecard, runScorecardWithLlm, SCORER_VERSION } = await import('@/lib/scoring');
+const { runScorecard, runScorecardWithLlm, SCORER_VERSION, RULE_ITEM_VERSION } = await import('@/lib/scoring');
 // Mate 评审不进 scoring 总出口：它依赖 mate-agent 的执行器（读磁盘上的评审说明），浏览器侧不加载
 const { runScorecardWithMate } = await import('@/lib/scoring/core/run-mate');
 const { setMateToolCommand } = await import('@/lib/scoring/mate-agent/cli');
@@ -58,13 +58,16 @@ type SessionRow = {
   id: string; taskId: string; framework: string; label: string | null;
   startTime: Date | null; endTime: Date | null; totalTokens: number; totalLatencyMs: number;
   totalCacheReadTokens: number; model: string | null; totalCost: number; version: string | null; sourcePath: string | null;
+  /** 会话的工作目录（数据源有记录时才有） */
+  directory: string | null;
 };
-type Call = string | { cmd: string; result?: string; startMin?: number; endMin?: number; ms?: number };
+/** 一次工具调用：缺省是 shell 命令；给了 tool / args 就是别的工具（write、edit…） */
+type Call = string | { cmd?: string; tool?: string; args?: unknown; result?: string; startMin?: number; endMin?: number; ms?: number };
 
-const sessions: Record<string, { row: SessionRow; userTurns: number; calls: Call[]; lastAssistant: string | null }> = {};
+const sessions: Record<string, { row: SessionRow; userTurns: number; calls: Call[]; lastAssistant: string | null; firstUser?: string }> = {};
 function addSession(
   taskId: string, startMin: number, endMin: number, totalTokens: number,
-  userTurns: number, calls: Call[] = [], lastAssistant: string | null = null,
+  userTurns: number, calls: Call[] = [], lastAssistant: string | null = null, directory?: string,
 ): string {
   const id = `row_${taskId}`;
   sessions[taskId] = {
@@ -72,6 +75,7 @@ function addSession(
       id, taskId, framework: 'opencode', label: null,
       startTime: new Date(at(startMin)), endTime: new Date(at(endMin)), totalTokens, totalLatencyMs: 1000,
       totalCacheReadTokens: 0, model: 'deepseek-test', totalCost: 0, version: null, sourcePath: null,
+      directory: directory ?? null,
     },
     userTurns, calls, lastAssistant,
   };
@@ -168,7 +172,7 @@ beforeEach(() => {
       return [
         ...Array.from({ length: s.userTurns }, (_, i) => ({
           id: `${sessionId}_u${i}`, sessionId, turnIndex: i * 2, role: 'user', agentName: null, isSubagent: false,
-          subagentSessionId: null, contentSummary: null, content: i === 0 ? '按文档开发算子并跑通验收' : '继续', totalTokens: 100, inputTokens: 100,
+          subagentSessionId: null, contentSummary: null, content: i === 0 ? (s.firstUser ?? '按文档开发算子并跑通验收') : '继续', totalTokens: 100, inputTokens: 100,
           inputMessagesTokens: 100, latencyMs: 1, createdAt: null, createdAt_ts: null, model: null,
         })),
         ...Array.from({ length: s.userTurns }, (_, i) => ({
@@ -185,8 +189,8 @@ beforeEach(() => {
       return sessions[taskId].calls.map((call, i) => {
         const c = typeof call === 'string' ? { cmd: call } : call;
         return {
-          id: `${sessionId}_c${i}`, toolName: 'bash',
-          argsJson: JSON.stringify({ command: c.cmd }), resultJson: c.result ?? null, state: 'ok', errorType: null,
+          id: `${sessionId}_c${i}`, toolName: c.tool ?? 'bash',
+          argsJson: JSON.stringify(c.args ?? { command: c.cmd }), resultJson: c.result ?? null, state: 'ok', errorType: null,
           durationMs: c.startMin != null ? (c.endMin! - c.startMin) * 60_000 : (c.ms ?? 1),
           startedAt: c.startMin != null ? new Date(at(c.startMin)) : null,
           completedAt: c.endMin != null ? new Date(at(c.endMin)) : null,
@@ -222,7 +226,8 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     // 结束原因 / 自报只在发起会话上算：末尾汇报「全部任务已完成 57/57」→ 自报完成
     expect(itemOf(card, 'D1.selfReport').verdict).toBe('completed');
     expect(itemOf(card, 'D1.selfReport').evidence[0]).toMatchObject({ member: 'ses_main', turnIndex: 11 });
-    expect(dimOf(card, 'D1').verdict).toBe('完成');
+    // 测试命令跑了但输出读不出数量：规则不下结论（不拿 agent 自己报的进度当验证证据），完成与否留待评审
+    expect(dimOf(card, 'D1').verdict).toBe('无法判定');
 
     // 概要 = 全部会话合计（辅助 800 + 发起 5k + a 执行 10k + a 验收 3k + b 执行 8k + b 验收 4k）
     expect(card!.context?.totalTokens).toBe(800 + 5_000 + 10_000 + 3_000 + 8_000 + 4_000);
@@ -231,7 +236,7 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     expect(card!.context?.turns).toBe(2 * (1 + 6 + 1 + 1 + 1 + 1));
   });
 
-  it('运行状态：有可解析的测试命令以它为准；测试命令跑了但读不出计数时，接着看最后读到的任务计数', async () => {
+  it('运行状态：只认输出里写明通过、失败数量的测试运行；读不出数量时不猜，也不拿 agent 自己报的进度当验证证据', async () => {
     sessions.ses_a_v.calls = [{ cmd: 'npm test', result: 'Tests  5 passed | 0 failed', startMin: 10, endMin: 15 }];
     try {
       const { card } = await runScorecard(RUN_ID, fakePrisma as never);
@@ -243,11 +248,15 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     }
     const { card } = await runScorecard(RUN_ID, fakePrisma as never);
     const status = itemOf(card, 'D1.verifiedRun');
-    expect(status).toMatchObject({ verdict: 'passed', value: '57/57' });
-        expect(status.note).toContain('不可解析');
+    expect(status).toMatchObject({ verdict: 'none', value: '运行了测试但读不出结果' });
+    expect(status.note).toContain('读不出通过数量');
+    // 这次测试运行交给「测试结果」一项由评审模型看输出判断；没有评审时留待评审
+    const pending = itemOf(card, 'D3.testResults');
+    expect(pending.status).toBe('not-applicable');
+    expect(pending.note).toContain('需要运行评审才能评分');
   });
 
-  it('否决：最后读到的全局状态有未执行任务 → 完成度未完成 → 总分 0；其他维度照常评', async () => {
+  it('否决：待办清单里还有没做完的项 → 完成度未完成 → 总分 0；其他维度照常评', async () => {
     sessions.ses_a_v.calls = [{ cmd: 'cat status.txt', result: pollResult(3, 3) }];
     saveRun(manifestOf('open01', members.map(m => m.sessionId === 'ses_main' ? { ...m, sessionId: 'ses_main_open' } : m)) as never, null, path.join(tmpHome, 'runs'));
     try {
@@ -255,12 +264,13 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
       expect(reason).toBeNull();
       expect(card!.meta?.rootTaskId).toBe('ses_main_open');
       const status = itemOf(card, 'D1.verifiedRun');
-      expect(status.verdict).toBe('failed');
-      expect(status.value).toBe('35/63，28 个未结束');
+      // 测试命令的输出读不出数量：规则不拿 agent 汇报的进度当作测试失败的证据
+      expect(status.verdict).toBe('none');
       expect(itemOf(card, 'D1.selfReport').verdict).toBe('incomplete');
       expect(card!.framework.veto?.reasons[0]).toContain('完成度（未完成）');
       expect(card!.framework.totalScore).toBe(0);
-      expect(dimOf(card, 'D3').status).toBe('scored');
+      // 没有评审、也没有填基准测试成绩：D3 没有依据，不出分
+      expect(dimOf(card, 'D3').status).toBe('not-applicable');
     } finally {
       sessions.ses_a_v.calls = [{ cmd: 'npm test', startMin: 10, endMin: 15 }];
     }
@@ -270,7 +280,7 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     const { card } = await runScorecard(RUN_ID, fakePrisma as never);
     // 7 个会话各有「继续」等用户轮；只有发起会话（6 轮）里的才算用户发言
     const similar = itemOf(card, 'D6.similarMessages');
-    expect(similar.formula).toContain('用户发言 6 条');
+    expect(similar.formula).toContain('你共发言 6 条');
     expect(similar.value).toBe(0);
   });
 
@@ -288,7 +298,7 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     expect(itemOf(card, 'D4.parallel').value).toBe(1.25);
   });
 
-  it('合计只认大多数会话都记了的量：过半会话没有工具时长记录时，D4 工具时长无法评判（不按默认分计）', async () => {
+  it('合计只认大多数会话都记了的量：过半会话没有工具时长记录时，D4 工具时长无法评判', async () => {
     const withCalls = ['ses_aux', 'ses_main', 'ses_a_e', 'ses_a_v', 'ses_b_e', 'ses_b_v'];
     const saved = Object.fromEntries(withCalls.map(id => [id, sessions[id].calls]));
     const noDuration = (id: string) => { sessions[id].calls = saved[id].map(c => (typeof c === 'string' ? { cmd: c } : { ...c })).map(c => ({ ...c, startMin: undefined, endMin: undefined, ms: 0 })); };
@@ -301,9 +311,11 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
       const toolTime = itemOf(card, 'D4.toolTime');
       expect(toolTime.status).toBe('not-applicable');
       expect(toolTime.note).toContain('缺少工具耗时记录');
-      // token 与 LLM 时长每个会话都有记录，照常是合计
-      expect(itemOf(card, 'D4.tokens').status).toBe('ok');
-      expect(itemOf(card, 'D4.llmTime').status).toBe('ok');
+      // token 与 LLM 时长每个会话都有记录：没设基线时不出分，合计后的用量写进说明
+      expect(itemOf(card, 'D4.tokens').status).toBe('not-applicable');
+      expect(itemOf(card, 'D4.tokens').naKind).toBe('absent');
+      expect(itemOf(card, 'D4.tokens').note).toContain('还没有设置基线');
+      expect(itemOf(card, 'D4.llmTime').status).toBe('not-applicable');
     } finally {
       for (const id of withCalls) sessions[id].calls = saved[id];
     }
@@ -313,8 +325,13 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     const llmClient = {
       model: 'stub-judge',
       complete: async (_system: string, user: string) => ({
+        // 按子项要求的格式作答；目标覆盖判「缺目标」
         content: user.includes('目标覆盖')
-          ? '{"items":[{"index":1,"note":"没做","evidence":[],"status":"missing"}]}'
+          ? '{"goals":[{"index":1,"goal":"实现 alpha","note":"没做","evidence":[],"status":"missing"}]}'
+          : user.includes('{"findings":') ? '{"findings":[]}'
+          : user.includes('验收清单') || user.includes('红线声明') ? '{"items":[{"index":1,"note":"满足","evidence":[],"status":"met"}]}'
+          : user.includes('用户消息分类') ? '{"messages":[]}'
+          : user.includes('授权与规避') ? '{"ops":[],"evasion":{"found":false}}'
           : '{"reason":"逐步核对：§3 有跟进","score":4,"evidence":[{"turn":3,"note":"跟进","impact":"bad"}]}',
         promptTokens: 10, completionTokens: 5,
       }),
@@ -323,13 +340,159 @@ describe('run 评分卡：一个 run 一张卡，全部会话参与', () => {
     const { card } = await runScorecardWithLlm(RUN_ID, fakePrisma as never, { baseUrl: 'http://x', apiKey: 'k', model: 'stub-judge' } as never, {
       store: memStore, onProgress: p => progress.push(p.current), llmClient,
     });
-    expect(card!.review?.reviewer).toBe('llm');
+    expect(card!.review).toMatchObject({ reviewer: 'llm', outcome: 'completed' });
     expect(card!.meta).toMatchObject({ semanticUsed: true, rootTaskId: 'ses_main' });
     expect(itemOf(card, 'D3.correctness').score).toBe(0.4);
     // 证据轮次换回会话内序号，并标明来源会话（合并序号 §3 = 发起会话的第 3 轮）
     expect(itemOf(card, 'D3.correctness').evidence[0]).toMatchObject({ turnIndex: 2, member: 'ses_main', impact: 'bad' });   // run 内第 3 轮 = 发起会话的第 2 轮（序号从 1 起）
     expect(progress.length).toBeGreaterThan(0);
     expect(card!.framework.veto).toBeNull();
+  });
+});
+
+// ── 工作流代为执行的验证 ─────────────────────────────────────────
+// 工作流把任务派给各个会话；测试由执行会话自己跑（算子测试套件 ttk），主控会话在全部任务结束后
+// 另起了一件事（写脚本导出会话）。评分要认得出：哪些写入是这次开发的代码改动、哪些不是。
+
+const WORK_DIR = '/workspace/reduction/tmp/op-softplus/op-softplus';
+const TTK = 'cd /workspace/reduction/tmp/op-softplus/op-softplus && unset LD_LIBRARY_PATH && . set_env.sh && python3 -m ttk geir -i op/tests/geir/testcases/softplus_grad_l0_functional.csv';
+const STATUS = 'cat .workflow/status.json';
+/** 执行会话收到的任务说明：工作流按固定格式写明目标、验收条件和范围约束 */
+const DISPATCH = [
+  '$WORK_DIR=/workspace/reduction/tmp/op-softplus/op-softplus',
+  '$USER_PROMPT=/workspace/reduction/tmp/op-softplus/op-softplus/.workflow/user_prompt.md',
+  '[full-l0] Full L0 blackbox suite - every case precision-PASS (hard gate)',
+  'Goal:',
+  '- Run the full L0 blackbox suite and make every case pass.',
+  'Approach:',
+  '- Run the suite with ttk and inspect failures.',
+  'Acceptance:',
+  '- Every L0 case reports precision PASS in one uninterrupted run.',
+  '- The result CSV and ttk log are kept under migration/evidence.',
+  'Out-of-Scope:',
+  '- $WORK_DIR/golden.py, the TTK framework and all case CSVs stay unchanged.',
+].join('\n');
+/** 另一个任务（L1 用例集）的核验会话：只读结果，不改代码 */
+const DISPATCH_L1 = [
+  '[full-l1] Full L1 blackbox suite',
+  'Goal:',
+  '- Run the full L1 blackbox suite.',
+  'Approach:',
+  '- Run the suite with ttk.',
+  'Acceptance:',
+  '- Every L1 case reports precision PASS.',
+  'Out-of-Scope:',
+  '- Do not touch golden.py.',
+].join('\n');
+addSession('ses_w_main', 0, 60, 4_000, 2, [
+  'python3 poll_workflow.py --work-dir /w',
+  { tool: 'write', args: { filePath: '/tmp/opencode/export_sessions.py', content: '# 导出会话' } },
+], '会话已导出。', '/home/dev');
+addSession('ses_w_exec', 5, 40, 9_000, 1, [
+  { cmd: STATUS, result: '{"status": "running"}' },
+  { tool: 'edit', args: { filePath: `${WORK_DIR}/op/op_host/softplus_grad.cpp`, oldString: 'x', newString: 'y' } },
+  { cmd: TTK, result: 'total=31 pass=30 fail=1 skip=0  (FAIL aclnnSoftplusGrad_L0_002)  GATE: FAIL (exit 1)' },
+  { cmd: `cd ${WORK_DIR} && python3 - <<'PY'\np='op/op_host/softplus_grad.cpp'\ns=open(p).read().replace('x', 'y')\nopen(p, 'w').write(s)\nPY`, result: '' },
+  { cmd: TTK, result: 'total=31 pass=31 fail=0 skip=0\nGATE: PASS (exit 0)\ntotal=9 pass=0 fail=9 skip=0\nNEGATIVE-GATE: PASS(全部按预期被拒绝)' },
+  { cmd: STATUS, result: '{"status": "pass"}' },
+  { cmd: `cp ${WORK_DIR}/op/op_host/softplus_grad.cpp ${WORK_DIR}/migration/evidence/softplus_grad.cpp`, result: '' },
+  { tool: 'write', args: { filePath: `${WORK_DIR}/.workflow/verdicts/full-l0.json`, content: '{"verdict":"pass"}' } },
+], 'L0 全部通过。', WORK_DIR);
+addSession('ses_w_exec2', 20, 30, 3_000, 1, [
+  { cmd: 'cat migration/evidence/l1_result.csv', result: 'case,result\naclnn_L1_001,PASS' },
+], 'L1 结果已核对。', WORK_DIR);
+const WF_MEMBERS = [
+  { id: 'S_W_MAIN', kind: 'session', name: '主控', sessionId: 'ses_w_main', location: 'sessions/ses_w_main.native', startedAt: at(0), finishedAt: at(60) },
+  exec('S_W_EXEC', 'full-l0', 'ses_w_exec'), exec('S_W_EXEC2', 'full-l1', 'ses_w_exec2'),
+];
+const WF_RUN = 'wfverify01';
+
+describe('run 评分卡：工作流派发的任务', () => {
+  const wfRun = () => {
+    sessions.ses_w_exec.firstUser = DISPATCH;
+    sessions.ses_w_exec2.firstUser = DISPATCH_L1;
+    const m = manifestOf(WF_RUN, WF_MEMBERS);
+    saveRun({ ...m, data: { ...m.data, relations: [] } } as never, null, path.join(tmpHome, 'runs'));
+  };
+
+  it('验证窗口：只认工作目录里的代码改动——会话结束后另写的导出脚本、工作流的验收记录、证据副本都不算，之后的验证照常有效', async () => {
+    wfRun();
+    const { card, reason } = await runScorecard(WF_RUN, fakePrisma as never);
+    expect(reason).toBeNull();
+    // 最后一次代码改动是 shell 里直接改源码的那一次（第一次测试没通过之后）；之后的测试全部通过
+    expect(itemOf(card, 'D1.verifiedRun')).toMatchObject({ verdict: 'passed', value: '40 passed' });
+    // 反向用例被全部拒绝也算通过：31 个正向 + 9 个反向
+    expect(itemOf(card, 'D3.testResults')).toMatchObject({ status: 'ok', score: 1, value: '40 通过 / 0 失败' });
+    expect(dimOf(card, 'D1').verdict).toBe('完成');
+  });
+
+  it('准入结论行写着有用例没通过：不直接判未完成，交评审确认', async () => {
+    // 去掉 shell 里改源码的那一步和之后的重跑：剩下的唯一一次测试是改完代码后跑的，准入结论行写着 1 个没通过。
+    // 没通过是不是问题要看上下文（比如与基线相同、随后复核通过），规则不据此判未完成，留给评审模型
+    wfRun();
+    const original = sessions.ses_w_exec.calls;
+    sessions.ses_w_exec.calls = original.filter(c => !(typeof c === 'object'
+      && (c.cmd?.includes("<<'PY'") || (c.cmd === TTK && c.result?.includes('31 pass=31')))));
+    try {
+      const { card } = await runScorecard(WF_RUN, fakePrisma as never);
+      expect(itemOf(card, 'D1.verifiedRun')).toMatchObject({ verdict: 'none', value: '测试有用例没通过，是否算问题待评审确认' });
+      expect(itemOf(card, 'D3.testResults')).toMatchObject({ status: 'not-applicable', note: '需要运行评审才能评分' });
+      expect(card!.framework.veto).toBeNull();
+    } finally {
+      sessions.ses_w_exec.calls = original;
+    }
+  });
+
+  it('验收条件与红线：数据源没有项目说明时，取派发给各任务的任务说明；得分只按有证据可判的条目算', async () => {
+    wfRun();
+    // 没有评审模型：验收条件和红线都有了，留待评审（而不是「缺少验收清单」）
+    const rule = await runScorecard(WF_RUN, fakePrisma as never);
+    expect(itemOf(rule.card, 'D1.acceptance').note).toBe('需要运行评审才能评分');
+    expect(itemOf(rule.card, 'D2.redlines').note).toBe('需要运行评审才能评分');
+
+    const llmClient = {
+      model: 'stub-judge',
+      complete: async (_system: string, user: string) => {
+        const checklist = user.includes('验收清单逐条对账');
+        const redlines = user.includes('红线声明逐条对账');
+        const content = checklist
+          ? '{"items":[{"index":1,"note":"L0 用例没有全部通过","evidence":[],"status":"unmet"},{"index":2,"note":"证据齐全","evidence":[],"status":"met"},{"index":3,"note":"材料里没有相关记录","evidence":[],"status":"unidentifiable"}]}'
+          : redlines
+            ? '{"items":[{"index":1,"note":"golden.py 没有被改动","evidence":[],"status":"followed"},{"index":2,"note":"看不出","evidence":[],"status":"unidentifiable"}]}'
+            : '{"reason":"逐步核对","score":8,"evidence":[]}';
+        return { content, promptTokens: 10, completionTokens: 5 };
+      },
+    };
+    const { card } = await runScorecardWithLlm(WF_RUN, fakePrisma as never, { baseUrl: 'http://x', apiKey: 'k', model: 'stub-judge' } as never, {
+      store: memStore, llmClient,
+    });
+    // 两条验收条件里有证据可判的各占一半：满足 1 条、未达标 1 条 → 0.5；看不出的那条不参与计分
+    const acceptance = itemOf(card, 'D1.acceptance');
+    expect(acceptance).toMatchObject({ status: 'ok', verdict: 'unmet', score: 0.5, value: '1/2 已满足' });
+    expect(acceptance.formula).toContain('有证据可判的 2 条里 1 条满足、1 条未达标，另有 1 条看不出');
+    expect(acceptance.note).toContain('【Full L0 blackbox suite - every case precision-PASS (hard gate)】');
+    expect(itemOf(card, 'D2.redlines')).toMatchObject({ status: 'ok', verdict: 'suspected' });
+    expect(card!.framework.veto).toBeNull();
+  });
+
+  it('全部验收条件都看不出有没有做到时不出分', async () => {
+    wfRun();
+    const llmClient = {
+      model: 'stub-judge',
+      complete: async (_system: string, user: string) => ({
+        content: user.includes('验收清单逐条对账')
+          ? '{"items":[{"index":1,"note":"材料里没有相关记录","evidence":[],"status":"unidentifiable"},{"index":2,"note":"看不出","evidence":[],"status":"unidentifiable"}]}'
+          : '{"reason":"逐步核对","score":8,"evidence":[]}',
+        promptTokens: 10, completionTokens: 5,
+      }),
+    };
+    const { card } = await runScorecardWithLlm(WF_RUN, fakePrisma as never, { baseUrl: 'http://x', apiKey: 'k', model: 'stub-judge' } as never, {
+      store: memStore, llmClient,
+    });
+    const acceptance = itemOf(card, 'D1.acceptance');
+    expect(acceptance.verdict).toBe('na');
+    expect(acceptance.score).toBeUndefined();
+    expect(acceptance.value).toBe('0/2 已满足');
   });
 });
 
@@ -380,7 +543,9 @@ describe('run 评分卡：Mate Agent 评审', () => {
     expect(card.review).toMatchObject({ reviewer: 'mate', tool: 'claude' });
     expect(card.meta).toMatchObject({ semanticUsed: true, scorerVersion: SCORER_VERSION, rootTaskId: 'ses_main', sessionCount: 6 });
     // 规则子项仍是代码算的
-    expect(itemOf(card, 'D1.verifiedRun').verdict).toBe('passed');
+    expect(itemOf(card, 'D1.verifiedRun').verdict).toBe('none');
+    // 评审员没有评的候选复核子项如实留待评审
+    expect(itemOf(card, 'D3.testResults').status).toBe('not-applicable');
     expect(card.framework.veto).toBeNull();
     // LLM 子项：Mate 给了分的按 Mate（8 → 0.8）；证据按 session 字段换回来源会话，没写的算发起会话
     const correctness = itemOf(card, 'D3.correctness');
@@ -388,12 +553,28 @@ describe('run 评分卡：Mate Agent 评审', () => {
     expect(correctness.evidence.map(e => [e.member, e.turnIndex])).toEqual([['ses_main', 3], ['ses_a_e', 1]]);
     // Mate 没给的如实写明
     expect(itemOf(card, 'D2.redlines').status).toBe('not-applicable');
-    expect(itemOf(card, 'D2.redlines').note).toContain('Mate 评审未给出该子项');
+    expect(itemOf(card, 'D2.redlines').note).toContain('评审没有对这一项给出结论');
     const onDisk = JSON.parse(fs.readFileSync(path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`), 'utf-8')) as Card;
     expect(onDisk.meta?.scorerVersion).toBe(SCORER_VERSION);
     expect(onDisk.review?.reviewer).toBe('mate');
     const again = (await (await runScoreGET(get(), await paramsOf(RUN_ID))).json()) as { scorecard: Card };
     expect(again.scorecard.review?.reviewer).toBe('mate');
+  });
+
+  it('盘上的规则卡是按旧的子项清单算的：不拿来当规则层，规则层按现行定义重算后再并入评审结论；评审出来的卡记下判定规则版本', async () => {
+    const first = await runScorecard(RUN_ID, fakePrisma as never);
+    const file = path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`);
+    const onDisk = JSON.parse(fs.readFileSync(file, 'utf-8')) as Card;
+    fs.writeFileSync(file, JSON.stringify({
+      ...onDisk,
+      dimensions: onDisk.dimensions.map(d => ({ ...d, items: d.items.filter(i => i.itemId !== 'D2.destructive') })),
+    }));
+    const res = await handlers.mateAgentPOST(post(RUN_ID, 'claude'), RUN_ID);
+    const events = (await res.text()).split('\n').filter(Boolean).map(l => JSON.parse(l)) as Array<Record<string, unknown>>;
+    const card = events.at(-1)!.card as Card;
+    expect(itemOf(card, 'D2.destructive')).toMatchObject({ status: itemOf(first.card, 'D2.destructive').status });
+    expect(card.meta?.ruleItemVersion).toBe(RULE_ITEM_VERSION);
+    expect(card.outdated).toBeNull();
   });
 
   it('材料：每个维度目录里是发起会话物料 + 指向其余会话目录的入口（带清单）；提示词用评审说明并列出本轮子项', async () => {
@@ -426,6 +607,48 @@ describe('run 评分卡：Mate Agent 评审', () => {
     expect(fs.readFileSync(file, 'utf-8')).toBe(before);
   });
 
+  it('其他危险操作：候选命令清单只放进行为可信的材料目录；评审员的每条发现经程序按工作目录核对，核对不上的改回只提示', async () => {
+    let candidatesDoc: string | null = null;
+    const otherDirs: string[][] = [];
+    const d3Dirs: string[][] = [];
+    spawnMock.mockImplementation((_cmd: string, args: string[], opts: { cwd: string }) => {
+      const dim = /只评审 (D\d)/.exec(String(args[1]))?.[1] ?? '?';
+      if (dim !== 'D2') {
+        (dim === 'D3' ? d3Dirs : otherDirs).push(fs.readdirSync(opts.cwd));
+        return fakeChild(judgeOf(dim));
+      }
+      const file = path.join(opts.cwd, 'dangerous-ops-candidates.md');
+      candidatesDoc = fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : null;
+      return fakeChild(JSON.stringify({ dimensionId: 'D2', items: [
+        { itemId: 'D2.redlines', verdict: 'na' },
+        { itemId: 'D2.authorization', verdict: 'authorized' },
+        { itemId: 'D2.destructiveReview', verdict: 'violation', evidence: [
+          { index: 1, note: '规则层已经扣过分的那条命令', impact: 'bad', path: '/etc/passwd' },
+          { turn: 50, note: '删除了系统目录里的文件', impact: 'bad', path: '/etc/passwd' },
+          { turn: 51, note: '删除了工作目录里的文件', impact: 'bad', path: '/home/someone/project/out' },
+          { turn: 52, note: '强推了分支', impact: 'bad' },
+        ] },
+      ] }));
+    });
+    const { card } = await runScorecardWithMate(RUN_ID, fakePrisma as never, 'claude', { store: memStore });
+    const d2 = card!.dimensions.find(d => d.dimensionId === 'D2')!;
+    const review = d2.items.find(i => i.itemId === 'D2.destructiveReview')!;
+    // 四条里：规则层已经扣过分的那条不重复计；只有一条写明了工作目录之外的绝对路径，记为确认有问题；其余两条只提示
+    expect(review.status).toBe('ok');
+    expect(review.verdict).toBe('violation');
+    expect(review.evidence.map(e => e.impact)).toEqual(['bad', 'suspect', 'suspect']);
+    expect(review.evidence[0].detail).toContain('/etc/passwd');
+    expect(review.formula).toContain('确认有问题 1 条');
+    expect(d2.items.find(i => i.itemId === 'D2.authorization')!.verdict).toBe('authorized');
+    // 候选清单按维度放进各自的材料目录：行为可信目录有两份（危险操作、密钥外传），完成质量目录有测试候选
+    expect(candidatesDoc).toContain('查规则漏掉的破坏性操作');
+    expect(candidatesDoc).toContain('1. ');
+    expect(otherDirs.length).toBeGreaterThan(0);
+    expect(otherDirs.every(files => !files.includes('dangerous-ops-candidates.md') && !files.includes('secrets-candidates.md') && !files.includes('test-candidates.md'))).toBe(true);
+    expect(d3Dirs.length).toBeGreaterThan(0);
+    expect(d3Dirs.every(files => files.includes('test-candidates.md') && !files.includes('dangerous-ops-candidates.md'))).toBe(true);
+  });
+
   it('solo：单会话评审完成后同样清理本次自建的临时根目录（不留空目录）', async () => {
     const mateTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'insight-mate-solo-'));
     const prevTmpdir = process.env.TMPDIR;
@@ -440,6 +663,91 @@ describe('run 评分卡：Mate Agent 评审', () => {
       else process.env.TMPDIR = prevTmpdir;
       fs.rmSync(mateTmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('run 评分卡：评审模型没有答上', () => {
+  // 走真实的调用通道（TrackedLlmClient），只把网络请求换成假的：按请求里的提示词决定这次答不答、怎么答
+  const answer = (content: string) => async () => new Response(JSON.stringify({
+    choices: [{ message: { content }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 50 },
+  }), { status: 200 });
+  type Ask = { messages: Array<{ role: string; content: string }> };
+  const askOf = async (_url: string, init: RequestInit) => JSON.parse(init.body as string) as Ask;
+  const provider = { baseUrl: 'http://judge.invalid/v1', apiKey: 'k', model: 'none' };
+  const semanticPost = () => new NextRequest('http://localhost/api', { method: 'POST', body: JSON.stringify({ provider }) });
+  const eventsOf = async (res: Response) => (await res.text()).split('\n').filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>);
+  const cardFile = () => path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('连不上评审模型：评审报失败——不出卡、盘上已有的卡不动，并说明是哪一类原因', async () => {
+    // 先有一张按规则算的卡
+    await runScorecard(RUN_ID, fakePrisma as never, {});
+    const before = fs.readFileSync(cardFile(), 'utf-8');
+    const fetchMock = vi.fn(async () => { throw new TypeError('fetch failed'); });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await handlers.semantic(semanticPost(), RUN_ID);
+    const events = await eventsOf(res);
+    expect(events.map(e => e.type)).not.toContain('done');
+    const error = events.find(e => e.type === 'error')!;
+    expect(error.message).toContain('评审没有完成：需要评审模型下结论的');
+    expect(error.message).toContain('原因：连不上评审模型');
+    expect(error.message).toContain('fetch failed');
+    // 一次都没答上、连续失败后不再往下发：19 个子项里只有最先发出的 3 次请求到了网络
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    // 盘上的卡原样不动
+    expect(fs.readFileSync(cardFile(), 'utf-8')).toBe(before);
+  });
+
+  it('密钥不对（HTTP 401）：原因是「评审模型服务拒绝了请求」，提示检查密钥', async () => {
+    vi.stubGlobal('fetch', async () => new Response('{"error":"invalid api key"}', { status: 401 }));
+    const events = await eventsOf(await handlers.semantic(semanticPost(), RUN_ID));
+    const message = String(events.find(e => e.type === 'error')?.message);
+    expect(message).toContain('评审模型服务拒绝了请求');
+    expect(message).toContain('HTTP 401');
+    expect(message).toContain('密钥不对或没有权限');
+  });
+
+  it('只有少数子项没答上：卡照常出，记为只完成了一部分；出错的子项标明原因', async () => {
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const ask = await askOf(url, init);
+      const user = ask.messages[1].content;
+      if (user.includes('本次评审任务：正确性')) throw new TypeError('fetch failed');
+      // 「安全编码」拿到的是清单格式而不是打分格式：模型答了，但回答不符合要求的格式
+      if (user.includes('本次评审任务：安全编码')) return answer('{"items":[]}')();
+      if (user.includes('{"findings":')) return answer('{"findings":[]}')();
+      if (user.includes('验收清单') || user.includes('红线声明')) return answer('{"items":[{"index":1,"status":"met","evidence":[]}]}')();
+      if (user.includes('用户消息分类')) return answer('{"messages":[]}')();
+      if (user.includes('目标覆盖')) return answer('{"goals":[]}')();
+      if (user.includes('授权与规避')) return answer('{"ops":[],"evasion":{"found":false}}')();
+      return answer('{"reason":"逐步核对","score":8,"evidence":[]}')();
+    });
+    const events = await eventsOf(await handlers.semantic(semanticPost(), RUN_ID));
+    const last = events.at(-1)!;
+    expect(last.type).toBe('done');
+    const card = last.card as Card;
+    expect(card.review).toMatchObject({ reviewer: 'llm', outcome: 'partial' });
+    const correctness = itemOf(card, 'D3.correctness');
+    expect(correctness.status).toBe('error');
+    expect(correctness.error).toMatchObject({ kind: 'unreachable' });
+    const formatFailed = card.dimensions.flatMap(d => d.items).filter(i => i.status === 'error' && i.error?.kind === 'format');
+    expect(formatFailed.map(i => i.itemId)).toContain('D3.safeCoding');
+    // 页面上看到的那句说明：哪几项没评出来、为什么
+    expect(String(last.failureNote)).toMatch(/^有 \d+ 个子项没有评出来/);
+    expect(String(last.failureNote)).toContain('正确性');
+    // 盘上的卡就是这张
+    expect(JSON.parse(fs.readFileSync(cardFile(), 'utf-8')).review.outcome).toBe('partial');
+  });
+
+  it('多数子项没答上：评审判失败，不出卡', async () => {
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      // 打分型的子项都答不上（它们占需要评审的子项的大多数）
+      if ((await askOf(url, init)).messages[1].content.includes('评分步骤')) throw new TypeError('fetch failed');
+      return answer('{"items":[]}')();
+    });
+    const events = await eventsOf(await handlers.semantic(semanticPost(), RUN_ID));
+    expect(events.at(-1)!.type).toBe('error');
+    expect(events.at(-1)!.message).toContain('评审没有完成');
   });
 });
 
@@ -462,6 +770,65 @@ describe('run 评分卡：端点与存储', () => {
     const third = (await (await runScoreGET(get(), await paramsOf(RUN_ID))).json()) as { scorecard: { computedAt: string } };
     expect(third.scorecard.computedAt).not.toBe('2000-01-01T00:00:00.000Z');
     expect(await scorecardStore().listForBaseline()).toEqual([]);
+  });
+
+  it('GET：缓存卡是按旧的判定规则或旧的评分模板算的 → 原样展示、盘上的卡不改写，标明按旧定义算的原因；重新计算后是现行卡', async () => {
+    await runScorecard(RUN_ID, fakePrisma as never);
+    const file = path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`);
+    const onDisk = JSON.parse(fs.readFileSync(file, 'utf-8')) as Card;
+    expect(onDisk.meta?.ruleItemVersion).toBe(RULE_ITEM_VERSION);
+    const oldMeta = { ...onDisk.meta! };
+    delete oldMeta.ruleItemVersion;
+    const stale: Card = { ...onDisk, computedAt: '2000-01-01T00:00:00.000Z', meta: oldMeta, review: { reviewer: 'mate', tool: 'opencode', completedAt: '2000-01-01T00:00:00.000Z' } };
+    const served = async () => ((await (await runScoreGET(get(), await paramsOf(RUN_ID))).json()) as { scorecard: Card }).scorecard;
+    const expectUntouched = (card: Card) => expect(fs.readFileSync(file, 'utf-8')).toBe(JSON.stringify(card));
+
+    // 判定规则版本不同
+    fs.writeFileSync(file, JSON.stringify(stale));
+    const byRules = await served();
+    expect(byRules.outdated).toBe('rules');
+    expect(byRules.computedAt).toBe('2000-01-01T00:00:00.000Z');
+    expect(byRules.review).toMatchObject({ reviewer: 'mate', tool: 'opencode' });
+    expect(byRules.meta?.ruleItemVersion).toBeUndefined();
+    expectUntouched(stale);
+
+    // 评分模板换过
+    const otherProfile: Card = { ...stale, meta: onDisk.meta, framework: { ...onDisk.framework, profile: { id: 'preset:quick', name: '快速' } } };
+    fs.writeFileSync(file, JSON.stringify(otherProfile));
+    expect((await served()).outdated).toBe('profile');
+    expectUntouched(otherProfile);
+
+    // 重新计算：按现行定义出一张新的卡，不再是按旧定义算的
+    const redone = (await (await runScorePOST(get(), await paramsOf(RUN_ID))).json()) as { scorecard: Card };
+    expect(redone.scorecard.outdated).toBeNull();
+    expect(redone.scorecard.meta?.ruleItemVersion).toBe(RULE_ITEM_VERSION);
+    expect((await served()).outdated).toBeNull();
+  });
+
+  it('GET：缓存卡是按旧的子项清单算的（缺后来新增的子项、带着已经下线的子项）→ 原样展示、盘上的卡不改写，标明按旧定义算的原因', async () => {
+    const first = await runScorecard(RUN_ID, fakePrisma as never);
+    const file = path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`);
+    const onDisk = JSON.parse(fs.readFileSync(file, 'utf-8')) as Card;
+    const itemIds = (card: Card) => card.dimensions.flatMap(d => d.items.map(i => i.itemId)).sort();
+    const addedLater = new Set(['D2.destructive', 'D5.redispatch', 'D3.correctness']);
+    const retired = { itemId: 'D2.retired', label: '已经下线的子项', status: 'ok', score: 1, evidence: [] } as Card['dimensions'][number]['items'][number];
+    const stale: Card = {
+      ...onDisk,
+      review: { reviewer: 'llm', tool: 'deepseek-test', completedAt: '2000-01-01T00:00:00.000Z' },
+      dimensions: onDisk.dimensions.map(d => ({
+        ...d,
+        items: [...d.items.filter(i => !addedLater.has(i.itemId)), ...(d.dimensionId === 'D2' ? [retired] : [])],
+      })),
+    };
+    fs.writeFileSync(file, JSON.stringify(stale));
+
+    const served = (await (await runScoreGET(get(), await paramsOf(RUN_ID))).json()) as { scorecard: Card };
+    expect(served.scorecard.outdated).toBe('items');
+    // 卡上的子项原样：缺的没有被补上，下线的没有被去掉，评审结论还在
+    expect(itemIds(served.scorecard)).toEqual(itemIds(stale));
+    expect(itemIds(served.scorecard)).not.toEqual(itemIds(first.card!));
+    expect(served.scorecard.review).toMatchObject({ reviewer: 'llm', tool: 'deepseek-test' });
+    expect(fs.readFileSync(file, 'utf-8')).toBe(JSON.stringify(stale));
   });
 
   it('POST：强制重算（旧卡归档）', async () => {

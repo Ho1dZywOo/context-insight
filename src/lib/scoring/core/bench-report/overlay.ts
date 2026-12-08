@@ -30,23 +30,18 @@ export async function applyBenchReport(
 
   const bench = await loadSessionBenchReport(card.subject.id);
   // 与 BenchReportScorer 同口径（子项构造单一来源在 scorer；此处是它的读时孪生）
+  const notFilled = { itemId, label: '基准测试成绩', status: 'not-applicable' as const, evidence: [], note: '还没有填写基准测试成绩，无法评判', naKind: 'absent' as const };
   const item = card.taskType !== 'operator'
-    ? { itemId, label: '基准测试评分', status: 'not-applicable' as const, evidence: [], note: '非算子类任务，无法评判' }
+    ? { itemId, label: '基准测试成绩', status: 'not-applicable' as const, evidence: [], note: '这类任务没有基准测试，无法评判' }
     : bench
       ? {
-        itemId, label: '基准测试评分', status: 'ok' as const, evidence: [],
+        itemId, label: '基准测试成绩', status: 'ok' as const, evidence: [],
         value: benchToScore10(bench.score), unit: 'score/10',
         score: round2(benchToScore10(bench.score) / 10),
-        formula: `基准测试总分 ${bench.score}/100 → ${benchToScore10(bench.score)}/10`,
+        formula: `基准测试排行榜总分 ${bench.score} 分`,
         note: bench.note?.trim() || `填报于 ${bench.filledAt.slice(0, 10)}`,
       }
-      : {
-        itemId, label: '基准测试评分', status: 'ok' as const, evidence: [],
-        value: 8, unit: 'score/10', score: 0.8,
-        defaulted: true,
-        formula: '未填报 基准测试结果，按默认 80 计（与基线相当档）',
-        note: '默认分（未填报）：在 Score 页「基准测试填报」填入 排行榜总分，保存即生效',
-      };
+      : notFilled;
   const idx = dim.items.findIndex(i => i.itemId === itemId);
   if (idx < 0) return card;
   const items = [...dim.items];

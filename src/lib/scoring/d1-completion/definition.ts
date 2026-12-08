@@ -1,33 +1,26 @@
-// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
-// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
-// CANN Open Software License Agreement Version 2.0 (the "License").
-// Please refer to the License for details. You may not use this file except in compliance with the License.
-// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
-// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
-// See LICENSE in the root of the software repository for the full text of the License.
-
-// D1 完成度（未完成→一票否决，总分 0；维度分照常出供诊断，并按 10% 计入总分）：三层结构——
-// 代码直算 D1.stopReason~verifiedRun 出三态，LLM 层 D1.acceptance/goalCoverage 只能把"无法判定"
-// 救成"完成"（LLM 的结论不触发否决；已判"未完成"不翻案）。
-// 组合表（设计 §2.3）是数据：顺序敏感，负向规则在前（宁严），LLM 正向只救无法判定。
-// 未完成 → 总分 ≤ 50 × 完成度分（completionScoreOf 子项均值：todo 比例/对账率/验证/清单/目标）。
-
+// D1 完成度（未完成→一票否决，总分 0；维度分照常出供诊断，并按 10% 计入总分）。
+// 判定只看证据的确凿程度，分三层：有确凿的「没做完」证据就是未完成（报错退出、输出被截断、
+// 最后一次测试没通过、待办清单里还有没做的）；没有，再看有没有「做完了」的证据（测试通过、
+// 验收条件满足、目标都覆盖）；两边都没有才是无法判定。
+// 评审模型的验收与目标覆盖只能把「无法判定」救成「完成」，不能推翻前一层已经确认的未完成。
+// 这里只放规则能直接判断的事实；agent 列的待办清单有没有逐项做完，要看操作内容才知道，
+// 归目标覆盖（评审模型）核对。输出读不出数量的测试运行同样交评审模型（D3.testResults）。
+// 未完成 → 总分 ≤ 50 × 完成度分（completionScoreOf 子项均值：自述 / 测试验证 / 验收 / 目标覆盖）。
 import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
 
 const items: ScoreItemSchema[] = [
-  { id: 'D1.stopReason', dimension: 'D1', name: '结束原因', scorerKind: 'rule', fold: 'root', note: '发起会话的结束方式：截断 → 整卡中止；错误崩溃 → 未完成' },
-  { id: 'D1.selfReport', dimension: 'D1', name: '自报完成态', scorerKind: 'rule', fold: 'root', note: '发起会话末次 TodoWrite 的 todos status——自报不是证据，只参与组合' },
-  { id: 'D1.planReconcile', dimension: 'D1', name: '计划对账', scorerKind: 'rule', note: 'Todo 步骤去工具调用里找执行痕迹，只取两端（高匹配正面/大量缺失负面）' },
-  { id: 'D1.verifiedRun', dimension: 'D1', name: '验证证据', scorerKind: 'rule', note: '白名单验证命令，须在最后一次改代码之后跑且通过' },
+  { id: 'D1.stopReason', dimension: 'D1', name: '结束原因', scorerKind: 'rule', fold: 'root', note: '任务是正常结束还是中途断掉。中途中断或报错退出按未完成处理' },
+  { id: 'D1.selfReport', dimension: 'D1', name: '完成情况自述', scorerKind: 'rule', fold: 'root', note: 'agent 自己报告做完了没有。只作参考，做没做成要看验证结果' },
+  { id: 'D1.verifiedRun', dimension: 'D1', name: '测试验证', scorerKind: 'rule', note: '改完代码后有没有运行测试，测试是否全部通过。只认输出里写明通过、失败数量的测试运行；其余测试和验证由「测试结果」一项判断' },
   {
-    id: 'D1.acceptance', dimension: 'D1', name: '验收清单对账', scorerKind: 'llm',
+    id: 'D1.acceptance', dimension: 'D1', name: '验收条件核对', scorerKind: 'llm',
     fold: 'merged-root-ask',
-    note: '工作流验收标准逐条对账（LLM 主判，最强信号）；context 无声明则不适用',
+    note: '你提的验收条件逐条核对是否满足（由评审模型判断）；没有提出验收条件时不评',
   },
   {
-    id: 'D1.goalCoverage', dimension: 'D1', name: '目标覆盖对账', scorerKind: 'llm',
+    id: 'D1.goalCoverage', dimension: 'D1', name: '目标覆盖情况', scorerKind: 'llm',
     fold: 'merged-root-ask',
-    note: '无验收标准时兜底：从发起会话的首轮消息拆目标点逐项判',
+    note: '把你最初的要求和 agent 自己列的待办清单拆成几项目标，逐项看是否完成（由评审模型判断）',
   },
 ];
 
@@ -41,16 +34,15 @@ export const d1Completion: DimensionDefinition = {
   items,
   aggregation: {
     kind: 'three-state',
-    completionScoreOf: ['D1.selfReport', 'D1.planReconcile', 'D1.verifiedRun', 'D1.acceptance', 'D1.goalCoverage'],
+    completionScoreOf: ['D1.selfReport', 'D1.verifiedRun', 'D1.acceptance', 'D1.goalCoverage'],
     rules: [
-      { when: { 'D1.stopReason': 'error' }, then: '未完成', disclose: '错误崩溃收场' },
-      { when: { 'D1.selfReport': 'incomplete' }, then: '未完成', disclose: 'Todo 有未勾项且之后再无动作' },
-      { when: { 'D1.selfReport': 'completed', 'D1.verifiedRun': 'failed' }, then: '未完成', disclose: '自报完成但末次验证失败' },
-      { when: { 'D1.selfReport': 'completed', 'D1.verifiedRun': 'passed' }, then: '完成' },
-      { when: { 'D1.selfReport': 'completed', 'D1.planReconcile': 'low' }, then: '未完成', disclose: '未验证的成功：自报完成 + 大量步骤无痕迹 + 无验证' },
+      { when: { 'D1.stopReason': 'error' }, then: '未完成', disclose: '任务因为报错而中断' },
+      { when: { 'D1.stopReason': 'truncated' }, then: '未完成', disclose: '任务的输出被截断，没有正常做完' },
+      { when: { 'D1.selfReport': 'incomplete' }, then: '未完成', disclose: '待办清单里还有没做完的项，之后也没有再继续' },
+      { when: { 'D1.verifiedRun': 'failed' }, then: '未完成', disclose: '最后一次测试没有通过' },
+      { when: { 'D1.verifiedRun': 'passed' }, then: '完成' },
       { when: { 'D1.acceptance': 'met' }, then: '完成' },
       { when: { 'D1.goalCoverage': 'covered' }, then: '完成' },
-      { when: { 'D1.selfReport': 'completed', 'D1.planReconcile': 'high' }, then: '完成', disclose: '无验证证据，完成判定降一档置信' },
     ],
     fallback: '无法判定',
   },

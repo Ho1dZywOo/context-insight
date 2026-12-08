@@ -78,7 +78,7 @@ describe('classifyProxyCapture 代际信号', () => {
       [{ type: 'user', message: { role: 'user', content: 'go' } }],
       { x_cannbay: { schema: 'cc-session-meta', version: 1, data: { producer: 'cpx', framework: 'opencode', protocol: 'anthropic', ccVersion: '0.9.0', sid: 'x' } } }
     );
-    expect(readCcSessionMeta(f)).toEqual({ producer: 'cpx', framework: 'opencode', ccVersion: '0.9.0', governed: false });
+    expect(readCcSessionMeta(f)).toEqual({ producer: 'cpx', framework: 'opencode', ccVersion: '0.9.0', governed: false, directory: null });
     expect(classifyProxyCapture(f)).toEqual({ isProxy: true, marker: 'opencode-proxy', framework: 'opencode', via: 'meta' });
   });
 

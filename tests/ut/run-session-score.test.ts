@@ -80,7 +80,7 @@ async function seedSession(sid: string, calls: Array<{ args: string; state?: str
 }
 
 describe('Run 会话评分融合：attachSessionScores（join → 批量采集 → 规则分）', () => {
-  it('原样重复会话：冗余分 <1、findings 浮出重派/重复/白干错误信号；干净会话满分零浮出', async () => {
+  it('相同的调用重复发送的会话：冗余分 <1、findings 浮出重派/重复/白干错误信号；干净会话满分零浮出', async () => {
     const index = parseAndIndex(manifest);
     // ses_score_a：3 连发同参数（原样重复 ×1）+ 1 次可避免错误 + 2 个正常调用
     const a = await seedSession('ses_score_a', [
@@ -108,13 +108,12 @@ describe('Run 会话评分融合：attachSessionScores（join → 批量采集 �
       expect(ra.d5).toBeGreaterThanOrEqual(0);
       const repeat = ra.findings.find(f => f.itemId === 'D5.repeat');
       expect(repeat).toBeTruthy();
-      expect(repeat!.formula).toContain('原样连发');
+      expect(repeat!.formula).toContain('完全相同的调用连续发出');
       const toolErrors = ra.findings.find(f => f.itemId === 'D5.toolErrors');
       expect(toolErrors).toBeTruthy();
       expect(toolErrors!.evidence[0]?.label).toContain('No such file or directory');
       expect(toolErrors!.evidence[0]?.label).not.toContain('{'); // evidence 不带原文 JSON
-      // 复算公式的白话归一：评分器行话尾注换成「非人为/环境问题不计入」
-      expect(toolErrors!.formula).toContain('（非人为/环境问题不计入）');
+      expect(toolErrors!.formula).toContain('环境原因造成的失败');
       expect(toolErrors!.formula).not.toContain('D5.repeat');
       expect(toolErrors!.formula).not.toContain('环境类豁免');
 

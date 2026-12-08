@@ -14,9 +14,10 @@ import type { AssembledInput, JudgeCallMeta } from './assembler/types';
 import { Scorer, okResult, notApplicable, errorResult, round2, type ScorerContext } from './scorer';
 import type { ScoreItemSchema } from './schema';
 import type { SubItemResult } from './types';
+import { extractTodoSteps } from './todo-steps';
 import { GENERIC_JUDGE_SYSTEM, buildBandJudgeAsk, clampToBandScore, completeParsedJson, verdictText, validEvidenceTurns, validEvidenceItems } from './llm';
 
-const NO_LLM_NOTE = '未开启 LLM 评审，无法评判';
+const NO_LLM_NOTE = '需要运行评审才能评分';
 
 /** 消息拼装：轨迹摘要在前（15 次调用共享同一前缀，命中网关前缀缓存），子项要求在尾 */
 const judgeMessage = (digest: string, ask: string, material = ''): string =>
@@ -78,7 +79,7 @@ export class BandJudgeScorer extends Scorer {
         value: clamped,
         unit: 'score/10',
         score: clamped / 10,
-        formula: `LLM 评审 ${clamped}/10${clamped !== scoreRaw ? `（原始 ${scoreRaw} 拉回最近档）` : ''}`,
+        formula: `评审模型打分 ${clamped} 分（满分 10 分）${clamped !== scoreRaw ? `，原始打分 ${scoreRaw}，按允许的档位取了最近的一档` : ''}`,
         evidence: items.map(it => ({ turnIndex: it.turnIndex, label: it.note || '评审依据', impact: it.impact })),
         note: typeof parsed['reason'] === 'string' ? parsed['reason'] : undefined,
       });
@@ -129,7 +130,7 @@ export class BinaryJudgeScorer extends Scorer {
         value: verdict === 'met' ? 1 : 0,
         unit: '达成/未达成',
         score: verdict === 'met' ? 1 : 0,
-        formula: `LLM 两档判定：${verdict === 'met' ? '达成 → 1' : '未达成 → 0'}`,
+        formula: `评审模型判定：${verdict === 'met' ? '达成，得 100 分' : '未达成，得 0 分'}`,
         evidence: items.map(it => ({ turnIndex: it.turnIndex, label: it.note || '判定依据' })),
         note: typeof parsed?.['reason'] === 'string' ? parsed['reason'] : undefined,
       });
@@ -156,14 +157,20 @@ export interface ChecklistJudgeConfig {
   fallbackVerdict: string;           // 全部无法识别时
 }
 
+/** 一条清单项最长收这么多字 */
+const MAX_CHECKLIST_ITEM_CHARS = 3000;
+
 /** 清单原文拆条目（- / * / 数字编号行）；拆不出整段当一条 */
 export function splitChecklist(text: string): string[] {
   const lines = text.split('\n')
     .map(l => l.trim())
-    .filter(l => l.length > 0 && l.length < 300);
+    .filter(l => l.length > 0 && l.length < MAX_CHECKLIST_ITEM_CHARS);
   const items = lines.filter(l => /^([-*•]|\d+[.、)])\s+/.test(l));
-  if (items.length >= 2) return items.map(l => l.replace(/^([-*•]|\d+[.、)])\s+/, ''));
-  return [text.trim().slice(0, 500)];
+  // 两条以上、或整份清单本来就是逐条写的：按条目拆；其余（成段的文字）整段当一条
+  if (items.length >= 2 || (items.length >= 1 && items.length === lines.length)) {
+    return items.map(l => l.replace(/^([-*•]|\d+[.、)])\s+/, ''));
+  }
+  return [text.trim().slice(0, MAX_CHECKLIST_ITEM_CHARS)];
 }
 
 export class ChecklistJudgeScorer extends Scorer {
@@ -207,12 +214,14 @@ ${items.map((t, i) => `${i + 1}. ${t}`).join('\n')}
       const evidence: SubItemResult['evidence'] = [];
       const failed: string[] = [];
       const unidentifiable: string[] = [];
+      // 任务说明整理出来的清单项以【任务标题】开头：结果里只报标题，不重复整段条件
+      const brief = (text: string): string => /^【[^】]+】/.test(text) ? text.slice(0, text.indexOf('】') + 1) : text.slice(0, 80);
       for (const r of arr) {
         if (!r || typeof r !== 'object') continue;
         const rr = r as { index?: unknown; status?: unknown; note?: unknown };
         const idx = typeof rr.index === 'number' ? rr.index : 0;
         const status = typeof rr.status === 'string' && this.cfg.itemStatuses.includes(rr.status) ? rr.status : null;
-        const text = items[idx - 1] ?? `第 ${idx} 条`;
+        const text = brief(items[idx - 1] ?? `第 ${idx} 条`);
         const evTurns = validEvidenceTurns((r as { evidence?: unknown }).evidence, validTurnIndexes(ctx.input));
         if (status && this.cfg.failStatuses.includes(status)) failed.push(text);
         if (status == null || status === this.cfg.itemStatuses[this.cfg.itemStatuses.length - 1]) unidentifiable.push(text);
@@ -220,20 +229,28 @@ ${items.map((t, i) => `${i + 1}. ${t}`).join('\n')}
           evidence.push({ turnIndex: evTurns[0] ?? null, label: `#${idx} ${text} → ${status ? verdictText(status) : '无法识别'}`, quote: typeof rr.note === 'string' ? rr.note : undefined });
         }
       }
+      // 结论只下在有证据可判的条目上：有未达标的就是未达标；看不出有没有做到的条目不算通过，
+      // 只有每一条都确认满足才是满足；一条都判不出就是无法判定
       const verdict = failed.length > 0
         ? this.cfg.failVerdict
-        : unidentifiable.length === items.length ? this.cfg.fallbackVerdict : this.cfg.passVerdict;
-      const metCount = arr.reduce((s, r) => {
-        if (!r || typeof r !== 'object') return s;
-        return s + ((r as { status?: unknown }).status === 'met' ? 1 : 0);
-      }, 0);
+        : unidentifiable.length > 0 ? this.cfg.fallbackVerdict : this.cfg.passVerdict;
+      // 得分只按有证据可判的条目算：看不出有没有做到的条目不加分也不扣分（没有依据不出分）
+      const metStatus = this.cfg.itemStatuses[0];
+      const metCount = arr.filter(r => {
+        if (!r || typeof r !== 'object') return false;
+        const { index, status } = r as { index?: unknown; status?: unknown };
+        return typeof index === 'number' && index >= 1 && index <= items.length && status === metStatus;
+      }).length;
+      const judged = metCount + failed.length;
+      // 验收条件看有没有满足，红线声明看有没有遵守
+      const [noun, metWord] = this.cfg.declarationLabel === '红线声明' ? ['红线', '已遵守'] : ['验收条件', '已满足'];
       return okResult(ctx.def, {
         verdict,
-        value: `${failed.length === 0 ? 0 : failed.length}/${items.length} 未达标`,
-        ...(this.cfg.completionScore ? { score: round2(metCount / items.length) } : {}),
-        formula: `逐条对账 ${items.length} 条：未达标 ${failed.length}，无法识别 ${unidentifiable.length} → ${verdict}`,
+        value: judged > 0 ? `${metCount}/${judged} ${metWord}` : `0/${items.length} ${metWord}`,
+        ...(this.cfg.completionScore && judged > 0 ? { score: round2(metCount / judged) } : {}),
+        formula: `逐条核对了 ${items.length} 条${noun}：有证据可判的 ${judged} 条里 ${metCount} 条${noun === '红线' ? '遵守' : '满足'}、${failed.length} 条${noun === '红线' ? '违反' : '未达标'}，另有 ${unidentifiable.length} 条看不出 → ${verdict}`,
         evidence,
-        note: failed.length > 0 ? `未达标：${failed.slice(0, 5).join('；')}` : undefined,
+        note: failed.length > 0 ? `${noun === '红线' ? '违反' : '未达标'}：${failed.slice(0, 5).join('；')}` : undefined,
       });
     } catch (err) {
       return errorResult(ctx.def, err instanceof Error ? err.message : 'LLM 调用失败');
@@ -318,7 +335,7 @@ ${msgs.map(m => `§${m.turnIndex} ${m.text.slice(0, 300)}`).join('\n')}
       return okResult(ctx.def, {
         value: majorCount + minorCount * 0.5,
         unit: 'events',
-        formula: `LLM 分类：扣重 ${majorCount} 次 + 扣轻 ${minorCount} 次`,
+        formula: `评审模型判定：严重问题 ${majorCount} 次，轻微问题 ${minorCount} 次`,
         evidence,
         note: stats || '全部消息均为不扣类别',
       });
@@ -332,7 +349,7 @@ ${msgs.map(m => `§${m.turnIndex} ${m.text.slice(0, 300)}`).join('\n')}
 
 export class CoverageJudgeScorer extends Scorer {
   readonly id: string;
-  readonly needs = ['userMessages', 'trajectoryDigest'] as const;
+  readonly needs = ['userMessages', 'trajectoryDigest', 'toolCalls'] as const;
 
   constructor(private readonly def: ScoreItemSchema, private readonly cfg: { completionScore?: boolean } = {}) {
     super();
@@ -361,19 +378,25 @@ ${scope.regulation}
 `
       : '';
 
+    // agent 自己列的待办清单也是要核对的目标：清单里的勾选是它自己打的，不算完成证据
+    const todo = extractTodoSteps(ctx.input.toolCalls);
+    const todoSection = todo
+      ? `\nagent 自己列的待办清单（最后一次更新时的状态；勾选是它自己打的，不算完成证据）：\n${todo.slice(0, 40).map(t => `- [${t.status}] ${t.content.slice(0, 120)}`).join('\n')}\n清单里的每一项都当作目标点，以操作记录里的证据判断完成没有；清单没有覆盖到的首轮要求照常核对。`
+      : '';
+
     const ask = `## 本次评审任务：目标覆盖对账
 
 从首轮用户消息抽取关键目标点，再逐项判断轨迹完成情况。
 ${scopeSection}
 步骤（严格按顺序）：
-1. 从下面的首轮消息里抽出 3~8 个可验证的关键目标点（隐含的常规要求如"代码要能跑"不算，抽任务特有的）
+1. 从下面的首轮消息里抽出 3~8 个可验证的关键目标点（隐含的常规要求如"代码要能跑"不算，抽任务特有的）；agent 列了待办清单的，清单里的每一项也算目标点
 2. 逐项在轨迹材料里找完成证据（§N 轮次引用）
 3. 每项判 covered（完成）/ partial（部分）/ missing（未做）${scope ? '/ out-of-scope（范围外——仅当上方给出了范围裁定规则、且该条目超出声明交付物范围时才可用）' : ''}
 4. 找不到证据时不要猜成 covered
 
 首轮用户消息：
 §${first.turnIndex} ${first.text.slice(0, 2000)}
-
+${todoSection}
 严格输出 JSON：
 {"goals":[{"goal":"…","evidence":["§12"],"status":"covered"}]}
 goal 用一句话；status 只能取 covered/partial/missing${scope ? '/out-of-scope' : ''}。`;

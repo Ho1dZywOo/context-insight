@@ -201,7 +201,7 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
     const card = await runScorecard(`solo:${NOVERIFY}`, prisma, { store }).then(g => g.card!);
     const v = card!.dimensions.find(d => d.dimensionId === 'D1')!.items.find(i => i.itemId === 'D1.verifiedRun')!;
     expect(v.verdict).toBe('none');                       // grep "test" 不在白名单，不算验证
-    expect(v.value).toBe('改代码后无验证运行');
+    expect(v.value).toBe('改代码后没有运行测试');
     expect(v.evidence.length).toBe(1);
     expect(v.evidence[0]!.turnIndex).toBeGreaterThan(0);
     expect(v.evidence[0]!.label).toBe('最后一次改代码：/src/conf.ts');
@@ -268,19 +268,23 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
     expect(d3.items.find(i => i.itemId === 'D3.nakedWrite')!.score).toBe(1);
   });
 
-  it('D5.redispatch：subagent 同任务重派——修复-验收循环走完整导入管线被识别', async () => {
-    // 真实模式（实测 cannbot session）：kernel-verifier 对 Task29 六轮验收，
-    // description 每次不同（"重新验收/第二次验收…"）但任务编号同一 → 聚簇记重派
+  it('D5.redispatch：subagent 同任务重派——同一个任务原样派了三遍，走完整导入管线被识别；修过再验收不算', async () => {
+    // kernel-verifier 对 Task29 的同一份验收说明派了三遍（标题每次不同）→ 记 2 次重派；
+    // 验收没通过、修过之后带着新的说明再验收，是另一件活，不算重派
     const LOOP_SID = 'scoring-v2-loop';
     await importFixture(LOOP_SID, writeFixture(LOOP_SID, [
       userText('实现 beta 功能'),
       toolUse('t01', 'Read', { file_path: '/src/beta.ts' }), toolResult('t01', '1\tconst beta = 1'),
       toolUse('t10', 'task', { description: '验收 Task29 Kernel实现', prompt: '验收 STATE.md Task 29', subagent_type: 'kernel-verifier' }),
       toolResult('t10', 'FAILED：0/23 通过'),
-      toolUse('t11', 'task', { description: '重新验收 Task29', prompt: '验收 STATE.md Task 29（修复后）', subagent_type: 'kernel-verifier' }),
+      toolUse('t11', 'task', { description: '重新验收 Task29', prompt: '验收 STATE.md Task 29', subagent_type: 'kernel-verifier' }),
       toolResult('t11', 'FAILED：7/23 通过'),
-      toolUse('t12', 'task', { description: '第二次验收 Task29', prompt: '验收 STATE.md Task 29（二次修复后）', subagent_type: 'kernel-verifier' }),
+      toolUse('t12', 'task', { description: '第二次验收 Task29', prompt: '验收 STATE.md Task 29', subagent_type: 'kernel-verifier' }),
       toolResult('t12', 'FAILED：14/23 通过'),
+      toolUse('t14', 'task', { description: '验收 Task30', prompt: '验收 STATE.md Task 30', subagent_type: 'kernel-verifier' }),
+      toolResult('t14', 'FAILED：0/23 通过'),
+      toolUse('t15', 'task', { description: '重新验收 Task30', prompt: '验收 STATE.md Task 30：修复之后逐条重跑第 3、7、12 条用例，并核对失败日志。', subagent_type: 'kernel-verifier' }),
+      toolResult('t15', 'PASS'),
       // 对照：不同任务不合簇（Task28）
       toolUse('t13', 'task', { description: '验收 Task28 接口定义', prompt: '验收 STATE.md Task 28', subagent_type: 'kernel-verifier' }),
       toolResult('t13', 'PASS'),
@@ -288,9 +292,9 @@ describe('端到端：导入 → 确定性层 → 六维评分卡', () => {
     const card = await runScorecard(`solo:${LOOP_SID}`, prisma, { store }).then(g => g.card!);
     const loop = card!.dimensions.find(d => d.dimensionId === 'D5')!.items.find(i => i.itemId === 'D5.redispatch')!;
     expect(loop.status).toBe('ok');
-    expect(loop.value).toBe(2);                                    // Task29 簇 ×3 → 记 2；Task28 不合
-    expect(loop.formula).toContain('重派 2 次 ×50 当量');
-    expect(loop.evidence[0].label).toContain('kernel-verifier ×3');
+    expect(loop.value).toBe(2);                                    // Task29 簇 ×3 → 记 2；Task28 不合；Task30 修过再验收不算
+    expect(loop.formula).toContain('重复派发 2 次，每次按 50 次工具调用计');
+    expect(loop.evidence[0].label).toContain('kernel-verifier 重复派发 3 次');
     await prisma.session.deleteMany({ where: { taskId: LOOP_SID } }).catch(() => {});
   });
 
@@ -473,19 +477,20 @@ describe('API 层：semantic NDJSON 流式进度', () => {
       const done = lines.find(l => l['type'] === 'done');
       const errored = lines.filter(l => l['type'] === 'error');
 
-      // 内置 LLM 子项 11 个（D1×2 + D2×2 + D3×5 + D5×1 + D6×1；基准测试评分走用户填报不占 LLM；项目说明相关性已删），每项跑前跑后各推一条
-      expect(progresses.length).toBe(22);
-      expect(progresses[0]).toMatchObject({ type: 'progress', done: 0, total: 11 });
+      // 内置 LLM 子项 19 个（D1×2 + D2×5 + D3×7 + D5×2 + D6×3；基准测试评分走用户填报不占 LLM；项目说明相关性已删），每项跑前跑后各推一条
+      expect(progresses.length).toBe(38);
+      expect(progresses[0]).toMatchObject({ type: 'progress', done: 0, total: 19 });
       expect(errored).toEqual([]);
       expect(done).toBeTruthy();
       const card = done!['card'] as { dimensions: Array<{ dimensionId: string }>; judgeCost: { calls: number } };
       expect(card.dimensions.map(d => d.dimensionId)).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6']);
-      // 真实调用 8 次：11 个 LLM 子项里 3 个在调用前判不适用（无验收清单等缺材料项）——不花钱的跳过
+      // 真实调用 8 次：15 个 LLM 子项里 7 个在调用前就定下结果（无验收清单等缺材料项，以及没有候选的候选复核项）——不花钱的跳过
+      expect(card.judgeCost.calls).toBe(8);
       expect(card.judgeCost.calls).toBe(8);
       // done 单调不减、终值 = 总数
       const dones = progresses.map(p => p['done'] as number);
       for (let i = 1; i < dones.length; i++) expect(dones[i]).toBeGreaterThanOrEqual(dones[i - 1]);
-      expect(dones[dones.length - 1]).toBe(11);
+      expect(dones[dones.length - 1]).toBe(19);
     } finally {
       vi.unstubAllGlobals();
     }

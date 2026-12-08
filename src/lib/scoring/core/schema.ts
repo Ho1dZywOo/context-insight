@@ -56,6 +56,9 @@ export interface ScoreItemSchema {
   /** 没有 LLM 时这一项不算覆盖度缺口（run 卡的规则评审不为「没跑 LLM」打折；
    *  跑了 LLM 但出错的子项照常算缺口）。只对会调 LLM 的子项有意义 */
   optionalLlm?: boolean;
+  /** 评审项里规则自己能定下一部分结果的（候选复核）：评分配置勾掉评审时保留为只按规则出结果的子项，
+   *  规则定不下的部分如实写明没有评，不算覆盖度缺口 */
+  ruleDecidable?: boolean;
   note?: string;
 }
 

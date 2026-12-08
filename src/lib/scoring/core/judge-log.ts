@@ -250,6 +250,11 @@ export class JudgeJournal {
     if (typeof summary.durationMs === 'number') parts.push(`耗时 ${(summary.durationMs / 1000).toFixed(1)}s`);
     if (typeof summary.judgeCalls === 'number') parts.push(`评审调用 ${summary.judgeCalls} 次`);
     if (typeof summary.judgeTokens === 'number') parts.push(`token ${summary.judgeTokens.toLocaleString()}`);
+    // 评审模型的调用情况：成功的、没答上的各多少次
+    const channel = summary.channel as { calls?: number; ok?: number; failed?: number } | null | undefined;
+    if (channel && typeof channel.calls === 'number' && channel.calls > 0) {
+      parts.push(`评审模型调用 ${channel.calls} 次，答上 ${channel.ok ?? 0} 次，没答上 ${channel.failed ?? 0} 次`);
+    }
     const items = summary.items;
     if (items != null && typeof items === 'object') {
       const counts = Object.entries(items as Record<string, number>)

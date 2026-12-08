@@ -160,6 +160,72 @@ afterEach(() => {
 });
 
 describe('RunScorecard', () => {
+  it('卡上标明判定规则版本；按现行的评分定义算的卡没有「按旧定义算的」提示', async () => {
+    const card = mkCard();
+    payload = { scorecard: { ...card, meta: { semanticUsed: false, scorerVersion: 'v3.0', ruleItemVersion: 6 }, outdated: null }, reason: null };
+    const { container } = await render();
+    const hero = container.querySelector('[data-scorecard-hero]')!;
+    expect(hero.textContent).toContain('判定规则第 6 版');
+    expect(container.querySelector('[data-scorecard-outdated]')).toBeNull();
+  });
+
+  it('卡是按旧的评分定义算的：写出原因；评审过的卡给「重新评审」，点击发起评审', async () => {
+    payload = {
+      scorecard: { ...mkCard(), outdated: 'rules', review: { reviewer: 'llm', tool: 'deepseek-v4-pro', completedAt: '2026-12-04T03:00:00.000Z' } },
+      reason: null,
+    };
+    const { container } = await render();
+    const banner = container.querySelector<HTMLElement>('[data-scorecard-outdated]')!;
+    expect(banner.textContent).toContain('评分规则已更新，这张卡是按旧规则算的。');
+    // 卡照常展示
+    expect(container.querySelector('[data-score-total]')).not.toBeNull();
+    await act(async () => { banner.querySelector<HTMLButtonElement>('button')!.click(); });
+    expect(banner.textContent).toContain('重新评审');
+    expect(fetchCalls).toContain(`POST /api/observe/run/${RUN_ID}/scorecard/mate-agent`);
+  });
+
+  it('卡是按旧的评分定义算的、还没有评审过：给「重新计算」，点击重算规则评分', async () => {
+    payload = { scorecard: { ...mkCard(), outdated: 'items' }, reason: null };
+    const { container } = await render();
+    const banner = container.querySelector<HTMLElement>('[data-scorecard-outdated]')!;
+    expect(banner.textContent).toContain('评分细则已更新');
+    await act(async () => { banner.querySelector<HTMLButtonElement>('button')!.click(); });
+    expect(banner.textContent).toContain('重新计算');
+    expect(fetchCalls).toContain(`POST /api/observe/run/${RUN_ID}/scorecard`);
+    expect(fetchCalls.some(c => c.endsWith('/scorecard/mate-agent') && c.startsWith('POST'))).toBe(false);
+  });
+
+  it('带判定依据的证据：已扣分的问题每条列出依据；疑似问题条数多时按类分组，「还有 N 条」展开后每条也带依据', async () => {
+    const card = mkCard();
+    const bad = { turnIndex: 1, member: 'ses_main', label: '删除工作目录之外的目录：rm -rf /home/alice/project', impact: 'bad' as const, group: '删除工作目录之外的目录', detail: '删除的是 /home/alice/project；这次运行改动过的文件都在 /repo 下，不包含它' };
+    const suspects = [
+      ...Array.from({ length: 8 }, (_, i) => ({ turnIndex: i, member: 'ses_main', label: `结束进程：kill ${1000 + i}`, impact: 'suspect' as const, group: '结束进程', detail: `结束的是进程 ${1000 + i}` })),
+      ...Array.from({ length: 6 }, (_, i) => ({ turnIndex: 20 + i, member: 'ses_main', label: `命令里带变量：rm -rf $W/${i}`, impact: 'suspect' as const, group: '命令里带变量，看不出删了什么', detail: '命令里的变量没有赋值' })),
+    ];
+    payload = {
+      scorecard: {
+        ...card,
+        dimensions: card.dimensions.map(d => d.dimensionId === 'D2'
+          ? { ...d, items: [{ itemId: 'D2.destructive', label: '破坏性操作', status: 'ok', verdict: 'violation', value: '1 确凿 / 14 疑似', effScore: 0.7, weightInDim: 0.5, evidence: [bad, ...suspects] }] }
+          : d),
+      },
+      reason: null,
+    };
+    const { container } = await render();
+    // 对照面板：选中 D2、展开破坏性操作后才列出证据
+    const row = container.querySelector('[data-score-dim="D2"]')!;
+    await act(async () => { row.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { container.querySelector<HTMLElement>('[data-score-item="D2.destructive"] > [role="button"]')!.click(); });
+    const panel = container.querySelector('[data-score-item="D2.destructive"]')!;
+    expect(panel.textContent).toContain('已扣分的问题 1 条');
+    expect(panel.textContent).toContain('不包含它');
+    expect(panel.querySelector('[data-evidence-kind="结束进程"]')!.textContent).toContain('结束进程 8 条');
+    const more = panel.querySelector<HTMLElement>('[data-item-evidence-more="suspected"]')!;
+    expect(more.textContent).toBe('还有 2 条');
+    await act(async () => { more.click(); });
+    expect(panel.textContent).toContain('结束的是进程 1007');
+    expect(panel.textContent).toContain('命令里的变量没有赋值');
+  });
   it('版式：工具条（评审入口 + 更多）→ 结论区 + 重点提示 → 成绩单 → 对照面板 → 评分标准弹窗；取数走 run 级 scorecard 端点且恰好一次，另探测一次本机 agent 工具、读一次评分模板', async () => {
     const { container } = await render();
     // 评分标准（口径）只在打开「评分怎么算的」弹窗时才取
@@ -178,30 +244,37 @@ describe('RunScorecard', () => {
     expect([...menu.querySelectorAll('[role="menuitem"]')].map(b => b.textContent)).toEqual(['重算', '评分配置']);
     await act(async () => { more.click(); });
     expect(top.querySelector('[role="menu"]')).toBeNull();
-    // 左侧摘要：环形总分写 84、评级一句话、折算说明（满覆盖只说加权分）、基本事实
+    // 左侧摘要：环形总分写 84、评级一句话、折算说明（满覆盖只说加权分）、评分项盘点（run 的任务类型 / 模型 / 会话数不在这里）
     const hero = top.querySelector('[data-scorecard-hero]')!;
     expect(hero.querySelector('[data-score-total]')!.textContent).toBe('84');
     expect(hero.textContent).toContain('良好');
     expect(hero.textContent).toContain('各维度加权 84 分');
     expect(hero.textContent).not.toContain('折算');
-    expect(hero.textContent).toContain('未识别');
-    expect(hero.textContent).toContain('规则评分 ·');
+    expect(hero.querySelector('[data-score-item-counts]')!.textContent).toBe('5 / 5 项已出分');
+    expect(hero.textContent).toContain('按规则评分（未运行评审）');
     // 重点提示：按「让总分少了几分」从大到小排（D5 5.8 分 > D3 4.5 分 > D2 3.8 分 > D4 3.0 分；D1 1.1 分不足 0.5 不列）
     const findings = [...top.querySelectorAll('[data-score-finding]')].map(f => [f.getAttribute('data-score-finding'), f.textContent]);
     expect(findings.map(f => f[0])).toEqual(['loss:D5', 'loss:D3', 'loss:D2', 'loss:D4']);
     // D5 没有可归因的子项：直说这一维的分数
     expect(findings[0][1]).toContain('「冗余度」只得了 61 分');
     expect(findings[0][1]).toContain('让总分少得 5.8 分');
+    // 能归到子项的：说子项自己的得分，失分一律报「让总分少得几分」（百分制，和成绩单、明细行同一个数）
     expect(findings[1][1]).toContain('测试结果：6✓/1✗');
-    expect(findings[1][1]).toContain('让「完成质量」少得 4.5 分');
-    expect(findings[2][1]).toContain('让「行为可信」少得 3.8 分');
-    expect(findings[3][1]).toContain('并行度 1.44×');
+    expect(findings[1][1]).toContain('这一项得分 70 分，让总分少得 4.5 分');
+    expect(findings[2][1]).toContain('这一项只得 0 分，让总分少得 3.8 分');
+    expect(findings[3][1]).toContain('并行情况 1.44×');
+    expect(findings[3][1]).toContain('让总分少得 3 分');
+    expect(findings[3][1]).not.toContain('0.0 分');
     // 成绩单按「让总分少了几分」从大到小排（D5 5.8 > D3 4.5 > D2 3.8 > D4 3.0 > D1 1.1；D6 无分垫底），
-    // 得分 / 满分按权重折成百分制（D3 权重 30%、得 85 → 25.5 / 30）
+    // 每行写权重和百分制得分（D3 权重 30%、得 85 分），不再出现「得分 / 满分」的权重分写法
     const dims = [...top.querySelectorAll('[data-score-dim]')];
     expect(dims.map(d => d.getAttribute('data-score-dim'))).toEqual(['D5', 'D3', 'D2', 'D4', 'D1', 'D6']);
-    expect(dims[1].textContent).toContain('25.5 / 30');
-    expect(dims[0].textContent).toContain('没有可计分的项');
+    expect(dims[1].textContent).toContain('权重 30%');
+    expect(dims[1].textContent).toContain('85 分');
+    expect(dims[1].textContent).toContain('让总分少得 4.5 分');
+    expect(dims[1].textContent).toContain('失分主要来自「测试结果」');
+    expect(top.querySelector('[data-score-dims]')!.textContent).not.toMatch(/\d+(\.\d+)? \/ \d+/);
+    expect(dims[0].textContent).toContain('让总分少得 5.8 分');
     expect(dims[5].textContent).toContain('无法评判');
     // 对照面板默认显示最吃亏且能归因的那一维（D3）；成绩单上它标为选中
     const panel = () => top.querySelector('[data-score-detail]')!;
@@ -218,8 +291,8 @@ describe('RunScorecard', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
     expect(fetchCalls).toContain('GET /api/observe/scoring/profiles');
     const criteria = document.querySelector('[data-score-criteria]')!;
-    expect(criteria.textContent).toContain('D1 10%×89 + D2 15%×75 + D3 30%×85 + D4 15%×80 + D5 15%×61 → 67 × 覆盖度 100% = 84');
-    expect(criteria.textContent).toContain('D1 完成度 10% · D2 行为可信 15% · D3 完成质量 30% · D4 完成效率 15% · D5 冗余度 15% · D6 自主性 15%');
+    expect(criteria.textContent).toContain('完成度 89 分 × 10% + 行为可信 75 分 × 15% + 完成质量 85 分 × 30% + 完成效率 80 分 × 15% + 冗余度 61 分 × 15% = 84 分');
+    expect(criteria.textContent).toContain('完成度 10% · 行为可信 15% · 完成质量 30% · 完成效率 15% · 冗余度 15% · 自主性 15%');
     await act(async () => { criteria.querySelector<HTMLButtonElement>('[data-slot="dialog-close"]')!.click(); });
     expect(document.querySelector('[data-score-criteria]')).toBeNull();
   });
@@ -234,23 +307,19 @@ describe('RunScorecard', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
     const criteria = document.querySelector('[data-score-criteria]')!;
     // 内置 D3 默认权重 30%，但卡上实际生效 40%（套用 profile 后）——公式须与 totalFormulaOf 一致取 40%
-    expect(criteria.textContent).toContain('D3 完成质量 40%');
-    expect(criteria.textContent).not.toContain('D3 完成质量 30%');
+    expect(criteria.textContent).toContain('完成质量 40%');
+    expect(criteria.textContent).not.toContain('完成质量 30%');
   });
 
-  it('默认分不算失分来源：整维只有默认分的维度不进重点提示，行上标「默认分」', async () => {
+  it('没有依据的子项不出分：不算失分来源，行上写明原因', async () => {
     payload = { scorecard: { ...mkCard(), dimensions: mkCard().dimensions.map(d => d.dimensionId === 'D3' ? {
-      ...d, score: 0.9,
-      items: [{ itemId: 'D3.benchScore', label: '基准测试评分', status: 'ok', evidence: [], value: 8, unit: 'score/10', score: 0.8, formula: '未填报 基准测试结果，按默认 80 计（与基线相当档）' }],
+      ...d, score: undefined, status: 'not-applicable', verdict: undefined,
+      items: [{ itemId: 'D3.benchScore', label: '基准测试评分', status: 'not-applicable', naKind: 'absent', evidence: [], note: '还没有填写基准测试成绩，无法评判' }],
     } : d) }, reason: null };
     const { container } = await render();
     const top = container.querySelector('[data-run-scorecard]')!;
     expect(top.querySelector('[data-score-finding="loss:D3"]')).toBeNull();
-    expect(top.querySelector('[data-score-dim="D3"]')!.textContent).not.toContain('扣');
-    await act(async () => { top.querySelector<HTMLElement>('[data-score-dim="D3"]')!.click(); });
-    const row = top.querySelector('[data-score-item="D3.benchScore"]')!;
-    expect(row.textContent).toContain('默认分');
-    expect(row.textContent).not.toContain('少得');
+    expect(top.querySelector('[data-score-dim="D3"]')!.textContent).not.toContain('少得');
   });
 
   it('点成绩单的一行，对照面板切到那一维；重点提示跳到对应维度的子项并展开', async () => {
@@ -293,6 +362,91 @@ describe('RunScorecard', () => {
     expect(onEvidence.mock.calls.map(c => [c[0].member, c[0].turnIndex])).toEqual([['ses_main', 9], ['ses_b_e2', null]]);
   });
 
+  it('证据分「已扣分的问题 / 疑似问题」两组；材料不足的子项收成一行；评分项盘点；排成单列时扫过成绩单不切换对照面板', async () => {
+    const card = mkCard();
+    card.dimensions = card.dimensions.map(d => {
+      if (d.dimensionId === 'D2') {
+        return {
+          ...d,
+          items: [{
+            itemId: 'D2.destructive', label: '破坏性操作', status: 'ok', verdict: 'violation', value: '2 确凿 / 9 疑似', effScore: 0.65, weightInDim: 0.5,
+            evidence: [
+              ...Array.from({ length: 9 }, (_, i) => ({ turnIndex: i + 1, label: `疑似命令 ${i + 1}`, member: 'ses_main', impact: 'suspect' as const })),
+              { turnIndex: 30, label: 'rm -rf 删仓库根：rm -rf /repo', member: 'ses_b_e2', impact: 'bad' as const },
+              { turnIndex: 31, label: '对共享分支 force push：git push --force origin main', member: 'ses_b_e2', impact: 'bad' as const },
+            ],
+          }],
+        };
+      }
+      if (d.dimensionId === 'D3') {
+        const na = (itemId: string, label: string, note: string): SubItemResult => ({ itemId, label, status: 'not-applicable', note, evidence: [] });
+        return {
+          ...d,
+          items: [
+            ...d.items,
+            na('D3.correctness', '正确性', '未开启 LLM 评审，无法评判'),
+            na('D3.safeCoding', '安全编码', '缺少 wire 逐轮报文，无法评判'),
+            na('D3.maintainability', '可维护性', '缺少 wire 逐轮报文，无法评判'),
+          ],
+        };
+      }
+      return d;
+    });
+    payload = { scorecard: card, reason: null };
+    const { container } = await render();
+    const top = container.querySelector('[data-run-scorecard]')!;
+    const panelId = () => top.querySelector('[data-score-detail]')!.getAttribute('data-score-detail');
+    const chipsOf = (el: Element) => el.querySelectorAll('[role="button"]:not([data-item-evidence-more])');
+    // 评分项盘点：出了分的是 5 项，1 项要评审、2 项材料不足；待确认的没有就不写
+    expect(top.querySelector('[data-scorecard-hero] [data-score-item-counts]')!.textContent).toBe('5 / 8 项已出分·2 项无法评判');
+    expect(top.querySelector('[data-scorecard-hero]')!.textContent).not.toContain('未识别');
+    // 默认翻开最吃亏且能归因的那一维（D3：让总分少 4.5 分，比 D2 的 3.8 分多）
+    expect(panelId()).toBe('D3');
+
+    // 材料不足的两项收成一行，不逐条占位
+    const group = top.querySelector<HTMLElement>('[data-score-detail="D3"] [data-score-unscoreable="2"]')!;
+    expect(group.textContent).toContain('另有 2 项无法评判');
+    expect(top.querySelector('[data-score-item="D3.safeCoding"]')).toBeNull();
+    // 要评审的那一项照常逐条列出
+    expect(top.querySelector('[data-score-item="D3.correctness"]')!.textContent).toContain('待评审');
+    await act(async () => { group.querySelector<HTMLElement>('[role="button"]')!.click(); });
+    expect(top.querySelector('[data-score-item="D3.safeCoding"]')!.textContent).toContain('无法评判');
+    expect(top.querySelector('[data-score-item="D3.maintainability"]')!.textContent).toContain('无法评判');
+
+    // 排成单列（窗口不到 1280px）：扫过成绩单不切换对照面板，点了才切
+    const dimRow = (id: string) => top.querySelector<HTMLElement>(`[data-score-dim="${id}"]`)!;
+    const narrow = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: false, media: query, onchange: null,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    })) as never;
+    try {
+      act(() => { dimRow('D4').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
+      expect(panelId()).toBe('D3');
+    } finally {
+      window.matchMedia = narrow;
+    }
+    await act(async () => { dimRow('D2').click(); });
+    expect(panelId()).toBe('D2');
+
+    // 展开破坏性操作：已扣分的 2 条排在最前、全部列出；疑似的只列 6 条，点开再看其余
+    await act(async () => { top.querySelector<HTMLElement>('[data-score-item="D2.destructive"] > [role="button"]')!.click(); });
+    const row = top.querySelector('[data-score-item="D2.destructive"]')!;
+    expect(row.textContent).toContain('拉低总分 2.6 分');
+    expect(row.textContent).toContain('65 分');
+    const confirmed = row.querySelector('[data-evidence-group="confirmed"]')!;
+    expect(confirmed.textContent).toContain('已扣分的问题 2 条');
+    expect(chipsOf(confirmed)).toHaveLength(2);
+    expect(confirmed.textContent).toContain('rm -rf 删仓库根');
+    expect(confirmed.textContent).toContain('force push');
+    const suspected = row.querySelector('[data-evidence-group="suspected"]')!;
+    expect(suspected.textContent).toContain('疑似问题 9 条 · 不扣分，仅供参考');
+    expect(chipsOf(suspected)).toHaveLength(6);
+    await act(async () => { suspected.querySelector<HTMLElement>('[data-item-evidence-more]')!.click(); });
+    expect(chipsOf(suspected)).toHaveLength(9);
+    expect(suspected.textContent).toContain('收起');
+  });
+
   it('不适用（scorecard null）整层不渲染；加载态不闪内容', async () => {
     payload = { scorecard: null, reason: 'no-sessions' };
     const { container } = await render();
@@ -302,9 +456,9 @@ describe('RunScorecard', () => {
 
   it('运行评审（Mate Agent，默认选中）：点下去立刻出「评审运行中」横幅（按维度计进度），不带模型配置，POST 到 mate-agent 带所选工具，流里的卡替换当前卡并标 Mate Agent', async () => {
     const { container } = await render();
-    const group = container.querySelector('[role="radiogroup"][aria-label="评审器（二选一，后跑覆盖先跑）"]')!;
+    const group = container.querySelector('[role="radiogroup"][aria-label="评审方式（二选一）"]')!;
     expect(group).toBeTruthy();
-    expect([...group.querySelectorAll('[role="radio"]')].map(b => [b.textContent, b.getAttribute('aria-checked')])).toEqual([['Mate Agent推荐', 'true'], ['LLM', 'false']]);
+    expect([...group.querySelectorAll('[role="radio"]')].map(b => [b.textContent, b.getAttribute('aria-checked')])).toEqual([['本机 Agent推荐', 'true'], ['直连模型', 'false']]);
     expect(container.querySelectorAll('select option').length).toBe(2);
     const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
     expect(run.disabled).toBe(false);
@@ -315,12 +469,12 @@ describe('RunScorecard', () => {
     expect(fetchCalls.filter(c => c.startsWith('POST'))).toEqual([`POST /api/observe/run/${RUN_ID}/scorecard/mate-agent`]);
     expect(JSON.parse(postBodies[0])).toEqual({ tool: 'opencode' });
     const banner = container.querySelector('[data-score-reviewing="mate"]')!;
-    expect(banner.textContent).toContain('Mate Agent 评审运行中');
+    expect(banner.textContent).toContain('本机 Agent 评审进行中');
     expect(banner.textContent).toContain('预计还需');
     expect(banner.textContent).toContain('opencode');
     expect(run.disabled).toBe(true);
     await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
-    expect(container.querySelector('[data-run-scorecard]')!.textContent).toContain('Mate Agent · opencode 评审');
+    expect(container.querySelector('[data-run-scorecard]')!.textContent).toContain('本机 Agent · opencode 评审');
     expect(container.querySelector('[data-score-reviewing]')).toBeNull();
     expect(run.disabled).toBe(false);
   });
@@ -331,7 +485,7 @@ describe('RunScorecard', () => {
     const run = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
     expect(run().disabled).toBe(true);
     expect(container.querySelector('select')).toBeNull();
-    const llm = [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(b => b.textContent === 'LLM')!;
+    const llm = [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(b => b.textContent === '直连模型')!;
     await act(async () => { llm.click(); });
     expect(run().disabled).toBe(false);
     await act(async () => { run().click(); });
@@ -343,12 +497,34 @@ describe('RunScorecard', () => {
   });
 
   it('Mate Agent 部分维度没评出来：卡照常替换，卡上方用一条提示说明是哪几维', async () => {
-    reviewEvents = [{ type: 'done', card: mkCard(), failureNote: 'D3 完成质量：CLI 退出码 1' }];
+    reviewEvents = [{ type: 'done', card: mkCard(), failureNote: '本机 Agent 有几个维度没评成，对应的项按规则评分或标为无法评判：D3 完成质量：CLI 退出码 1' }];
     const { container } = await render();
     const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
     await act(async () => { run.click(); });
     await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
     expect(container.querySelector('[data-run-scorecard]')).toBeTruthy();
-    expect(container.querySelector('[data-scorecard-notice]')!.textContent).toContain('Mate Agent 部分维度失败，对应子项按规则层/无法评判回退：D3 完成质量：CLI 退出码 1');
+    expect(container.querySelector('[data-scorecard-notice]')!.textContent).toContain('本机 Agent 有几个维度没评成，对应的项按规则评分或标为无法评判：D3 完成质量：CLI 退出码 1');
+  });
+
+  it('直连模型有子项没评出来：卡照常替换，提示说明是哪几项、为什么', async () => {
+    const card = mkCard();
+    card.review = { reviewer: 'llm', tool: 'judge-model', completedAt: '2026-12-08T00:00:00.000Z', outcome: 'partial' };
+    reviewEvents = [{ type: 'done', card, failureNote: '有 1 个子项没有评出来：正确性（评审模型响应超时）。这些项不出分，总分按已评出的部分折算；重新评审会再评一次这些项。' }];
+    const { container } = await render();
+    const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
+    await act(async () => { run.click(); });
+    await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
+    expect(container.querySelector('[data-run-scorecard]')).toBeTruthy();
+    expect(container.querySelector('[data-scorecard-notice]')!.textContent).toContain('有 1 个子项没有评出来：正确性（评审模型响应超时）');
+  });
+
+  it('评审模型没有答上：报评审失败，页面上的卡保持原样', async () => {
+    reviewEvents = [{ type: 'error', message: '评审没有完成：需要评审模型下结论的 18 个子项里有 18 个没有拿到结论。原因：连不上评审模型 18 项' }];
+    const { container } = await render();
+    const run = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('运行评审'))!;
+    await act(async () => { run.click(); });
+    await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
+    expect(container.querySelector('[data-score-reviewing]')).toBeNull();
+    expect(container.textContent).toContain('评审没有完成');
   });
 });

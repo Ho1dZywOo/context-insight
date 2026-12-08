@@ -63,17 +63,18 @@ describe('applyBenchReport（读时覆盖）', () => {
     const cb = d3.items.find(i => i.itemId === 'D3.benchScore')!;
     expect(cb.value).toBe(9.5);
     expect(cb.score).toBe(0.95);
-    expect(cb.formula).toContain('95/100');
+    expect(cb.formula).toContain('基准测试排行榜总分 95 分');
     expect(cb.note).toContain('排行榜第 3');
     expect(out.review).toEqual(review);                    // 评审盖章不被覆盖
     expect(d3.items.find(i => i.itemId === 'D3.correctness')!.score).toBe(1);   // 其他子项不动
   });
 
-  it('未填报：回落默认 80 档（note 引导填报立即生效）；非算子任务 → 不适用', async () => {
+  it('未填报：不出分（说明引导填报）；非算子任务 → 不适用', async () => {
     const out = await applyBenchReport(mkCard({}), BUILTIN_DIMENSIONS);
     const cb = out.dimensions[0].items.find(i => i.itemId === 'D3.benchScore')!;
-    expect(cb.value).toBe(8);
-    expect(cb.score).toBe(0.8);
+    expect(cb.status).toBe('not-applicable');
+    expect(cb.naKind).toBe('absent');
+    expect(cb.note).toContain('还没有填写基准测试成绩');
 
     const general = { ...mkCard({}), taskType: 'general' } as Scorecard;
     const out2 = await applyBenchReport(general, BUILTIN_DIMENSIONS);

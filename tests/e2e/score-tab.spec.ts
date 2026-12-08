@@ -14,7 +14,7 @@ import { expect, test } from "./fixtures";
 import { E2E_TOOL_RUN_ID } from "./constants";
 import { RunWorkbenchPO } from "./support/pom/RunWorkbenchPO";
 
-const EXPORT_TITLE = "导出评分 JSON（这个 run 的评分卡 + 维度定义快照——RSI 自循环演进语料）";
+const EXPORT_TITLE = "导出评分 JSON（这次运行的评分结果和评分标准）";
 
 test.describe("Score 面板", () => {
   test("run 卡：结论区（大号总分）+ 重点提示 + 成绩单 + 对照面板；内容超高时可滚到底", async ({ page }) => {

@@ -81,6 +81,8 @@ export interface CcSessionMeta {
   framework: string | null;
   ccVersion: string | null;
   governed: boolean;
+  /** 会话的工作目录（insight-export 写入的可选字段；cpx 捕获件没有） */
+  directory: string | null;
 }
 
 export function readCcSessionMeta(jsonlPath: string): CcSessionMeta | null {
@@ -89,13 +91,14 @@ export function readCcSessionMeta(jsonlPath: string): CcSessionMeta | null {
   try {
     if (!fs.existsSync(metaPath)) return null;
     const raw = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-    const xb = readEnvelopeWithLegacy(raw) as { schema: string; version: number; data?: { producer?: string; framework?: string; ccVersion?: string; governed?: boolean } } | undefined;
+    const xb = readEnvelopeWithLegacy(raw) as { schema: string; version: number; data?: { producer?: string; framework?: string; ccVersion?: string; governed?: boolean; directory?: unknown } } | undefined;
     if (!xb || xb.schema !== 'cc-session-meta' || xb.version !== 1) return null;
     return {
       producer: xb.data?.producer ?? null,
       framework: xb.data?.framework ?? null,
       ccVersion: xb.data?.ccVersion ?? null,
       governed: xb.data?.governed === true,
+      directory: typeof xb.data?.directory === 'string' && xb.data.directory ? xb.data.directory : null,
     };
   } catch {
     return null;

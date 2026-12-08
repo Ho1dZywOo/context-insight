@@ -14,12 +14,16 @@ import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
 import { aggregateCard, aggregateDimension } from '../core/aggregator';
 import { SCORECARD_SCHEMA, type DimensionResult, type Scorecard, type SubItemResult } from '../core/types';
 
-interface MateAgentEvidence {
+export interface MateAgentEvidence {
   turn?: number;
   /** 证据所在的会话（run：`sessions/` 下的子目录名；不给 = 发起会话） */
   session?: string;
   note?: string;
   impact?: string;
+  /** 候选复核子项：结论指向候选清单里的哪一条 */
+  index?: number;
+  /** 该子项自己的结论字段（如是否认定有问题、删改的绝对路径），由各子项的汇总步骤读取 */
+  [fact: string]: string | number | boolean | null | undefined;
 }
 export interface MateAgentItem {
   itemId?: string;
@@ -126,7 +130,7 @@ export function mergeMateCard(
         if (coerced.status === 'not-applicable') {
           const fallback = ruleDim?.items.find(i => i.itemId === it.id) ?? coerced;
           const why = coerced.note && coerced.note !== '未覆盖' ? `：${coerced.note}` : '';
-          return { ...fallback, note: `Mate 评审未给出该子项${why}`, naKind: coerced.naKind ?? 'gap' };
+          return { ...fallback, note: `评审没有对这一项给出结论${why}`, naKind: coerced.naKind ?? 'gap' };
         }
         return coerced;
       }

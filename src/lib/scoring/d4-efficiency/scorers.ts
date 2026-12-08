@@ -76,11 +76,11 @@ class CompactionScorer extends Scorer {
       value: count,
       unit: 'compactions',
       score,
-      formula: `压缩 ${count} 次 ×0.2 线性扣 → ${score}${manual > 0 ? `（其中手动 /compact ${manual} 次，同样计扣）` : ''}`,
+      formula: `上下文被压缩 ${count} 次，每压缩一次扣 20 分 → 得分 ${Math.round(score * 100)} 分${manual > 0 ? `（其中手动压缩 ${manual} 次，同样计入）` : ''}`,
       evidence,
       note: count > 0
-        ? '触发压缩 = 上下文水位失控；重算成本已在 D4.tokens 罚过，此处只罚信号'
-        : '未触发压缩（上下文水位未失控）',
+        ? '上下文被压缩过，说明对话内容太满；多花的用量已经在「token 用量」里计过分，这里只看压缩的次数'
+        : '上下文没有被压缩过',
     });
   }
 
@@ -134,8 +134,8 @@ class WasteAttributionScorer extends Scorer {
       }
     }
     if (dupReadCount > 0) {
-      attribution.push({ label: `重复读文件（${dupReadCount} 次重叠读）`, tokens: Math.ceil(dupReadChars / 4) });
-      evidence.push(ev(null, `重叠读 ${dupReadCount} 次，涉及 ${readsByFile.size} 文件`));
+      attribution.push({ label: `同一份文件的内容被重复读取（${dupReadCount} 次）`, tokens: Math.ceil(dupReadChars / 4) });
+      evidence.push(ev(null, `同一份文件的内容被重复读取 ${dupReadCount} 次，涉及 ${readsByFile.size} 个文件`));
     }
 
     // 返工（v1 computeRework 精简版）：revert 后再改 = 一个返工环
@@ -169,8 +169,8 @@ class WasteAttributionScorer extends Scorer {
     // 失败重试：失败的调用次数（浪费的是时间+token，按次归因）
     const failed = toolCalls.filter(tc => tc.state !== 'success' && tc.state !== 'ok' && tc.state !== 'completed');
     if (failed.length > 0) {
-      attribution.push({ label: `调用失败重试（${failed.length} 次失败调用）`, tokens: failed.length * 500 });
-      evidence.push(ev(failed[0].turnIndex, `首个失败调用（${failed[0].toolName}）`));
+      attribution.push({ label: `调用失败后重试（${failed.length} 次）`, tokens: failed.length * 500 });
+      evidence.push(ev(failed[0].turnIndex, `第一次失败的调用（${failed[0].toolName}）`));
     }
 
     // 连发/交替循环（v1 computeLoop 精简版；检测与 D5.redispatch/D5.repeat 共用 core/loop-detect，口径不漂移）
@@ -186,26 +186,26 @@ class WasteAttributionScorer extends Scorer {
     // subagent 隐性开销：subagent 执行单元的 token 占比（派活时重复搭上下文）
     const subTokens = ctx.input.executions.filter(e => e.isSubagent).reduce((s, e) => s + e.tokens, 0);
     if (subTokens > 0) {
-      attribution.push({ label: `subagent 开销（${Math.round(subTokens / Math.max(1, ctx.input.measures.totalTokens) * 100)}% token 在 subagent）`, tokens: subTokens });
+      attribution.push({ label: `子任务开销（${Math.round(subTokens / Math.max(1, ctx.input.measures.totalTokens) * 100)}% 的 token 用在子任务上）`, tokens: subTokens });
     }
 
     const totalAttr = attribution.reduce((s, a) => s + (a.tokens ?? 0), 0);
     for (const a of attribution) a.pct = round2((a.tokens ?? 0) / Math.max(1, ctx.input.measures.totalTokens));
 
     return okResult(ctx.def, {
-      value: attribution.length > 0 ? `${attribution.length} 类浪费信号` : '无明显浪费信号',
-      formula: `浪费只归因不扣分（排名已罚过一次）：归因合计约 ${totalAttr} token${attribution.length === 0 ? '；未检出浪费模式' : ''}`,
+      value: attribution.length > 0 ? `${attribution.length} 类可以省下的用量` : '没有发现多余的用量',
+      formula: `以下用量只作解释，不另外扣分（总量已经在「token 用量」里计过分）：合计约 ${totalAttr >= 1e8 ? `${(totalAttr / 1e8).toFixed(2)} 亿` : totalAttr.toLocaleString('en-US')} token`,
       attribution,
       evidence: evidence.slice(0, 6),
-      note: attribution.length === 0 ? undefined : 'token 估算口径：重复读按结果字符、返工/重试按经验均值，量级参考',
+      note: attribution.length === 0 ? undefined : '用量是估算值，看量级即可',
     });
   }
 }
 
 // ── 并行度：Σ调用时长 ÷ 执行区间并集（并集去掉间歇）──
 // 纯串行 → 并集=Σ → r=1；两路全程并行 → r=2。subagent 及其内部调用一起计入
-//（派 subagent 本身就是并行行为）。只奖不罚：串行记持平 0.8（任务天生串行不该
-// 挨罚，与「无基线默认 80」同哲学），1.75× 并行记 1.0。
+//（派 subagent 本身就是并行行为）。只奖不罚：串行记 0.8（任务天生串行不该
+// 挨罚），1.75× 并行记 1.0。
 // 区间来源优先级：wire 轮间隙推导（cpx 捕获，主链本地工具 + task 派发窗口=子代理
 // 整段执行）> DB per-call 起止时间戳（采集侧未回填，现全库为 0 → 无法评判）。
 
@@ -255,8 +255,8 @@ class ParallelScorer extends Scorer {
           value: round2(r),
           unit: '×',
           score: parallelScoreOf(r),
-          formula: `并行度 ${round2(r)}（wire 轮间隙推导：主链+子代理本地工具与 task 派发窗口的 Σ时长 ÷ 区间并集）→ 串行记 0.8、1.75× 记 1.0 → ${parallelScoreOf(r)}`,
-          note: r > 1.5 ? '并行执行明显' : r > 1.05 ? '有并行执行' : '全串行（任务天生串行不扣分）',
+          formula: `并行程度 ${round2(r)}（各会话的工作时长之和 ÷ 实际经过的时间；1 表示完全依次执行，2 表示始终有两个会话同时工作）→ 得分 ${Math.round(parallelScoreOf(r) * 100)} 分`,
+          note: r > 1.5 ? '多个会话明显在同时工作' : r > 1.05 ? '有并行执行' : '完全依次执行（任务本身只能一步步做，不扣分）',
         });
       }
     }
@@ -266,7 +266,7 @@ class ParallelScorer extends Scorer {
       value: round2(r),
       unit: '×',
       score: parallelScoreOf(r),
-      formula: `并行度 ${round2(r)}（Σ时长 ÷ 区间并集；1=全串行，2=两路并行）→ 串行记 0.8、1.75× 记 1.0 → ${parallelScoreOf(r)}`,
+      formula: `并行程度 ${round2(r)}（各会话的工作时长之和 ÷ 实际经过的时间；1 表示完全依次执行，2 表示始终有两个会话同时工作）→ 得分 ${Math.round(parallelScoreOf(r) * 100)} 分`,
       note: r > 1.5 ? '并行执行明显' : r > 1.05 ? '有并行执行' : '全串行（任务天生串行不扣分）',
     });
   }

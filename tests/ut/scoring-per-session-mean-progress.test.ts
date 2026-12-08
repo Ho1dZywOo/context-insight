@@ -33,6 +33,7 @@ const emptyInput = (): AssembledInput => ({
   wire: null,
   redactionEvents: [],
   executions: [],
+  workDirs: [],
 });
 
 const mkSession = (taskId: string): RunSession => ({

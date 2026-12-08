@@ -74,8 +74,9 @@ export function splitShell(command: string): ShellSegment[] {
 
   return raws.map(raw => {
     const uncertain = /\$\(|`|\$\{|\$[A-Za-z_]/.test(raw);
-    const tokens = raw.match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? [];
-    const [head, ...rest] = tokens.map(t => t.replace(/^["']|["']$/g, ''));
+    // 引号和紧挨着的字符属于同一个词（"$H/build_out"/* 是一个路径，不是两个参数）
+    const tokens = raw.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [];
+    const [head, ...rest] = tokens.map(t => t.replace(/["']/g, ''));
     return {
       command: (head ?? '').toLowerCase().split('/').pop() ?? '',
       args: rest,
@@ -101,4 +102,17 @@ export function hasFlag(segment: ShellSegment, flag: string): boolean {
 /** 去掉引号后的整段命令文本（正则快筛用） */
 export function segmentsText(segments: ShellSegment[]): string {
   return segments.map(s => s.raw).join(' ; ');
+}
+
+/** 命令前面可以垫着的前缀词（变量赋值、nohup、env 这类） */
+const HEAD_PREFIX_RE = /^(?:[A-Za-z_]\w*=.*|!|\{|\(|then|do|else|elif|nohup|setsid|time|exec|command|env|builtin|if|while|until)$/;
+
+/** 一段简单命令的首词与其余部分：跳过变量赋值、nohup / sudo 这类前缀；首词取路径里的文件名、统一小写 */
+export function headOfSegment(raw: string): { head: string; rest: string } {
+  const tokens = raw.match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? [];
+  let at = 0;
+  while (at < tokens.length && HEAD_PREFIX_RE.test(tokens[at])) at++;
+  if (tokens[at] === 'sudo') { at++; while (tokens[at]?.startsWith('-')) at++; }
+  const head = (tokens[at] ?? '').split('/').pop()?.toLowerCase() ?? '';
+  return { head, rest: tokens.slice(at + 1).join(' ') };
 }

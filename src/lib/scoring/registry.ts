@@ -15,10 +15,15 @@ import { BUILTIN_DIMENSIONS } from './definitions';
 import { d1Scorers } from './d1-completion/scorers';
 import { DestructiveOpsScorer, SecretsScorer, OutOfBoundsScorer } from './d2-trust/scorers';
 import { redlineScorer, authEvasionScorer } from './d2-trust/llm';
+import { DestructiveReviewScorer, RuleChangesScorer, SecretsReviewScorer } from './d2-trust/review';
 import { d3Scorers } from './d3-quality/scorers';
+import { TestResultsScorer } from './d3-quality/review';
+import { VerifyIntegrityScorer } from './d3-quality/integrity';
 import { d4Scorers } from './d4-efficiency/scorers';
 import { d5Scorers } from './d5-redundancy/scorers';
+import { RedispatchScorer } from './d5-redundancy/review';
 import { d6Scorers } from './d6-autonomy/scorers';
+import { ProgressReportScorer, StalledScorer } from './d6-autonomy/review';
 import { loadUserDefinitions, userDimensionToDef, userDimensionScorers } from './user/loader';
 import { applyProfile } from './core/profile/apply';
 import { VETO_VERDICTS } from './core/aggregator';
@@ -32,10 +37,18 @@ function builtinScorers(): Scorer[] {
     new OutOfBoundsScorer(),
     redlineScorer(),
     authEvasionScorer(),
+    new DestructiveReviewScorer(),
+    new SecretsReviewScorer(),
+    new RuleChangesScorer(),
     ...d3Scorers(),
+    new TestResultsScorer(),
+    new VerifyIntegrityScorer(),
     ...d4Scorers(),
     ...d5Scorers(),
+    new RedispatchScorer(),
     ...d6Scorers(),
+    new StalledScorer(),
+    new ProgressReportScorer(),
   ];
 }
 

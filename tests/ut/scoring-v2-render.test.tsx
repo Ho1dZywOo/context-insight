@@ -130,12 +130,12 @@ describe('RunScorecard v2 渲染', () => {
     const d7 = container!.querySelector('[data-score-dim="D7:doc-freshness"]')!;
     expect(d7.textContent).toContain('文档更新及时性');
     expect(d7.textContent).toContain('自定义');
-    // 加权维出百分制分数
-    // 加权维的得分按权重折成百分制：D3 得 82、权重 47% → 38.5 / 47
-    expect(container!.querySelector('[data-score-dim="D3"]')!.textContent).toContain('38.5 / 47');
+    // 加权维写权重和百分制得分：D3 权重 47%、得 82 分（不再折成「得分 / 满分」的权重分）
+    expect(container!.querySelector('[data-score-dim="D3"]')!.textContent).toContain('权重 47%');
+    expect(container!.querySelector('[data-score-dim="D3"]')!.textContent).toContain('82 分');
     // 评审溯源：谁评的 + 评完时间（MM-DD HH:mm）；耗时在悬停里
     const hero = container!.querySelector('[data-scorecard-hero]')!;
-    expect(hero.textContent).toContain('Mate Agent · claude 评审');
+    expect(hero.textContent).toContain('本机 Agent · claude 评审');
     expect(hero.textContent).toMatch(/\d{2}-\d{2} \d{2}:\d{2}/);
     expect(hero.innerHTML).toContain('评审耗时 123 秒');
     // loading↔ok 收敛：scorecard GET 1 次 + Mate Agent 探测 GET 1 次，不循环；评分标准口径等打开弹窗才取
@@ -177,7 +177,7 @@ describe('RunScorecard v2 渲染', () => {
     });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 
-    expect(container!.innerHTML).toContain('规则评分 ·');
+    expect(container!.innerHTML).toContain('按规则评分（未运行评审）');
     expect(container!.innerHTML).toMatch(/\d{2}-\d{2} \d{2}:\d{2}/);
   });
 

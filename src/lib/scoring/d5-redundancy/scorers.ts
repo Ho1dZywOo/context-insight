@@ -6,7 +6,7 @@
 // INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
-// D5 评分器：三类比率（基线对比）+ 重复尝试（规则）+ 工具调用出错（规则）+ 项目说明相关性 / 熟练度（LLM）。
+// D5 评分器：两项比率（基线对比）+ 相同的调用重复发、工具调用出错（规则）+ 工作过程是否顺畅（LLM）；子任务重复派发见 review.ts。
 // 非 proxy 的 session 缺的信号标"不适用"——不瞎评，也不因此整维放弃。
 
 import { Scorer, okResult, notApplicable, ev, round2, type ScorerContext } from '../core/scorer';
@@ -14,7 +14,7 @@ import type { SubItemResult } from '../core/types';
 import { BaselineCompareScorer } from '../core/baseline-compare';
 import { BandJudgeScorer } from '../core/judge';
 import { BASELINE_MEASURES } from '../core/baseline/measures';
-import { consecutiveRuns, parseDispatches, redispatchClusters, isEnvFailure, isFailed } from '../core/loop-detect';
+import { consecutiveRuns, isEnvFailure, isFailed } from '../core/loop-detect';
 
 const NO_WIRE = '缺少 wire 逐轮报文（非 proxy 捕获），无法评判';
 
@@ -40,7 +40,6 @@ export function d5Scorers(): Scorer[] {
         unit: 'ratio',
       },
     ),
-    new RedispatchScorer(),
     new RepeatScorer(),
     new ToolErrorsScorer(),
     new BandJudgeScorer(
@@ -50,49 +49,6 @@ export function d5Scorers(): Scorer[] {
       },
     ),
   ];
-}
-
-// ── D5.redispatch subagent 重派（60% 大头）：同任务重派 = 非常大的冗余。
-// 同类型 + 同任务（description 编号标识交集聚簇）派发 ≥2 记 簇长−1（首个免费，
-// 不要求连续——重派天然隔着别的活，重派一次就是完整一轮"验收-修复"）。
-// 一次重派背后是十几 turn、M 级 token 的完整子会话，记 50 次调用当量：
-// rate = 重派×50 ÷ 总调用，×10 线性扣——一次就显著、五次见底；环境类重试豁免。
-
-const SUBAGENT_EQUIVALENT = 50;
-
-class RedispatchScorer extends Scorer {
-  readonly id = 'D5.redispatch';
-  readonly needs = ['toolCalls'] as const;
-
-  async run(ctx: ScorerContext): Promise<SubItemResult> {
-    const calls = ctx.input.toolCalls;
-    if (calls.length === 0) return notApplicable(ctx.def, '无工具调用，无法评判');
-    const dispatches = parseDispatches(calls);
-    if (dispatches.length === 0) return notApplicable(ctx.def, '没有 subagent 派发，无法评判');
-
-    let repeats = 0;
-    let exempted = 0;
-    const evidence: SubItemResult['evidence'] = [];
-    for (const cluster of redispatchClusters(dispatches)) {
-      for (let i = 1; i < cluster.dispatches.length; i++) {
-        if (isEnvFailure(cluster.dispatches[i - 1].call)) { exempted++; continue; }
-        repeats++;
-      }
-      evidence.push(ev(cluster.dispatches[1].call.turnIndex,
-        `${cluster.name} ×${cluster.dispatches.length}：${cluster.dispatches.map(d => d.desc.slice(0, 20)).join(' / ')}`.slice(0, 140)));
-    }
-
-    const rate = (repeats * SUBAGENT_EQUIVALENT) / calls.length;
-    const score = round2(Math.max(0, 1 - rate * 10));
-    return okResult(ctx.def, {
-      value: repeats,
-      unit: 'redispatches',
-      score,
-      formula: `重派 ${repeats} 次 ×${SUBAGENT_EQUIVALENT} 当量 ÷ 总调用 ${calls.length} = ${round2(rate)} ×10 线性扣 → ${score}${exempted > 0 ? `（环境类重试豁免 ${exempted} 次不计）` : ''}`,
-      evidence: evidence.slice(0, 8),
-      note: repeats > 0 ? `重派一次记 ${SUBAGENT_EQUIVALENT} 当量：一次重派背后是十几 turn、M 级 token 的完整子会话` : undefined,
-    });
-  }
 }
 
 // ── D5.repeat 原样重复（15%）：工具/调用层的低层重复，单价低轻罚。
@@ -114,7 +70,7 @@ class RepeatScorer extends Scorer {
       const failed = run.calls.filter(isFailed);
       if (failed.length > 0 && failed.every(isEnvFailure)) { exempted += run.length - 1; continue; }
       repeats += run.length - 1;
-      if (evidence.length < 4) evidence.push(ev(run.calls[1].turnIndex, `${run.calls[0].toolName} 原样连发 ×${run.length}`));
+      if (evidence.length < 4) evidence.push(ev(run.calls[1].turnIndex, `${run.calls[0].toolName} 相同的调用连续发了 ${run.length} 次`));
     }
 
     const rate = repeats / calls.length;
@@ -123,7 +79,7 @@ class RepeatScorer extends Scorer {
       value: repeats,
       unit: 'repeats',
       score,
-      formula: `原样连发 ${repeats} 次 ÷ 总调用 ${calls.length} = ${round2(rate)} ×10 线性扣 → ${score}${exempted > 0 ? `（环境类重试豁免 ${exempted} 次不计）` : ''}`,
+      formula: `完全相同的调用连续发出 ${repeats} 次，占全部 ${calls.length} 次调用的 ${Math.round(rate * 1000) / 10}% → 得分 ${Math.round(score * 100)} 分${exempted > 0 ? `（环境原因导致的重试 ${exempted} 次不计）` : ''}`,
       evidence,
     });
   }
@@ -159,8 +115,8 @@ class ToolErrorsScorer extends Scorer {
       value: `${avoidable.length}/${calls.length}`,
       unit: 'errors',
       score,
-      formula: `可避免错误 ${avoidable.length} / 总调用 ${calls.length} = ${round2(ratio)} ×10 线性扣 → ${score}（环境类豁免 ${env}、原样重发归 D5.repeat 不重计 ${refireExempt}）`,
-      evidence: avoidable.slice(0, 8).map(tc => ev(tc.turnIndex, `${tc.toolName}：${(tc.errorMessage ?? tc.errorType ?? '').slice(0, 60)}`)),
+      formula: `因为路径、参数写错等原因失败的调用 ${avoidable.length} 次，占全部 ${calls.length} 次调用的 ${Math.round(ratio * 1000) / 10}% → 得分 ${Math.round(score * 100)} 分（环境原因造成的失败 ${env} 次、相同调用重复发送 ${refireExempt} 次不计）`,
+      evidence: avoidable.slice(0, 8).map(tc => ev(tc.turnIndex, `调用 ${tc.toolName} 失败：${(tc.errorMessage ?? tc.errorType ?? '原因未知').slice(0, 60)}`)),
     });
   }
 }
@@ -206,12 +162,12 @@ class UnusedInjectionScorer extends Scorer {
     return okResult(ctx.def, {
       value: ratio,
       unit: 'ratio',
-      formula: `${this.label} ${declared.length} 个${exclNote}、未用 ${unusedItems.length} 个（${unused}/${total} tok，${Math.round(ratio * 100)}%）——只统计不扣分`,
+      formula: `提供了 ${declared.length} 个${exclNote}，其中 ${unusedItems.length} 个一次都没用上（约占 ${Math.round(ratio * 100)}%）。只统计，不扣分`,
       evidence: [
         ...shown.map(t => ev(null, `未用：${t.name}`)),
         ...(rest > 0 ? [ev(null, `…还有 ${rest} 个未列出`)] : []),
       ],
-      note: `${this.label}每会话全量注入，单会话没用不代表浪费（任务不需要而已）`,
+      note: '这些内容每次对话都会带上，某一次对话没用上不代表浪费',
     });
   }
 }

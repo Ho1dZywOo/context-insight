@@ -47,7 +47,7 @@ export function MateProgressText({ p, perDimMs = 70_000 }: { p: { done: number; 
   const pct = Math.min(99, Math.round(((p.done + frac) / p.total) * 100));
   const remainMin = Math.max(1, Math.ceil(((p.total - p.done - frac) * perDimMs) / 60_000));
   return (
-    <span className="tabular-nums text-muted-foreground" title={`维度完成 ${p.done}/${p.total}；当前段按实测均值 ~${Math.round(perDimMs / 1000)}s/维 估算插值——完成事件落地即对齐，估算只补"正在跑的那一维"的爬升`}>
+    <span className="tabular-nums text-muted-foreground" title={`已完成 ${p.done}/${p.total} 个维度；剩余时间按前面几个维度的平均用时估算`}>
       {pct}% · 预计还需 ~{remainMin}m
     </span>
   );
@@ -61,7 +61,7 @@ export function ReviewProgressCard({ run, perDimMs }: { run: ReviewRun; perDimMs
     return (
       <div data-score-reviewing="mate" className={BANNER}>
         <LoaderIcon className="size-4 shrink-0 animate-spin text-primary" />
-        <span className="text-[13px] font-medium">Mate Agent 评审运行中</span>
+        <span className="text-[13px] font-medium">本机 Agent 评审进行中</span>
         {run.total > 0 && <MateProgressText p={run} perDimMs={perDimMs} />}
         {run.current && <span className="min-w-0 truncate text-[13px] text-muted-foreground">· {run.current}</span>}
         {run.tool && <span className="text-[13px] text-muted-foreground">{run.tool}</span>}
@@ -72,7 +72,7 @@ export function ReviewProgressCard({ run, perDimMs }: { run: ReviewRun; perDimMs
   return (
     <div data-score-reviewing="llm" className={`${BANNER} flex-wrap`}>
       <LoaderIcon className="size-4 shrink-0 animate-spin text-primary" />
-      <span className="text-[13px] font-medium">LLM 评审进行中</span>
+      <span className="text-[13px] font-medium">模型评审进行中</span>
       <span className="text-[13px] tabular-nums text-muted-foreground">
         {run.total > 0 ? `${run.done}/${run.total}` : '准备中'}
       </span>
