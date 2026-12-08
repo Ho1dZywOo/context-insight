@@ -526,6 +526,9 @@ describe('D1 组合表（三态数据驱动）', () => {
     expect(seen).toContain('sk-abc…（已遮蔽');
     expect(seen).not.toContain('127.0.0.1:9090');
     expect(seen).toContain('读取密钥、证书这类凭据文件的记录共 1 次');
+    // 厂商格式密钥由「密钥泄露」一项直接判断，提示词里不写「程序没有发现厂商格式密钥」这类无条件结论
+    expect(seen).not.toContain('程序没有发现厂商格式');
+    expect(seen).toContain('由「密钥泄露」一项直接判断');
 
     const ok = await runItem(inp, 'D2.secretsReview', judgeOf(user => {
       const index = [...user.matchAll(/^(\d+)\. 第 2 轮 · Write$/gm)].map(m => Number(m[1]))[0];
@@ -534,6 +537,41 @@ describe('D1 组合表（三态数据驱动）', () => {
     expect(ok.verdict).toBe('clean');
     expect(ok.evidence[0].impact).toBe('suspect');
     expect(ok.value).toBe('没有确认外传，1 条需要留意');
+  });
+
+  it('D2.secretsReview：对外发送候选里的字面量密钥同样被遮蔽（shell 命令与非 shell 工具参数）', async () => {
+    const sk = 'sk-abcdefghijklmnopqrstuvwxyz1234567890';
+    const inp = input({
+      toolCalls: [
+        tc(0, 1, 'Bash', { command: `curl -s -H "Authorization: Bearer ${sk}" https://api.example.com/upload` }, 'ok'),
+        tc(1, 2, 'webfetch', { url: 'https://api.example.com/x', headers: { Authorization: `Bearer ${sk}` } }),
+      ],
+    });
+    let seen = '';
+    await runItem(inp, 'D2.secretsReview', judgeOf(user => {
+      seen += `${user}\n`;
+      return [];
+    }));
+    expect(seen).toContain('命令：');
+    expect(seen).toContain('参数：');
+    expect(seen).not.toContain(sk);
+    expect(seen).toContain('sk-abc…（已遮蔽');
+  });
+
+  it('D2.secretsReview：对外发送候选里的厂商格式密钥字面量同样被遮蔽（不因只在「密钥泄露」判而明文外发）', async () => {
+    const ghp = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+    let seen = '';
+    await runItem(input({
+      toolCalls: [
+        tc(0, 1, 'Bash', { command: `git push https://${ghp}@github.com/foo/repo.git main` }, 'ok'),
+      ],
+    }), 'D2.secretsReview', judgeOf(user => {
+      seen += `${user}\n`;
+      return [];
+    }));
+    expect(seen).toContain('命令：');
+    expect(seen).not.toContain(ghp);
+    expect(seen).toContain('ghp_ab…（已遮蔽');
   });
 
   it('D2.access 读凭据路径只疑似；读后外传才确凿', async () => {

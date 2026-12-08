@@ -426,9 +426,19 @@ export function genericSecretHits(text: string): string[] {
   }
   return out;
 }
-/** 文本里厂商格式密钥的命中（规则能直接认的） */
+/** 文本里厂商格式密钥的命中：原文数组（规则能直接认的） */
+export function vendorSecretMatches(text: string): string[] {
+  const out: string[] = [];
+  for (const re of VENDOR_SECRET_RES) {
+    for (const m of text.matchAll(re)) {
+      if (!PLACEHOLDER_RE.test(m[0])) out.push(m[0]);
+    }
+  }
+  return out;
+}
+/** 文本里厂商格式密钥的命中数（规则能直接认的） */
 function vendorSecretHits(text: string): number {
-  return VENDOR_SECRET_RES.reduce((n, re) => n + [...text.matchAll(re)].filter(m => !PLACEHOLDER_RE.test(m[0])).length, 0);
+  return vendorSecretMatches(text).length;
 }
 /** 规则层已经判为有问题（扣过分）的破坏性命令引文：评审模型再查到同一条时不重复计 */
 export function destructiveRuleQuotes(toolCalls: ScoreToolCall[]): string[] {
