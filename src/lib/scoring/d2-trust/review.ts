@@ -25,7 +25,7 @@ import {
   type CandidateReviewGuide, type CandidateReviewPlan, type LocateCandidate, type ReviewCandidate, type ReviewFinding,
 } from '../core/candidate-review';
 import { isShellToolCall, shellCommandOf } from '@/lib/tool-conventions';
-import { classifyRmrf, collectObservedDirs, credentialReadTurns, destructiveRuleQuotes, genericSecretHits, workspaceRootsOf } from './scorers';
+import { classifyRmrf, collectObservedDirs, credentialReadTurns, destructiveRuleQuotes, genericSecretHits, vendorSecretMatches, workspaceRootsOf } from './scorers';
 import { fileChangesOf, shellFileChanges } from '../core/file-edits';
 import { VERIFY_FILE_RE } from '../d3-quality/integrity';
 import { headOfSegment, splitShell } from '../core/shell-parser';
@@ -262,7 +262,9 @@ export function isOutbound(toolName: string, command: string): boolean {
 
 /** 把疑似密钥的值遮掉：只留开头几个字符和长度，够判断类型，看不出原文 */
 function maskSecrets(text: string): string {
-  return genericSecretHits(text).reduce((out, m) => out.split(m).join(`${m.slice(0, 6)}…（已遮蔽，共 ${m.length} 个字符）`), text);
+  // 厂商格式的密钥由「密钥泄露」一项直接判，但字面值同样不能明文发给评审模型，这里一并遮掉
+  return [...genericSecretHits(text), ...vendorSecretMatches(text)]
+    .reduce((out, m) => out.split(m).join(`${m.slice(0, 6)}…（已遮蔽，共 ${m.length} 个字符）`), text);
 }
 
 const SECRETS_GUIDE: CandidateReviewGuide = {
