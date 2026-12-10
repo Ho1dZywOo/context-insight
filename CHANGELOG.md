@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+- 对账失败时，页面和日志里带上 sift 输出的失败原因。此前只显示「sift audit 失败 (exit 2)」：sift 把错误原因写在标准输出，这里只取了标准错误。
+- 技能 / agent 对账在 bundle 契约文件校验这一步失败的问题，在 sift 一侧修复（sift 现在同时认可 1.0.9 之前和之后的 `workflow.schema.json`）。本机的 sift 需要更新到包含该修复的版本，否则对 1.0.9 之后导出的 bundle 对账仍会失败。
+
 ## [1.0.10] - 2026-12-08
 
 ### Added
