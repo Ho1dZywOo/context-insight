@@ -17,7 +17,7 @@ import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { importSession } from '@/lib/ingest/data-service';
 import { exportSessionToClaudeJsonl } from '@/lib/lake/export';
-import { toolCallErrorKind, toolCallOutcomeView } from '@/lib/tool-call-errors';
+import { TOOL_CALL_ERROR_QUERY_OR, toolCallErrorKind, toolCallOutcomeView } from '@/lib/tool-call-errors';
 import { resolveToolOutcome } from '@/lib/ingest/tool-outcome/resolve';
 import { blameOfErrorType } from '@/lib/ingest/tool-outcome/types';
 import { collectScopeTurns } from '@/lib/observe/collectors/turns';
@@ -144,6 +144,22 @@ describe('工具调用成败解析：读取与汇总', () => {
     }
   });
 
+  it('查询条件能取回按旧规则导入的失败与疑似调用：这些行没有记录类别，只能从输出内容看出', async () => {
+    const s = await prisma.session.findFirst({ where: { taskId: SID } });
+    const rows = await prisma.toolCall.findMany({ where: { turn: { sessionId: s!.id } } });
+    const marked = rows.filter(r => r.errorType != null);
+    await prisma.toolCall.updateMany({ where: { id: { in: marked.map(r => r.id) } }, data: { errorType: null } });
+    try {
+      const hit = new Set((await prisma.toolCall.findMany({ where: { turn: { sessionId: s!.id }, OR: TOOL_CALL_ERROR_QUERY_OR }, select: { toolCallId: true } })).map(r => r.toolCallId));
+      for (const c of CASES) {
+        if (!['failed', 'interrupted', 'suspected'].includes(c.expect.kind ?? '')) continue;
+        expect(hit.has(c.id), c.id).toBe(true);
+      }
+    } finally {
+      for (const r of marked) await prisma.toolCall.update({ where: { id: r.id }, data: { errorType: r.errorType } });
+    }
+  });
+
   it('轮次列表的错误摘要：失败与被中断分开计数，疑似失败不进摘要', async () => {
     const result = await collectScopeTurns(prisma, await scopeOf(SID), { page: 1, pageSize: 10, includeErrorDigest: true });
     const withTools = result.items.filter(i => i.errorDigest != null);
@@ -255,6 +271,17 @@ describe('工具调用成败解析：各来源形态', () => {
     expect(run('Subagent failed (task_id: ses_1): You\'ve reached your 5-hour usage limit.')).toMatchObject({ status: 'failed', errorType: 'server_error' });
     expect(run('Subagent failed (task_id: ses_1): Unauthorized: Access Token invalid or expired.')).toMatchObject({ status: 'failed', errorType: 'permission' });
     expect(run('Subagent failed (task_id: ses_1): <400> InternalError.Algo.InvalidParameter: Range of input length should be [1, 983616]')).toMatchObject({ status: 'failed', errorType: 'bad_args' });
+  });
+
+  it('回显的退出码：前缀和数字之间要有等号、冒号或空格', () => {
+    const run = (command: string, resultJson: string) => resolveToolOutcome({ toolName: 'bash', argsJson: JSON.stringify({ command }), resultJson });
+    expect(run('cd /tmp/opencode/app && bash build.sh > build.log 2>&1; echo "RC $?"; tail -3 build.log', 'make: *** [Makefile:91: all] Error 2\nRC 2'))
+      .toMatchObject({ status: 'failed', errorType: 'exec_failed', evidence: 'make: *** [Makefile:91: all] Error 2' });
+    // 只有退出码这一种迹象时，证据就是这一行
+    expect(run('bash build.sh > build.log 2>&1; echo "RC $?"; tail -3 build.log', 'build ok\nRC 2'))
+      .toMatchObject({ status: 'failed', errorType: 'exec_failed', evidence: 'RC 2' });
+    // RC40 是输出里的标识名
+    expect(run('cd /tmp/opencode/app && python3 -c "import op_info; print(op_info.dump())"', "1 RC40 {'dtype': 'DT_FLOAT16', 'max_shape': [2, 2, 3]}")).toBeNull();
   });
 
   it('shell 打不开命令里写的路径时，按这条报错定类别；结尾的退出码不挡住前面的异常', () => {

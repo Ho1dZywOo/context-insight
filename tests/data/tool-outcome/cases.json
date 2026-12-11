@@ -673,5 +673,65 @@
         "kind": null,
         "view": "ok"
       }
+    },
+  {
+    "id": "tu_pytest_error",
+    "tool": "bash",
+    "input": {
+      "command": "cd /tmp/opencode/app && python3 -m pytest tests/ut -q 2>&1 | tail -4"
+    },
+    "result": "====================== ERROR tests/ut/ops/test_fused_moe.py =======================\n!!!!!!! Interrupted: 1 error during collection !!!!!!!\n14 warnings, 1 error in 0.12s",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "suspected",
+      "kind": "suspected",
+      "view": "suspected"
     }
+  },
+  {
+    "id": "tu_permission_denied_use",
+    "tool": "Read",
+    "input": {
+      "file_path": "/repo/src/a.py"
+    },
+    "result": "Permission to use Read has been denied. IMPORTANT: You *may* attempt to accomplish this action using other tools that might naturally be used to accomplish this goal. If you believe this capability is essential to complete the user's request, STOP and explain to the user what you were trying to do and why you need this permission.",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "permission",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_user_aborted_command",
+    "tool": "bash",
+    "input": {
+      "command": "python train.py"
+    },
+    "result": "The user aborted the command.",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "interrupted",
+      "kind": "interrupted",
+      "view": "interrupted"
+    }
+  },
+  {
+    "id": "tu_pytest_summary",
+    "tool": "bash",
+    "input": {
+      "command": "cd /tmp/opencode/app && python3 -m pytest tests/ut -q 2>&1 | tail -6"
+    },
+    "result": "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ============================\nrestored",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "suspected",
+      "kind": "suspected",
+      "view": "suspected"
+    }
+  }
 ]

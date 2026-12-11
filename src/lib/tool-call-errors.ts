@@ -13,7 +13,8 @@
 import { codexExecFailureEvidenceOf } from '@/lib/tool-conventions';
 import { CLEARED_RESULT_PREFIX, isUnfinishedState } from '@/lib/ingest/tool-outcome/resolve';
 import { exitHeadCodeOf, terminalErrorReasonOf } from '@/lib/ingest/tool-outcome/evidence';
-import { TOOL_OUTCOME_QUERY_OR } from '@/lib/ingest/tool-outcome/harness-markers';
+import { TOOL_OUTCOME_QUERY_OR, type ToolCallErrorQueryItem } from '@/lib/ingest/tool-outcome/harness-markers';
+import { SHELL_SIGNAL_QUERY_TERMS } from '@/lib/ingest/tool-outcome/shell-signals';
 import { isFailureState, outcomeOfStoredCall } from '@/lib/ingest/tool-outcome/resolve';
 
 export type { ToolCallErrorType } from '@/lib/ingest/tool-outcome/types';
@@ -75,16 +76,17 @@ export interface TurnErrorDigest extends ErrorSummary {
 type ToolCallErrorQueryOrItem =
   | { state: { in: string[] } }
   | { errorType: { not: null } }
-  | { resultJson: { contains: string } }
-  | { resultJson: { startsWith: string } };
+  | ToolCallErrorQueryItem;
 
 export const TOOL_CALL_ERROR_QUERY_OR: ToolCallErrorQueryOrItem[] = [
   { state: { in: ['error', 'failed'] } },
   { errorType: { not: null } },
   { resultJson: { contains: '<tool_use_error>' } },
   { resultJson: { startsWith: 'Exit code' } },
-  // 退出码写在结果结尾的形态；退出码为 0 的行取回后由 toolCallErrorKind 排除
-  { resultJson: { contains: '\nExited with code ' } },
+  // 命令超时、被用户中止的说明写在结果末尾的 <shell_metadata> 里，不在开头
+  { resultJson: { contains: '<shell_metadata>' } },
+  // 按旧规则导入的行没有记录类别，失败只能从输出内容看出：按内容特征取回，再由 toolCallErrorKind 判断
+  ...SHELL_SIGNAL_QUERY_TERMS.map(contains => ({ resultJson: { contains } })),
   { resultJson: { contains: 'exec_command failed:' } },
   { resultJson: { contains: 'failed to parse function arguments' } },
   ...TOOL_OUTCOME_QUERY_OR,

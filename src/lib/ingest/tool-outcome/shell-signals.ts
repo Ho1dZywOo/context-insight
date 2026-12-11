@@ -101,8 +101,33 @@ const SIGNAL_RES: Record<ShellSignalId, readonly RegExp[]> = {
   exit_status: [],
 };
 
+/** 上面各组规则在输出里留下的文字特征，每条规则至少对应其中一条。
+ *  读取时先用它从库里筛出可能失败的调用（tool-call-errors.ts 的查询条件），再逐条按规则判断。
+ *  只会多取、不会漏取：匹配不区分大小写；这里只是粗筛，结论以规则为准。
+ *  能合并的写法合成一条（error 覆盖 CMake Error、error:、1 error generated；failed 覆盖 build kernel FAILED），
+ *  条数越少扫得越快。数据库按顺序判断、命中一条就不再看后面的，所以命中多的写在前面。 */
+export const SHELL_SIGNAL_QUERY_TERMS: readonly string[] = [
+  // 测试未通过：failed、FAILED、FAILURES；pytest 的 1 error during collection、1 error in 0.12s
+  'failed', 'failure', 'test summary info',
+  // 退出码不为 0：EXIT=1、exit 1、rc=1、RC 1、STATUS=1、CODE=1
+  'exit', 'rc=', 'rc ', 'ret=', 'ret ', 'status', 'code=', 'code:',
+  // 编译报错：CMake Error、error:、1 error generated、clang frontend command failed
+  'error',
+  // 异常
+  'Traceback (most recent call last)',
+  // 进程异常结束（Bus error 已含在 error 里）
+  'Killed', 'Segmentation fault', 'Aborted', 'core dumped',
+  // 命令报错
+  'No such file', 'Permission denied', ': line ', '-c: ', '_python: ', 'command not found',
+  ': cannot', ": can't", ': not found',
+  // 编译报错里不带 error 的几种：make、链接器、ninja
+  ': *** [', 'undefined reference to', 'ninja: build stopped', 'compilation ',
+];
+
 // 命令自己把上一步的退出码打出来：echo "BUILD_EXIT=$?"、echo "rc=${PIPESTATUS[0]}"、RC 1
-const EXIT_ECHO_RE = /^\s*\**[A-Za-z_][\w]*(?:exit|rc|ret|status|code)\**\s*[=:]\s*\**([1-9]\d*)\b|^\s*\**(?:exit|rc|ret)\**\s*[=:]?\s*\**([1-9]\d*)\b/i;
+// 命令自己回显的退出码：BUILD_EXIT=2、rc=1、RC 1、exit: 1。
+// 前缀和数字之间要有等号、冒号或空格：RC40 是输出里的标识名，不是退出码
+const EXIT_ECHO_RE = /^\s*\**[A-Za-z_][\w]*(?:exit|rc|ret|status|code)\**\s*[=:]\s*\**([1-9]\d*)\b|^\s*\**(?:exit|rc|ret)\**\s*(?:[=:]|(?=\s))\s*\**([1-9]\d*)\b/i;
 
 // 只是读取内容、不执行程序的命令。这类命令的输出是文件里的内容，
 // 里面出现的异常、编译错误、测试结论说的是别的事，不算这次命令报错。
