@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { envelopeFields } from '../shared/envelope';
+import { isFailureState } from '../tool-call-errors';
 
 interface ExportTurn {
   id: string;
@@ -160,7 +161,9 @@ function turnGroupToLines(turns: ExportTurn[], toolCallsByTurn: Map<string, Expo
               type: 'tool_result',
               tool_use_id: tc.toolCallId,
               content: toolResultText(tc),
-              is_error: tc.state !== 'ok',
+              // is_error 只表示来源记录的失败。根据结果内容判断出的失败与疑似失败
+              // 不写在这里，它们随上面的声明（errorType / errorMessage）导出
+              is_error: isFailureState(tc.state),
             })),
           },
           timestamp: ts,
