@@ -44,7 +44,8 @@ export function terminalErrorReasonOf(output: string | null | undefined): string
 }
 
 /** 结果开头的退出码（`Exit code N`）。只在开头才算：正文里出现的 «Exit code» 多半是在
- *  引用别处的输出。N 为 0 是成功，返回 null。 */
+ *  引用别处的输出。没有匹配返回 null；N 为 0（成功）也返回 0 而非 null——旧数据重判
+ *  靠 `=== 0` 区分「开头写明成功」与「开头没有退出码」，结尾退出码函数对 0 返回 null。 */
 export function exitHeadCodeOf(resultJson: string): number | null {
   const m = resultJson.match(/^Exit code:?\s*(\d+)/);
   return m != null ? Number(m[1]) : null;

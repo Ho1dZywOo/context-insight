@@ -255,7 +255,7 @@ export async function collectScopeToolStats(prisma: PrismaClient, scope: Observe
     if (!cell) cell = memberRow[taskId] = { calls: 0, totalMs: 0, errors: 0, firstTurnId: null, turns: [], firstTs: Number.POSITIVE_INFINITY, turnMap: new Map() };
     cell.calls++;
     if (ms > 0) cell.totalMs += ms;
-    if (kind != null) cell.errors++;
+    if (kind != null && kind !== 'suspected') cell.errors++;
     const ts = turn.createdAt_ts?.getTime() ?? (turn.createdAt ? new Date(turn.createdAt).getTime() : 0);
     if (ts < cell.firstTs) {
       cell.firstTs = ts;
@@ -269,7 +269,7 @@ export async function collectScopeToolStats(prisma: PrismaClient, scope: Observe
     }
     turnCell.calls++;
     if (ms > 0) turnCell.totalMs += ms;
-    if (kind != null) turnCell.errors++;
+    if (kind != null && kind !== 'suspected') turnCell.errors++;
     if (ts < turnCell.firstTs) turnCell.firstTs = ts;
   }
 

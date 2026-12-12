@@ -180,9 +180,14 @@ describe('工具调用成败解析：读取与汇总', () => {
     const stats = await collectScopeToolStats(prisma, await scopeOf(SID));
     const bash = stats.tools.find(t => t.toolName === 'bash')!;
     const bashCases = CASES.filter(c => c.tool === 'bash');
+    const errCount = bashCases.filter(c => c.expect.kind === 'interrupted' || c.expect.kind === 'failed').length;
     expect(bash.calls).toBe(bashCases.length);
-    expect(bash.errors).toBe(bashCases.filter(c => c.expect.kind === 'interrupted' || c.expect.kind === 'failed').length);
+    expect(bash.errors).toBe(errCount);
     expect(bash.suspected).toBe(bashCases.filter(c => c.expect.kind === 'suspected').length);
+    // 矩阵格与逐轮行的 errors 与工具级同口径：疑似失败不计入（只在工具级单独计 suspected）
+    const cell = stats.matrix['bash'][SID];
+    expect(cell.errors).toBe(errCount);
+    expect(cell.turns.reduce((sum, t) => sum + t.errors, 0)).toBe(errCount);
   });
 });
 
