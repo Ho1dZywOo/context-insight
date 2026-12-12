@@ -19,6 +19,7 @@ import { isDshSessionLogName } from '../dsh-bridge/native';
 import type { SessionFileRef, SessionFileRole, SubagentRef } from './contract';
 import type { SessionListItem, RawInteraction, ToolCallInfo, TokenUsage, SubagentLinkageMaps } from '../../shared/types';
 import { normalizeToolResultPayload } from '../../tool-conventions';
+import { isFailureState } from '../tool-outcome/resolve';
 
 // Shared scan helpers (claude-format concepts, also reused by the proxy
 // extension layer claude-jsonl-full-context.ts).
@@ -1069,21 +1070,20 @@ export function buildAssistantInteraction(
             completedAt = startedAt + dec.durationMs;
           }
         }
+        // 导出时的声明：状态照取。类别和说明只在声明的是来源记录的失败时才采用
+        // （有的失败依据不在输出文本里，例如 codex 命令的退出码）；状态正常的
+        // 调用即使带着类别和说明也不采用，那是导出时从正文推断的结论，导入时
+        // 按正文和现行规则重新判断
+        const declaredState = typeof dec?.state === 'string' && dec.state !== ''
+          ? dec.state
+          : entry?.isError === true ? 'error' : tc.state;
+        const declaredFailure = isFailureState(declaredState) ? dec : undefined;
         allToolCalls.push({
           ...tc,
           resultJson: v == null ? null : (typeof v === 'string' ? v : JSON.stringify(v)),
-          // 声明信封的错误语义透传（导出件往返保真）：cc-db-turn toolCalls
-          // 声明携带洞见侧已解析的 state/errorType/errorMessage，此前被丢弃
-          // 只取时间戳——codex 会话重导入会把 exec_failed/sandbox_rejected
-          // 降解回 unknown。声明优先（与时间戳同原则），缺失时保持原生提取
-          // 的 state、语义交由核心管线兜底分类。
-          // 导出时的声明写明了当时记录的状态，以声明为准（声明覆盖了全部工具调用）；
-          // 没有声明时，结果行的 is_error 标志说明这次调用是否出错
-          state: typeof dec?.state === 'string' && dec.state !== ''
-            ? dec.state
-            : entry?.isError === true ? 'error' : tc.state,
-          errorType: dec?.errorType ?? null,
-          errorMessage: dec?.errorMessage ?? null,
+          state: declaredState,
+          errorType: declaredFailure?.errorType ?? null,
+          errorMessage: declaredFailure?.errorMessage ?? null,
           startedAt,
           completedAt,
         });

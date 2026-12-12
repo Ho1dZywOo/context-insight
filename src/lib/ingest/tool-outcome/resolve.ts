@@ -10,7 +10,9 @@
 // 工具调用成败的判断入口。导入和读取都调用这里，规则只有一份。
 //
 // 判断按可靠程度分三级，前一级有结论就不再看后一级：
-//   1. 来源明确给出了失败：协议里的标志（is_error）、数据库里的状态、导出时的声明。
+//   1. 来源明确给出了失败：协议里的标志（is_error）、数据库里的状态，或适配器
+//      解析来源时直接给出的类别。状态是失败时正文能说明种类就用正文，说明不了
+//      用来源给出的类别和说明。
 //   2. 工具框架写在结果里的固定用语，或结果开头的退出码。
 //   3. 输出里的报错迹象。报错出自这条命令里没有被兜底的命令时，记为失败；否则只记为疑似失败。
 //      这一级只对 shell 命令判断，规则见 shell-signals.ts。
@@ -99,32 +101,38 @@ export function resolveToolOutcome(input: ToolOutcomeInput): ToolCallOutcome | n
   const state = input.state ?? 'completed';
   if (isUnfinishedState(state)) return null;
 
-  // 第一级：适配器已经解析出类别的，直接采用
-  if (input.errorType != null) {
-    const evidence = input.errorMessage
-      ?? (input.resultJson != null ? extractErrorEvidence(input.resultJson) : null)
-      ?? state;
-    return { status: 'failed', basis: 'source', errorType: input.errorType as ToolCallErrorType, evidence };
-  }
-
   const text = input.resultJson;
   // 正文已被清除，或这次调用没有留下结果：不从正文里找依据
   const readable = text != null && text.trim() !== '' && !text.startsWith(CLEARED_RESULT_PREFIX);
   const hit = readable ? findTextHit(text!) : null;
 
-  // 第一级：来源说失败了。正文能说明种类就用正文，说明不了记为原因不明
+  // 第一级：来源说失败了（状态是失败的状态）。正文能说明种类就用正文；
+  // 说明不了用来源给出的类别（有的失败依据不在输出文本里，例如 codex 命令
+  // 的退出码）；都没有记为原因不明
   if (isFailureState(state)) {
     if (hit != null) return { status: 'failed', basis: 'source', errorType: hit.errorType, evidence: hit.evidence };
-    return {
-      status: 'failed',
-      basis: 'source',
-      errorType: 'unknown',
-      evidence: truncateEvidence((input.errorMessage ?? '').trim()) || state,
-    };
+    const declared = (input.errorMessage ?? '').trim();
+    if (input.errorType != null) {
+      return {
+        status: 'failed',
+        basis: 'source',
+        errorType: input.errorType as ToolCallErrorType,
+        evidence: truncateEvidence(declared) || state,
+      };
+    }
+    return { status: 'failed', basis: 'source', errorType: 'unknown', evidence: truncateEvidence(declared) || state };
   }
 
-  // 没有可读的正文：不下结论
   if (!readable) return null;
+
+  // 状态正常，但适配器在解析来源时已经确定了失败和类别（如 codex 传输外壳里
+  // 写明的失败）：直接采用，不再看正文
+  if (input.errorType != null) {
+    const evidence = input.errorMessage
+      ?? (text != null ? extractErrorEvidence(text) : null)
+      ?? state;
+    return { status: 'failed', basis: 'source', errorType: input.errorType as ToolCallErrorType, evidence };
+  }
 
   // 第二级：来源没有说明，正文里有框架的固定用语或退出码
   if (hit != null) {
@@ -154,26 +162,39 @@ export function isConfirmedFailure(outcome: ToolCallOutcome | null | undefined):
   return outcome?.status === 'failed';
 }
 
-/** 读取持久化的一行。行上记录了导入时的结论时直接采用；没有记录（按旧规则导入的行）时按原文重新判断。 */
-export function outcomeOfStoredCall(
-  row: { toolName?: string; argsJson?: string | null; resultJson?: string | null; state?: string | null; errorType?: string | null; errorMessage?: string | null },
-): ToolCallOutcome | null {
+type StoredCallRow = {
+  toolName?: string;
+  argsJson?: string | null;
+  resultJson?: string | null;
+  state?: string | null;
+  errorType?: string | null;
+  errorMessage?: string | null;
+};
+
+/** 按导入时的规则重新判断一次：不看行上记的、从正文推断出的结论，只用来源记下的
+ *  状态和原文。来源记下了失败时，行上的类别和说明是来源给出的，正文判断不出种类时用它。 */
+export function outcomeFromSourceText(row: StoredCallRow): ToolCallOutcome | null {
   if (isUnfinishedState(row.state)) return null;
-  const stored = row.errorType;
-  // 按旧规则导入的行：开头是 Exit code: 0 说明命令成功，行上按关键字记下的错误类别不成立，改按原文重新判断
-  if (!isFailureState(row.state) && row.resultJson != null && exitHeadCodeOf(row.resultJson) === 0) {
-    return resolveToolOutcome({ toolName: row.toolName ?? '', argsJson: row.argsJson, resultJson: row.resultJson, state: row.state });
-  }
-  if (stored === 'suspected') return { status: 'suspected', basis: 'output', errorType: 'suspected', evidence: row.errorMessage ?? '' };
-  if (stored != null) return { status: 'failed', basis: 'source', errorType: stored as ToolCallErrorType, evidence: row.errorMessage ?? '' };
-  if (isFailureState(row.state)) {
-    return { status: 'failed', basis: 'source', errorType: 'unknown', evidence: row.errorMessage ?? row.state ?? '' };
-  }
-  if (row.resultJson == null || row.resultJson === '') return null;
+  const declared = isFailureState(row.state);
   return resolveToolOutcome({
     toolName: row.toolName ?? '',
     argsJson: row.argsJson,
     resultJson: row.resultJson,
     state: row.state,
+    errorType: declared ? row.errorType : null,
+    errorMessage: declared ? row.errorMessage : null,
   });
+}
+
+/** 读取持久化的一行。行上记录了导入时的结论时直接采用；没有记录（按旧规则导入的行）时按原文重新判断。 */
+export function outcomeOfStoredCall(row: StoredCallRow): ToolCallOutcome | null {
+  if (isUnfinishedState(row.state)) return null;
+  const stored = row.errorType;
+  // 按旧规则导入的行：开头是 Exit code: 0 说明命令成功，行上按关键字记下的错误类别不成立，改按原文重新判断
+  if (!isFailureState(row.state) && row.resultJson != null && exitHeadCodeOf(row.resultJson) === 0) {
+    return outcomeFromSourceText(row);
+  }
+  if (stored === 'suspected') return { status: 'suspected', basis: 'output', errorType: 'suspected', evidence: row.errorMessage ?? '' };
+  if (stored != null) return { status: 'failed', basis: 'source', errorType: stored as ToolCallErrorType, evidence: row.errorMessage ?? '' };
+  return outcomeFromSourceText(row);
 }

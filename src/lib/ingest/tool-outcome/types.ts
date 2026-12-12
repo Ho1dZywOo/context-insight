@@ -28,7 +28,7 @@ export type ToolCallErrorType =
   | 'interrupted' | 'user_declined' | 'not_found' | 'suspected';
 
 /** 结论是怎么得出的：
- *  - source     数据来源明确给出了失败（协议里的标志、数据库里的状态、导出时的声明）
+ *  - source     数据来源明确给出了失败（协议里的标志、数据库里的状态）
  *  - harness    工具框架写在结果开头的固定用语
  *  - exit_code  结果开头的退出码
  *  - output     输出里的报错迹象（结合命令的写法，得出失败或疑似失败） */
