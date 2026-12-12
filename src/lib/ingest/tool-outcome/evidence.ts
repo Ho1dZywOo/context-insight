@@ -59,7 +59,7 @@ export function exitTailCodeOf(resultJson: string): number | null {
     const line = lines[i]!.trim();
     if (line === '') continue;
     const m = line.match(/^Exited with code (-?\d+)$/);
-    return m != null ? Number(m[1]) : null;
+    return m != null && Number(m[1]) !== 0 ? Number(m[1]) : null;
   }
   return null;
 }

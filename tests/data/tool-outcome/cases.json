@@ -615,6 +615,21 @@
       }
     },
     {
+      "id": "tu_exit_tail_zero",
+      "tool": "bash",
+      "input": {
+        "command": "cd /tmp/opencode/app && python3 check.py"
+      },
+      "result": "3 passed in 0.01s\n\nExited with code 0",
+      "isError": false,
+      "expect": {
+        "state": "completed",
+        "errorType": null,
+        "kind": null,
+        "view": "ok"
+      }
+    },
+    {
       "id": "tu_exit_echo",
       "tool": "bash",
       "input": {

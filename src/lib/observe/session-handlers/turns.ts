@@ -336,7 +336,7 @@ export async function GET(request: NextRequest) {
             ? toolCallErrorKind({ toolName: matchedTc?.toolName ?? '', argsJson: matchedTc?.argsJson, state: matchedTc?.state ?? 'completed', errorType: matchedTc?.errorType, errorMessage: matchedTc?.errorMessage, resultJson: matchedResult })
             : null
           // 疑似失败没有确认，技能事件不按失败记
-          const resultError = kind != null && kind !== 'suspected' != null
+          const resultError = kind != null && kind !== 'suspected'
           return {
             id: se.id,
             skillName: se.skillName,

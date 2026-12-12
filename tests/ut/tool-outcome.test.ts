@@ -333,6 +333,18 @@ describe('工具调用成败解析：各来源形态', () => {
     })).toBeNull();
   });
 
+  it('结尾的 Exited with code 0 是成功：退出码写在结尾时同样按 0 成功处理', () => {
+    expect(resolveToolOutcome({
+      toolName: 'Bash', argsJson: '{"command":"python3 check.py"}',
+      resultJson: '3 passed in 0.01s\n\nExited with code 0',
+    })).toBeNull();
+    // 结尾退出码非 0 仍算失败，不被上面的 0 兜底误伤
+    expect(resolveToolOutcome({
+      toolName: 'Bash', argsJson: '{"command":"python3 check.py"}',
+      resultJson: '3 passed in 0.01s\n\nExited with code 1',
+    })).toMatchObject({ status: 'failed', errorType: 'exec_failed' });
+  });
+
   it('责任归属：按类别给出，原因不明的失败看不出原因时不归给任何人', () => {
     expect(blameOfErrorType('exec_failed')).toBe('agent');
     expect(blameOfErrorType('timeout')).toBe('environment');
