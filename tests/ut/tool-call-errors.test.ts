@@ -65,6 +65,12 @@ describe('classifyToolCallError: 中性分类学（持久层兜底单点）', ()
   it('退出码优先于 server 标记：Exit code 502 是命令退出，不是网关错', () => {
     expect(classifyToolCallError('error', 'Process exited with code 502')).toBe('exec_failed');
   });
+
+  it('退出码优先于模糊 invalid/parse 关键词：开头非零退出码的理由带 invalid 仍是 exec_failed', () => {
+    expect(classifyToolCallError('error', 'Command failed: Exit code 1: OSError: [Errno 22] Invalid argument')).toBe('exec_failed');
+    expect(classifyToolCallError('error', 'Command failed: Exit code 2: cc1: invalid option --foo')).toBe('exec_failed');
+    expect(classifyToolCallError('error', 'Command failed: Exit code 2: parse error near token')).toBe('exec_failed');
+  });
 });
 
 describe('extractErrorEvidence: 跨框架失败证据提取', () => {

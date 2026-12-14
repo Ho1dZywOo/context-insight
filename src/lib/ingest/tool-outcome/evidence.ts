@@ -93,9 +93,9 @@ export function evidenceBucketOf(message: string): ToolCallErrorType | null {
   if (m.includes('timeout') || m.includes('timed out') || m.includes('deadline exceeded')) return 'timeout';
   if (m.includes('permission') || m.includes('denied') || m.includes('forbidden')
     || m.includes('unauthorized')) return 'permission';
-  if (m.includes('format') || m.includes('invalid') || m.includes('parse')) return 'format';
   const exitMatch = m.match(EXIT_EVIDENCE_RE);
   if (exitMatch != null && exitMatch[1] !== '0') return 'exec_failed';
+  if (m.includes('format') || m.includes('invalid') || m.includes('parse')) return 'format';
   if (m.includes('rate limit') || m.includes('internal error') || m.includes('overloaded')
     || m.includes('unavailable') || m.includes('econnrefused') || /\b5\d{2}\b/.test(m)) return 'server_error';
   return null;

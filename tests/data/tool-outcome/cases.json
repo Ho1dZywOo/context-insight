@@ -46,6 +46,21 @@
     }
   },
   {
+    "id": "tu_exit_code_invalid",
+    "tool": "Bash",
+    "input": {
+      "command": "python3 load.py"
+    },
+    "result": "Exit code 1\nOSError: [Errno 22] Invalid argument: 'a.dat'",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "exec_failed",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
     "id": "tu_exit_zero",
     "tool": "Bash",
     "input": {
