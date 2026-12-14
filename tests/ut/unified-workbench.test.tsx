@@ -271,7 +271,13 @@ describe('统一工作台：run 行混入单表（store → list-service → pag
     const expCost = rows.reduce((s, r) => s + r.totalCost, 0);
     const expTotalMs = rows.reduce((s, r) => s + sessionDurationMs(r.startTime, r.endTime, Number(r.totalLatencyMs)), 0);
 
-    const values = [...document.querySelectorAll('p.text-2xl')].map(el => el.textContent ?? '');
+    // Errors 一格比其余几格稍后补上（MetricCards 里单独放在 Suspense 中），等它出现再数
+    const readValues = (): string[] => [...document.querySelectorAll('p.text-2xl')].map(el => el.textContent ?? '');
+    let values = readValues();
+    for (let wait = 0; values.length < 5 && wait < 100; wait++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) });
+      values = readValues();
+    }
     expect(values.length).toBe(5); // Assets / Tokens / Cost / Total Duration / Errors
     const parseNum = (text: string): number => {
       const m = text.match(/([\d.]+)\s*([KM]?)/);
