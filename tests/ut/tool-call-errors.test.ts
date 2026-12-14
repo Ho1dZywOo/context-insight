@@ -66,6 +66,14 @@ describe('classifyToolCallError: 中性分类学（持久层兜底单点）', ()
     expect(classifyToolCallError('error', 'Process exited with code 502')).toBe('exec_failed');
   });
 
+  it('环境故障优先于退出码：命令带非零退出码但理由写明限流/服务不可用/5xx 时归 server_error', () => {
+    expect(classifyToolCallError('error', 'Command failed: Exit code 1: internal error')).toBe('server_error');
+    expect(classifyToolCallError('error', 'Command failed: Exit code 1: rate limit exceeded')).toBe('server_error');
+    expect(classifyToolCallError('error', 'Command failed: Exit code 1: 503 Service Unavailable')).toBe('server_error');
+    // 裸 5xx（无 unavailable 等词）也归 server_error；退出码本身是 5xx 时仍走 exec_failed（见上一测试）
+    expect(classifyToolCallError('error', 'Command failed: Exit code 1: HTTP 503')).toBe('server_error');
+  });
+
   it('退出码优先于模糊 invalid/parse 关键词：开头非零退出码的理由带 invalid 仍是 exec_failed', () => {
     expect(classifyToolCallError('error', 'Command failed: Exit code 1: OSError: [Errno 22] Invalid argument')).toBe('exec_failed');
     expect(classifyToolCallError('error', 'Command failed: Exit code 2: cc1: invalid option --foo')).toBe('exec_failed');

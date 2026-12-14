@@ -93,11 +93,13 @@ export function evidenceBucketOf(message: string): ToolCallErrorType | null {
   if (m.includes('timeout') || m.includes('timed out') || m.includes('deadline exceeded')) return 'timeout';
   if (m.includes('permission') || m.includes('denied') || m.includes('forbidden')
     || m.includes('unauthorized')) return 'permission';
+  // 环境故障在退出码之前定类：命令带非零退出码、理由却写明限流/服务不可用/5xx 时，
+  // 责任是环境而非 agent。5xx 不认退出码本身（「exit code 502」是命令退出，不是网关错）。
+  if (m.includes('rate limit') || m.includes('internal error') || m.includes('overloaded')
+    || m.includes('unavailable') || m.includes('econnrefused') || /(?<!(?:exit|with) code )\b5\d{2}\b/.test(m)) return 'server_error';
   const exitMatch = m.match(EXIT_EVIDENCE_RE);
   if (exitMatch != null && exitMatch[1] !== '0') return 'exec_failed';
   if (m.includes('format') || m.includes('invalid') || m.includes('parse')) return 'format';
-  if (m.includes('rate limit') || m.includes('internal error') || m.includes('overloaded')
-    || m.includes('unavailable') || m.includes('econnrefused') || /\b5\d{2}\b/.test(m)) return 'server_error';
   return null;
 }
 

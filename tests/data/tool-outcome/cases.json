@@ -61,6 +61,21 @@
     }
   },
   {
+    "id": "tu_exit_code_rate_limit",
+    "tool": "Bash",
+    "input": {
+      "command": "curl -sSL https://api.example.com/releases"
+    },
+    "result": "Exit code 1\ncurl: (429) rate limit exceeded",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "server_error",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
     "id": "tu_exit_zero",
     "tool": "Bash",
     "input": {
