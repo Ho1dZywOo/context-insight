@@ -13,7 +13,7 @@ import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import { Toaster } from "sonner";
 import { NoticeHudHost } from "@/components/NoticeHud";
-import { NavigationProgress } from "@/components/layout/navigation";
+import { PageTransition } from "@/components/layout/navigation";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -33,7 +33,7 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col">
         <Suspense>
-          <NavigationProgress />
+          <PageTransition />
         </Suspense>
         {children}
         <Toaster position="bottom-right" richColors closeButton />

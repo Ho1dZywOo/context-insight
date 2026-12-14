@@ -12,30 +12,10 @@
 // 保证顶栏回链/入口仍是文档流首匹配（IT 语义：Viewer / 本地洞察库 / Settings）。
 
 import type { ReactNode } from 'react'
-import { AppLink as Link } from '@/components/layout/navigation'
-import { LayersIcon, DatabaseIcon, SettingsIcon, type LucideIcon } from 'lucide-react'
+import { NavItem, PageStage, StageChrome } from '@/components/layout/navigation'
 import { BRAND_NAME } from '@/lib/branding'
 import { BrandMark } from '@/components/BrandMark'
 import { RecycleBin } from '@/components/RecycleBin'
-import { cn } from '@/lib/utils'
-
-function NavItem({ active, icon: Icon, label, href, badge }: { active?: boolean; icon: LucideIcon; label: string; href: string; badge?: number }) {
-  const className = cn(
-    'flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm transition-colors duration-200',
-    active
-      ? 'bg-emerald-500/[0.09] font-medium text-emerald-700 dark:text-emerald-300'
-      : 'text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground',
-  )
-  return (
-    <Link href={href} className={className}>
-      <Icon className="size-4 shrink-0" />
-      <span className="min-w-0 truncate">{label}</span>
-      {badge !== undefined && badge > 0 && (
-        <span className="ml-auto rounded-full bg-foreground/[0.06] px-1.5 py-px text-[10px] font-medium tabular-nums text-muted-foreground">{badge}</span>
-      )}
-    </Link>
-  )
-}
 
 function NavSection({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -70,8 +50,9 @@ export function AppShell({
             pointer-events-none 零交互成本；后续 chrome/面板均为半透明，光
             从层间透出形成深度） */}
         <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-0 h-72 bg-[radial-gradient(56%_100%_at_50%_0%,rgba(16,185,129,0.08),transparent_70%)]" />
-        <div className="relative z-10 shrink-0">{toolbar}</div>
-        <div className="relative z-10 min-h-0 flex-1 overflow-y-auto">{children}</div>
+        <StageChrome>{toolbar}</StageChrome>
+        {/* 内容滚动区：跳转时在这里退后、滑入，等得久时盖上目标页面的骨架 */}
+        <PageStage>{children}</PageStage>
         {statusBar}
       </div>
       <aside className="order-first hidden w-60 shrink-0 flex-col border-r border-border/40 bg-gradient-to-b from-card/60 via-card/40 to-card/30 backdrop-blur-2xl lg:flex">
@@ -85,25 +66,14 @@ export function AppShell({
         <div className="flex min-h-0 flex-1 flex-col">
           <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
             <NavSection label="Workbench">
-              <NavItem active={active === 'assets'} icon={LayersIcon} label="资产库" href="/" badge={assetBadge} />
-              <NavItem active={active === 'lake'} icon={DatabaseIcon} label="数据仓" href="/?src=lake" />
+              <NavItem active={active === 'assets'} icon="assets" label="资产库" href="/" badge={assetBadge} />
+              <NavItem active={active === 'lake'} icon="lake" label="数据仓" href="/?src=lake" />
             </NavSection>
             <RecycleBin />
           </nav>
           {/* 底部账户位（IDE 惯例）：齿轮直达设置 */}
           <div className="flex h-11 shrink-0 items-center border-t border-border/40 px-3">
-            <a
-              href="/settings"
-              title="Settings"
-              className={cn(
-                'flex size-8 items-center justify-center rounded-lg transition-colors duration-200',
-                active === 'settings'
-                  ? 'bg-emerald-500/[0.09] text-emerald-700 dark:text-emerald-300'
-                  : 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
-              )}
-            >
-              <SettingsIcon className="size-4" />
-            </a>
+            <NavItem icon="settings" iconOnly label="Settings" href="/settings" active={active === 'settings'} />
           </div>
         </div>
       </aside>

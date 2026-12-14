@@ -8,7 +8,8 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 import { useState, useEffect, useMemo, Suspense } from "react"
-import { AppLink as Link } from "@/components/layout/navigation"
+import { AppLink as Link, usePageStage } from "@/components/layout/navigation"
+import { LoadState } from "@/components/ui/loading"
 import { useSearchParams } from "next/navigation"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -91,13 +92,14 @@ function Loading() {
         </div>
       </div>
       <div className="flex-1 min-h-0 px-4 py-6 overflow-y-auto">
-        <p className="text-muted-foreground">Loading...</p>
+        <LoadState />
       </div>
     </div>
   )
 }
 
 function ComparePageContent() {
+  const stage = usePageStage()
   const searchParams = useSearchParams()
   const sessionsParam = searchParams.get("sessions") ?? ""
   const idsParam = searchParams.get("ids") ?? ""
@@ -211,7 +213,7 @@ function ComparePageContent() {
           </div>
         </div>
         <div className="flex-1 min-h-0 px-4 py-6 overflow-y-auto">
-          <p className="text-muted-foreground">Loading...</p>
+          <LoadState />
         </div>
       </div>
     )
@@ -285,7 +287,7 @@ function ComparePageContent() {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div {...stage} className="nav-stage flex-1 min-h-0 overflow-y-auto">
         {activeTab === "overview" && (
           <div className="px-6 py-4 space-y-4">
             <CompareOverviewCards sessionA={sessionA} sessionB={sessionB} />
