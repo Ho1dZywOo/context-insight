@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, use } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { beginNavigation } from "@/components/layout/navigation";
 import { RunCanvas } from "@/components/run/RunCanvas";
 import { RunNodeDetail } from "@/components/run/RunNodeDetail";
 import { RunOverviewTab } from "@/components/run/RunOverviewTab";
@@ -200,8 +201,13 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
   // 条目栈空则离页——浏览器有来路回上页，直开深链（无来路）回工作台首页
   const handleBack = useCallback(() => {
     if (goBack()) return;
-    if (window.history.length > 1) router.back();
-    else router.push("/");
+    if (window.history.length > 1) {
+      beginNavigation("back");
+      router.back();
+    } else {
+      beginNavigation("/");
+      router.push("/");
+    }
   }, [goBack, router]);
 
   // —— 定位收口（locate）——
@@ -383,7 +389,10 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
           </span>
           <p className="text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" className="gap-1" onClick={() => router.back()}>
+            <Button variant="outline" size="sm" className="gap-1" onClick={() => {
+                beginNavigation("back");
+                router.back();
+              }}>
               <ArrowLeftIcon className="size-4" />
               返回
             </Button>

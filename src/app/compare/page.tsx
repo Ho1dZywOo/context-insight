@@ -8,7 +8,7 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 import { useState, useEffect, useMemo, Suspense } from "react"
-import Link from "next/link"
+import { AppLink as Link } from "@/components/layout/navigation"
 import { useSearchParams } from "next/navigation"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"

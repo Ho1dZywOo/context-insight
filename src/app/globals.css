@@ -738,3 +738,36 @@
   transform-origin: left center;
   animation: score-bar-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
+
+/* 站内跳转的顶部进度条：一条短条从左到右循环滑动。前 120 毫秒不显示——很快
+   就能到的页面不闪一下；系统开了「减少动态效果」时改成静止的一条 */
+@keyframes nav-progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+.nav-progress-bar {
+  animation:
+    nav-progress-show 0s linear 120ms backwards,
+    nav-progress-slide 1.1s ease-out infinite 120ms;
+}
+
+@keyframes nav-progress-show {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-progress-bar {
+    animation: nav-progress-show 0s linear 120ms backwards;
+    transform: translateX(80%);
+  }
+}

@@ -16,9 +16,10 @@
 // （quote 可能很长，轮次+标签已可定位回放）。
 
 import type { PrismaClient } from '@prisma/client';
+import { sharedState } from '@/lib/shared-state';
 import { collectRuleInputs, type RuleInputs } from '@/lib/scoring/core/assembler/collect';
 import { ruleScoresOf, type RuleScoreItem } from '@/lib/scoring/rules';
-import type { RuleFinding, SessionRef, SessionRuleScores } from './model';
+import type { RuleFinding, SessionInteraction, SessionRef, SessionRuleScores } from './model';
 
 /** 向人提问的工具（run 评分卡「人工介入」维度的提问计数口径） */
 const QUESTION_TOOLS = new Set(['question', 'ask_user', 'AskUserQuestion', 'ask-question']);
@@ -47,9 +48,32 @@ function toFindings(items: RuleScoreItem[]): RuleFinding[] {
     }));
 }
 
+/** 一条会话的规则分与行为统计的缓存条目 */
+interface ScoreEntry {
+  /** 计算时会话行的 updatedAt（毫秒时间戳） */
+  stamp: number | undefined;
+  scores: SessionRuleScores | null;
+  interaction: SessionInteraction | null;
+}
+
+// 规则分要把会话的全部轮次和工具调用读出来逐条判断，几万条的大会话要好几秒，
+// 而会话详情每次请求都会算。轮次和工具调用只在导入、刷新会话时变化，变化时
+// 会话行的 updatedAt 一定跟着更新，所以按会话行把结果留着，updatedAt 没变就直接用。
+// 结果只放在内存里，服务重启后清空；按 PrismaClient 实例分开（不跨库复用），
+// 放在进程级，所有路由共用（见 shared-state）。
+const scoreCaches = sharedState(
+  'session-rule-scores',
+  () => new WeakMap<PrismaClient, Map<string, ScoreEntry>>(),
+);
+
+/** 测试用：清空某个库的缓存 */
+export function resetSessionScoreCache(prisma: PrismaClient): void {
+  scoreCaches.delete(prisma);
+}
+
 /** 就地填充 lookup 里全部 SessionRef 的 ruleScores（无 turns/toolCalls 的行
- *  记 null，消费方按「规则层不可评」处理）。返回成员会话的规则层原料（按 rowId，
- *  规则层不可评的行不在里面）——run 卡的装配从这里取成员的工具调用与轮次，不另查库。 */
+ *  记 null，消费方按「规则层不可评」处理）。算过的会话按会话行的 updatedAt
+ *  缓存，没有变化的不重算。返回这次现算了规则层的成员会话的原料（按 rowId）。 */
 export async function attachSessionScores(
   lookup: Map<string, SessionRef>,
   prisma: PrismaClient,
@@ -58,29 +82,54 @@ export async function attachSessionScores(
   const rowIds = [...new Set(refs.map(r => r.rowId).filter(id => id.length > 0))];
   if (rowIds.length === 0) return new Map();
 
-  const inputs = await collectRuleInputs(prisma, rowIds);
+  let scoreCache = scoreCaches.get(prisma);
+  if (!scoreCache) {
+    scoreCache = new Map();
+    scoreCaches.set(prisma, scoreCache);
+  }
+
+  const stamps = await prisma.session.findMany({
+    where: { id: { in: rowIds } },
+    select: { id: true, updatedAt: true },
+  });
+  const stampOf = new Map(stamps.map(r => [r.id, r.updatedAt.getTime()]));
+
+  const pending: SessionRef[] = [];
   for (const ref of refs) {
-    const data = inputs.get(ref.rowId);
-    if (!data || (data.turns.length === 0 && data.toolCalls.length === 0)) {
-      ref.ruleScores = null;
-      ref.interaction = null;
-      continue;
+    const hit = scoreCache.get(ref.rowId);
+    if (hit && hit.stamp === stampOf.get(ref.rowId)) {
+      ref.ruleScores = hit.scores;
+      ref.interaction = hit.interaction;
+    } else {
+      pending.push(ref);
     }
-    const raw = await ruleScoresOf(data.turns, data.toolCalls);
-    const scores: SessionRuleScores = {
-      d2: raw.d2,
-      violations: raw.violations,
-      suspects: raw.suspects,
-      d4: raw.d4,
-      d5: raw.d5,
-      findings: toFindings(raw.items),
-    };
+  }
+  if (pending.length === 0) return new Map();
+
+  const inputs = await collectRuleInputs(prisma, [...new Set(pending.map(r => r.rowId))]);
+  for (const ref of pending) {
+    const data = inputs.get(ref.rowId);
+    let scores: SessionRuleScores | null = null;
+    let interaction: SessionInteraction | null = null;
+    if (data && (data.turns.length > 0 || data.toolCalls.length > 0)) {
+      const raw = await ruleScoresOf(data.turns, data.toolCalls);
+      scores = {
+        d2: raw.d2,
+        violations: raw.violations,
+        suspects: raw.suspects,
+        d4: raw.d4,
+        d5: raw.d5,
+        findings: toFindings(raw.items),
+      };
+      interaction = {
+        toolCalls: data.toolCalls.length,
+        userTurns: data.turns.filter(t => t.role === 'user' && !t.isSubagent).length,
+        questionCalls: data.toolCalls.filter(tc => QUESTION_TOOLS.has(tc.toolName)).length,
+      };
+    }
     ref.ruleScores = scores;
-    ref.interaction = {
-      toolCalls: data.toolCalls.length,
-      userTurns: data.turns.filter(t => t.role === 'user' && !t.isSubagent).length,
-      questionCalls: data.toolCalls.filter(tc => QUESTION_TOOLS.has(tc.toolName)).length,
-    };
+    ref.interaction = interaction;
+    scoreCache.set(ref.rowId, { stamp: stampOf.get(ref.rowId), scores, interaction });
   }
   return inputs;
 }

@@ -18,12 +18,11 @@
 // 明示）。
 
 import { useEffect, useRef, useState } from 'react'
-import Link from 'next/link'
+import { AppLink as Link } from '@/components/layout/navigation'
 import { BAY_NAME } from '@/lib/branding'
 import { frameworkDisplayName, isProxyVersion } from '@/lib/shared/session-format'
 import type { AssetItem, AssetKindFilter, RunAssetItem, SessionAssetItem } from '@/lib/collection/types'
 import { displayModel } from '@/lib/collection/model-display'
-import { useRouter } from 'next/navigation';
 import { AssetIcon, modelIconId, type AssetIconId } from '@/components/collection/AssetIcon';
 import { Button } from '@/components/ui/button';
 import {
@@ -33,6 +32,8 @@ import {
 import { toast } from 'sonner';
 import { notifyError } from '@/components/NoticeHud';
 import { notifyAssetsChanged, onAssetsChanged } from '@/lib/assets-events';
+import { beginNavigation } from '@/components/layout/navigation';
+import { useRouter } from 'next/navigation';
 import {
   Dialog,
   DialogContent,
@@ -943,7 +944,9 @@ export function AssetList({
               size="sm"
               className="rounded-full"
               onClick={() => {
-                router.push(`/compare?sessions=${encodeURIComponent(selectedSessions[0].taskId)},${encodeURIComponent(selectedSessions[1].taskId)}`)
+                const url = `/compare?sessions=${encodeURIComponent(selectedSessions[0].taskId)},${encodeURIComponent(selectedSessions[1].taskId)}`
+                beginNavigation(url)
+                router.push(url)
               }}
             >
               对比

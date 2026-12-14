@@ -12,7 +12,7 @@
 // 保证顶栏回链/入口仍是文档流首匹配（IT 语义：Viewer / 本地洞察库 / Settings）。
 
 import type { ReactNode } from 'react'
-import Link from 'next/link'
+import { AppLink as Link } from '@/components/layout/navigation'
 import { LayersIcon, DatabaseIcon, SettingsIcon, type LucideIcon } from 'lucide-react'
 import { BRAND_NAME } from '@/lib/branding'
 import { BrandMark } from '@/components/BrandMark'

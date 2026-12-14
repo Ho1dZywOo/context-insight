@@ -13,8 +13,10 @@
 
 import type { PrismaClient } from '@prisma/client';
 import { displayModel } from '@/lib/collection/model-display';
+import { sharedState } from '@/lib/shared-state';
 import { listRuns, readRun } from '@/lib/run/run-store';
-import { joinSessionRefs } from '@/lib/run/session-link';
+import { joinSessionRefs, sessionMemberIds } from '@/lib/run/session-link';
+import type { RunIndex } from '@/lib/run/reader';
 import type { SessionRef } from '@/lib/run/model';
 import { getActiveSplitMap } from '@/lib/active-time-map';
 import { sessionDurationMs } from '@/lib/session-duration';
@@ -96,30 +98,53 @@ function runItemOf(run: ReturnType<typeof listRuns>['runs'][number], memberStats
   };
 }
 
-export async function listRunItems(
-  opts?: { root?: string; prisma?: PrismaClient | null },
-): Promise<RunAssetList> {
-  const { runs, warnings } = listRuns(opts?.root);
-  // 无 prisma（如 assetSummary 只取 runCount）：跳过 join/聚合，memberStats 全 null
-  if (!opts?.prisma) {
-    return { items: runs.map(run => runItemOf(run, null)), warnings };
+/**
+ * run 成员统计的缓存（按 PrismaClient 实例分开）。成员的 tokens / 成本 / 活跃时间
+ * 要逐个 run 查成员会话的 turns 才能算出，首页一次渲染要用两遍（列表行、指标卡），
+ * 每次都重算要一两秒。成员会话只在导入、刷新时变化（会话行的 updatedAt 随之更新，
+ * 新导入的成员会多出一行），所以按「run 的各成员行及其 updatedAt」记一份，没有
+ * 变化就直接用。
+ */
+interface MemberStatsCacheEntry {
+  signature: string;
+  stats: RunMemberStats;
+}
+// 放在进程级，所有路由共用（见 shared-state）
+const memberStatsCache = sharedState(
+  'run-member-stats',
+  () => new WeakMap<PrismaClient, Map<string, MemberStatsCacheEntry>>(),
+);
+
+/** 一次查询取回这些 run 的全部成员行，给每个 run 拼一个签名：各成员行按编号
+ *  排序后的「行编号 + updatedAt」。成员行增减、成员被重新导入或刷新都会让签名变化。 */
+async function signaturesOf(prisma: PrismaClient, sidsByRun: Map<string, string[]>): Promise<Map<string, string>> {
+  const sids = [...new Set([...sidsByRun.values()].flat())];
+  // taskId → 各行的「行编号@updatedAt」
+  const marks = new Map<string, string[]>();
+  for (let i = 0; i < sids.length; i += 800) {
+    const rows = await prisma.session.findMany({
+      where: { taskId: { in: sids.slice(i, i + 800) } },
+      select: { taskId: true, id: true, updatedAt: true },
+    });
+    for (const r of rows) {
+      marks.set(r.taskId, [...(marks.get(r.taskId) ?? []), `${r.id}@${r.updatedAt.getTime()}`]);
+    }
   }
-  // 两段式：先逐 run join 成员会话（session-link，唯一触 DB 点），再对全部
-  // 成员行一次批量活跃拆分（getActiveSplitMap 单 turns 查询——与会话行
-  // enrichSessionItems 同款批量口径），最后纯函数聚合
-  const refsByRun = new Map<string, Map<string, SessionRef>>();
-  const allRefsByRow = new Map<string, SessionRef>();
-  for (const run of runs) {
-    const stored = readRun(run.runId, opts.root);
-    if (!stored) continue;
-    try {
-      const refs = await joinSessionRefs(stored.index, opts.prisma);
-      refsByRun.set(run.runId, refs);
-      for (const ref of refs.values()) allRefsByRow.set(ref.rowId, ref);
-    } catch { /* join 失败不阻断列表 */ }
+  const signatures = new Map<string, string>();
+  for (const [runId, runSids] of sidsByRun) {
+    signatures.set(runId, runSids.flatMap(sid => marks.get(sid) ?? []).sort().join('|'));
   }
+  return signatures;
+}
+
+/** 算一个 run 的成员统计：join 成员会话，取活跃时间，聚合 */
+async function computeMemberStats(
+  prisma: PrismaClient,
+  index: RunIndex,
+): Promise<RunMemberStats> {
+  const refs = await joinSessionRefs(index, prisma);
   const activeByRow = await getActiveSplitMap(
-    [...allRefsByRow.values()]
+    [...refs.values()]
       .filter(r => r.startTime != null)
       .map(r => ({
         id: r.rowId,
@@ -128,12 +153,51 @@ export async function listRunItems(
         version: r.version ?? null,
       })),
   );
-  const items = runs.map(run => {
-    const refs = refsByRun.get(run.runId);
-    return runItemOf(run, refs ? aggregateMemberStats(refs, activeByRow) : null);
-  });
+  return aggregateMemberStats(refs, activeByRow);
+}
+
+export async function listRunItems(
+  opts?: { root?: string; prisma?: PrismaClient | null },
+): Promise<RunAssetList> {
+  const { runs, warnings } = listRuns(opts?.root);
+  // 无 prisma（如 assetSummary 只取 runCount）：跳过 join/聚合，memberStats 全 null
+  if (!opts?.prisma) {
+    return { items: runs.map(run => runItemOf(run, null)), warnings };
+  }
+  const storedByRun = new Map<string, RunIndex>();
+  for (const run of runs) {
+    const stored = readRun(run.runId, opts.root);
+    if (stored) storedByRun.set(run.runId, stored.index);
+  }
+  let cache = memberStatsCache.get(opts.prisma);
+  if (!cache) {
+    cache = new Map();
+    memberStatsCache.set(opts.prisma, cache);
+  }
+
+  // 签名没变的 run 直接用缓存；其余的（包括取签名失败时的全部）重新算
+  const statsByRun = new Map<string, RunMemberStats>();
+  const stale = new Map<string, RunIndex>();
+  let signatures = new Map<string, string>();
+  try {
+    signatures = await signaturesOf(opts.prisma, new Map([...storedByRun].map(([runId, index]) => [runId, sessionMemberIds(index)])));
+  } catch { /* 取不到签名就全部重算 */ }
+  for (const [runId, index] of storedByRun) {
+    const hit = cache.get(runId);
+    if (hit && signatures.get(runId) === hit.signature) statsByRun.set(runId, hit.stats);
+    else stale.set(runId, index);
+  }
+  for (const [runId, index] of stale) {
+    try {
+      const stats = await computeMemberStats(opts.prisma, index);
+      cache.set(runId, { signature: signatures.get(runId) ?? '', stats });
+      statsByRun.set(runId, stats);
+    } catch { /* join 失败不阻断列表 */ }
+  }
+  const items = runs.map(run => runItemOf(run, statsByRun.get(run.runId) ?? null));
   return { items, warnings };
 }
+
 
 /** q 过滤（runId / name 子串，大小写不敏感）——统一列表搜索的 run 侧投影 */
 export function filterRunItems(items: RunAssetItem[], q: string): RunAssetItem[] {
