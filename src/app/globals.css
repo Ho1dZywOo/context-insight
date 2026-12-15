@@ -738,3 +738,101 @@
   transform-origin: left center;
   animation: score-bar-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
+
+/* ---------- 站内跳转时的页面过渡 ---------- */
+/* 每个页面的内容区带 nav-stage；跳转状态给它打上 data-nav-stage（见
+   src/components/layout/navigation/PageStage.tsx）：
+   - leaving：正在等新页面，当前内容变模糊、变淡、向后退一点（回退时向前退）；
+   - entering：新页面刚到，从要来的方向滑入、由模糊变清晰。
+   只动透明度、模糊和位移。系统开了「减少动态效果」时内容直接切换。 */
+
+.nav-stage {
+  transition:
+    opacity 360ms ease,
+    filter 360ms ease,
+    transform 440ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-nav-stage="leaving"] {
+  opacity: 0.5;
+  filter: blur(6px);
+  transform: translateX(-18px);
+}
+
+[data-nav-stage="leaving"][data-nav-direction="back"] {
+  transform: translateX(18px);
+}
+
+/* 工具栏：盖上骨架时退到完全看不见 */
+.nav-stage-out[data-nav-stage="leaving"] {
+  opacity: 0;
+}
+
+[data-nav-stage="entering"][data-nav-direction="forward"] {
+  animation: nav-enter-forward 440ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+[data-nav-stage="entering"][data-nav-direction="back"] {
+  animation: nav-enter-back 440ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes nav-enter-forward {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateX(36px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+@keyframes nav-enter-back {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateX(-36px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+/* 等得久时盖在当前内容上的目标页面骨架 */
+.nav-skeleton {
+  animation: nav-skeleton-in 260ms ease-out both;
+}
+
+@keyframes nav-skeleton-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 正在打开的站内链接：品牌色，不用变淡（变淡看起来像不能点） */
+[data-nav-pending] {
+  color: rgb(5, 150, 105);
+}
+
+.dark [data-nav-pending] {
+  color: rgb(110, 231, 183);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-stage,
+  [data-nav-stage],
+  .nav-skeleton {
+    transition: none;
+    animation: none;
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}

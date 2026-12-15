@@ -26,6 +26,7 @@
 // 让位顺序不可倒。
 
 import type { ReactNode } from "react";
+import { usePageStage } from "@/components/layout/navigation";
 import { BrandLockup } from "@/components/BrandLockup";
 import { RunTabBar, type RunTabBarProps } from "@/components/run/RunTabBar";
 import { RunBackButton } from "@/components/run/header/RunBackButton";
@@ -106,9 +107,11 @@ export function RunWorkbenchHeader({ back, nav, actions, actionsPending = false 
 /** 工作台外壳：页头 + 内容区（视口即应用——整窗不滚，面板各自滚动）。页面
  *  三态（加载 / 错误 / 就绪）同一外壳，差异只在传进来的页头与内容 */
 export function RunWorkbenchShell({ header, children }: { header: ReactNode; children: ReactNode }) {
+  // 内容区是跳转时退后、滑入的那一块（标记由跳转状态给出）
+  const stage = usePageStage()
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background">
-      <main className="flex min-h-0 flex-1 flex-col gap-3 px-6 py-4">
+      <main {...stage} className="nav-stage flex min-h-0 flex-1 flex-col gap-3 px-6 py-4">
         {header}
         {children}
       </main>

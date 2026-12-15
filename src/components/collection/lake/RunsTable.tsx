@@ -9,6 +9,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { beginNavigation } from '@/components/layout/navigation';
 import { formatDateTime, formatDuration, formatScore, formatTokens, formatDelta } from '@/lib/collection/lake-view/format';
 import { agentFrameworkOf, FRAMEWORK_LABELS, isProxyVersion } from '@/lib/shared/session-format';
 import { NotesDialog } from './NotesDialog';
@@ -87,6 +89,7 @@ export function RunsTable({
   items: RunItemView[];
   onImport: (sid: string, recording: 'capture' | 'native') => Promise<{ error: string | null; insightUrl?: string | null }>;
 }) {
+  const router = useRouter();
   const [sortKey, setSortKey] = useState<SortKey>('startTime');
   const [sortDesc, setSortDesc] = useState(true);
   const [importing, setImporting] = useState<Set<string>>(new Set());
@@ -103,7 +106,10 @@ export function RunsTable({
     const { error, insightUrl } = await onImport(r.sid, r.recording);
     setImporting(prev => { const s = new Set(prev); s.delete(k); return s; });
     if (error == null) {
-      if (insightUrl) window.location.href = insightUrl;
+      if (insightUrl) {
+        beginNavigation(insightUrl);
+        router.push(insightUrl);
+      }
     } else {
       setImportErrors(prev => new Map(prev).set(k, error));
       notifyError('导入失败', error);
@@ -160,7 +166,10 @@ export function RunsTable({
             const busy = importing.has(rowKey(r));
             const rowAction = () => {
               if (busy) return;
-              if (r.imported && r.insightUrl) window.location.href = r.insightUrl;
+              if (r.imported && r.insightUrl) {
+                beginNavigation(r.insightUrl);
+                router.push(r.insightUrl);
+              }
               else void importAndOpen(r);
             };
             return (

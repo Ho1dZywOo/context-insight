@@ -8,10 +8,12 @@
 
 import { BRAND_NAME, BRAND_SLUG } from "@/lib/branding";
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import { Toaster } from "sonner";
 import { NoticeHudHost } from "@/components/NoticeHud";
+import { PageTransition } from "@/components/layout/navigation";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -30,6 +32,9 @@ export default function RootLayout({
       className={`${GeistSans.variable} ${GeistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
+        <Suspense>
+          <PageTransition />
+        </Suspense>
         {children}
         <Toaster position="bottom-right" richColors closeButton />
         <NoticeHudHost />

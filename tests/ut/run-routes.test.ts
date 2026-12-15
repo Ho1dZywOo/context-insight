@@ -38,6 +38,8 @@ const { GET: importStatusGET } = await import('@/app/api/ingest/import-bundle/st
 const { saveRun, readRun } = await import('@/lib/run/run-store');
 const { parseManifest } = await import('@/lib/run/reader');
 const { getImportJob } = await import('@/lib/run/import-service');
+const { resetSessionErrorCountCache } = await import('@/lib/collection/session-error-count');
+const { resetSessionScoreCache } = await import('@/lib/run/session-score');
 
 /** 轮询 job 到终态（done/error）：保证后台写盘在 tmpHome 清理前收尾。 */
 async function waitForJob(jobId: string, timeoutMs = 10000): Promise<void> {
@@ -70,6 +72,10 @@ beforeEach(() => {
   fakePrisma.toolCall.findMany.mockReset().mockResolvedValue([]);
   fakePrisma.skillEvent.findMany.mockReset().mockResolvedValue([]);
   fakePrisma.$transaction.mockReset().mockResolvedValue([]);
+  // 失败数、规则分按会话行的 updatedAt 缓存；替身里各用例的数据变了而 updatedAt
+  // 可能不变，每个用例从空缓存开始
+  resetSessionErrorCountCache(fakePrisma as never);
+  resetSessionScoreCache(fakePrisma as never);
   // 预置 mini run（graph-demo 结构断言走 reader/view-model IT，这里覆盖链路）
   saveRun(miniManifest, null, path.join(tmpHome, 'runs'));
 });
@@ -118,7 +124,7 @@ describe('GET /api/observe/run/[runId]', () => {
       {
         id: 'row_a', taskId: 'ses_mini_a', framework: 'opencode', label: null,
         startTime: new Date('2026-10-13T02:00:12Z'), endTime: new Date('2026-10-13T02:00:17Z'),
-        totalTokens: 15, totalLatencyMs: 5000,
+        totalTokens: 15, totalLatencyMs: 5000, updatedAt: new Date('2026-10-13T02:00:17Z'),
       },
     ]);
     fakePrisma.turn.groupBy.mockResolvedValue([{ sessionId: 'row_a', _count: { _all: 1 }, _max: { contextWindowPct: 72.5 } }]);
@@ -152,7 +158,7 @@ describe('GET /api/observe/run/[runId]', () => {
       {
         id: 'row_a', taskId: 'ses_mini_a', framework: 'opencode', label: null,
         startTime: new Date('2026-10-13T02:00:12Z'), endTime: new Date('2026-10-13T02:00:17Z'),
-        totalTokens: 15, totalLatencyMs: 5000,
+        totalTokens: 15, totalLatencyMs: 5000, updatedAt: new Date('2026-10-13T02:00:17Z'),
       },
     ]);
     fakePrisma.turn.groupBy.mockResolvedValue([{ sessionId: 'row_a', _count: { _all: 1 }, _max: { contextWindowPct: null } }]);
