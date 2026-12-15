@@ -16,6 +16,9 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
 };
 
+// 整个进程只建一个连接。生产模式下每个路由各自打包一份服务端代码，不挂在
+// globalThis 上就会每个路由各建一个；按连接实例区分的缓存（见 shared-state）也会
+// 跟着各算各的。
 export const prisma = globalForPrisma.prisma ?? new PrismaClient();
 
-if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
+globalForPrisma.prisma = prisma;

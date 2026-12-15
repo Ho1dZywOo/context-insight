@@ -32,4 +32,22 @@ export async function register(): Promise<void> {
       const message = error instanceof Error ? error.message : String(error);
       logInfo('tool-timing', 'wire 预热失败（请求路径冷读兜底）', { message });
     });
+  // 会话失败数预热（后台，页面请求的计算排在它前面）：首页 Errors 指标卡和会话
+  // 详情要用全部会话的失败数，不预热则重启后第一次打开要等全部算完（详见
+  // session-error-count 模块头）
+  const { warmSessionErrorCounts } = await import('@/lib/collection/session-error-count');
+  void warmSessionErrorCounts(prisma)
+    .then(summary => logInfo('session-errors', '失败数预热完成', { ...summary }))
+    .catch(error => {
+      const message = error instanceof Error ? error.message : String(error);
+      logInfo('session-errors', '失败数预热失败（请求路径现算兜底）', { message });
+    });
+  // 列表活跃时间预热：最新的 100 个会话先算好，打开首页、翻前几页不用现算
+  const { warmSessionActivity } = await import('@/lib/collection/session-activity');
+  void warmSessionActivity(prisma)
+    .then(summary => logInfo('session-activity', '活跃时间预热完成', { ...summary }))
+    .catch(error => {
+      const message = error instanceof Error ? error.message : String(error);
+      logInfo('session-activity', '活跃时间预热失败（请求路径现算兜底）', { message });
+    });
 }

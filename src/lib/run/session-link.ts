@@ -35,14 +35,18 @@ export async function joinSessionRefs(
   index: RunIndex,
   prisma: PrismaClient,
 ): Promise<Map<string, SessionRef>> {
-  const sids = [
+  return sessionRefsByTaskIds(sessionMemberIds(index), prisma);
+}
+
+/** run 的成员会话编号（去重、去掉空值）——join 与成员统计缓存的签名共用 */
+export function sessionMemberIds(index: RunIndex): string[] {
+  return [
     ...new Set(
       index.sessionMembers
         .map(m => m.member.sessionId)
         .filter((sid): sid is string => typeof sid === 'string' && sid.length > 0),
     ),
   ];
-  return sessionRefsByTaskIds(sids, prisma);
 }
 
 /** 按 taskId 集合 join 会话行（run 成员 join / solo 合成共用）。同 sid 双行

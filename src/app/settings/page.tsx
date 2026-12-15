@@ -8,7 +8,7 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 import { useState, useEffect, type ReactNode } from "react"
-import Link from "next/link"
+import { AppLink as Link } from "@/components/layout/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ArrowLeftIcon, SparklesIcon, DatabaseIcon, ScrollTextIcon, type LucideIcon } from "lucide-react"

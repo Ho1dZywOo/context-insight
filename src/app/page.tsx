@@ -11,8 +11,8 @@
 // （ImportDialog 统一向导：选择即类型——本地双绿直导 / 数据仓目录注册表）。
 
 import { Suspense } from 'react';
-import Link from 'next/link';
-import { MetricCards } from '@/components/MetricCards';
+import { AppLink as Link } from '@/components/layout/navigation';
+import { Metric, MetricCards, MetricPending } from '@/components/MetricCards';
 import { AssetList } from '@/components/collection/AssetList';
 import { ImportDialog } from '@/components/collection/ImportDialog';
 import { LakeSourceView } from '@/components/collection/LakeSourceView';
@@ -26,6 +26,13 @@ import { queryAssetList, assetSummary } from '@/lib/collection/list-service';
 import { pageSessionErrorTotal } from '@/lib/collection/session-asset';
 import type { AssetKindFilter } from '@/lib/collection/types';
 import { ArrowLeftIcon, EyeIcon, SettingsIcon } from 'lucide-react';
+
+/** Errors 格：当前页资产的失败数。逐个会话统计可能要一会儿，单独放在
+ *  Suspense 里，不拖住整页。 */
+async function PageErrors({ rowIds }: { rowIds: string[] }) {
+  const totalErrors = await pageSessionErrorTotal(prisma, rowIds);
+  return <Metric label="Errors" value={String(totalErrors)} error={totalErrors > 0} delay="delay-200" />;
+}
 
 export default async function Home({
   searchParams,
@@ -51,10 +58,10 @@ export default async function Home({
                   <ArrowLeftIcon className="size-4 text-muted-foreground" />
                   本地洞察库
                 </Link>
-                <a href="/settings" className={`${HEADER_PILL_TINTED} lg:hidden`}>
+                <Link href="/settings" className={`${HEADER_PILL_TINTED} lg:hidden`}>
                   <SettingsIcon className="size-4 text-muted-foreground" />
                   Settings
-                </a>
+                </Link>
               </>
             }
           />
@@ -101,7 +108,7 @@ export default async function Home({
   const pageRunMemberRowIds = result.items
     .filter((i): i is Extract<typeof i, { kind: 'run' }> => i.kind === 'run')
     .flatMap(i => i.memberStats?.memberRowIds ?? []);
-  const totalErrors = await pageSessionErrorTotal(prisma, [...pageSessionRowIds, ...pageRunMemberRowIds]);
+  const pageErrorRowIds = [...pageSessionRowIds, ...pageRunMemberRowIds];
 
   return (
     <AppShell
@@ -117,10 +124,10 @@ export default async function Home({
                 <EyeIcon className="size-4 text-muted-foreground" />
                 {BAY_VIEWER_NAME}
               </Link>
-              <a href="/settings" className={`${HEADER_PILL_TINTED} lg:hidden`}>
+              <Link href="/settings" className={`${HEADER_PILL_TINTED} lg:hidden`}>
                 <SettingsIcon className="size-4 text-muted-foreground" />
                 Settings
-              </a>
+              </Link>
             </>
           }
         />
@@ -145,7 +152,11 @@ export default async function Home({
           totalTokens={summary.totalTokens}
           totalCost={summary.totalCost}
           totalDurationMs={summary.totalDurationMs}
-          totalErrors={totalErrors}
+          errors={
+            <Suspense fallback={<MetricPending label="Errors" delay="delay-200" />}>
+              <PageErrors rowIds={pageErrorRowIds} />
+            </Suspense>
+          }
         />
         <AssetList
           items={result.items}

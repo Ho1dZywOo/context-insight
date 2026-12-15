@@ -15,10 +15,9 @@
 // 把隔离片段并入查询（过滤 = 用户条件 ∧ 隔离片段），不自行拼 NOT IN。
 
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { getLlmActiveMsMap } from '@/lib/llm-active-map';
-import { getActiveSplitMap } from '@/lib/active-time-map';
 import { sessionDurationMs } from '@/lib/session-duration';
-import { countToolCallErrors, TOOL_CALL_ERROR_QUERY_OR } from '@/lib/tool-call-errors';
+import { sessionErrorCounts } from './session-error-count';
+import { sessionActivity } from './session-activity';
 import type { SessionAssetItem } from './types';
 
 export interface SessionRow {
@@ -39,6 +38,7 @@ export interface SessionRow {
   user: string | null;
   sourcePath: string | null;
   createdAt: Date;
+  updatedAt: Date;
 }
 
 const SESSION_SELECT = {
@@ -59,6 +59,7 @@ const SESSION_SELECT = {
   user: true,
   sourcePath: true,
   createdAt: true,
+  updatedAt: true,
 } as const;
 
 export interface SessionFilter {
@@ -141,10 +142,8 @@ export async function enrichSessionItems(
   prisma: PrismaClient,
   rows: SessionRow[],
 ): Promise<SessionAssetItem[]> {
-  const [llmActive, activeSplit] = await Promise.all([
-    getLlmActiveMsMap(rows.map(r => r.id)),
-    getActiveSplitMap(rows),
-  ]);
+  // 活跃时间要读会话的全部轮次，按会话行的 updatedAt 缓存（见 session-activity）
+  const activity = await sessionActivity(rows);
   return rows.map(s => ({
     kind: 'session' as const,
     key: `session:${s.id}`,
@@ -159,9 +158,9 @@ export async function enrichSessionItems(
     totalTokens: s.totalTokens,
     totalCost: s.totalCost,
     totalLatencyMs: s.totalLatencyMs,
-    llmActiveMs: llmActive.get(s.id) ?? null,
-    activeMs: activeSplit.get(s.id)?.activeMs ?? null,
-    wallMs: activeSplit.get(s.id)?.wallMs ?? null,
+    llmActiveMs: activity.get(s.id)?.llmActiveMs ?? null,
+    activeMs: activity.get(s.id)?.active?.activeMs ?? null,
+    wallMs: activity.get(s.id)?.active?.wallMs ?? null,
     totalToolCallCount: s.totalToolCallCount,
     totalSkillLoadCount: s.totalSkillLoadCount,
     totalSubagentCount: s.totalSubagentCount,
@@ -171,38 +170,12 @@ export async function enrichSessionItems(
   }));
 }
 
-/** Errors 指标卡：当前页会话的工具调用/技能失败计数（页级口径，维持原语义） */
+/** Errors 指标卡：当前页会话的工具调用/技能失败计数（页级口径，维持原语义）。
+ *  逐会话的计数带缓存，见 session-error-count。 */
 export async function pageSessionErrorTotal(prisma: PrismaClient, rowIds: string[]): Promise<number> {
   if (rowIds.length === 0) return 0;
-  const errorToolCalls = await prisma.toolCall.findMany({
-    where: {
-      turn: { sessionId: { in: rowIds } },
-      OR: TOOL_CALL_ERROR_QUERY_OR,
-    },
-    select: {
-      id: true,
-      toolName: true,
-      resultJson: true,
-      state: true,
-      errorType: true,
-      errorMessage: true,
-      turn: { select: { sessionId: true, turnIndex: true } },
-    },
-  });
-  const errorSkillEvents = await prisma.skillEvent.findMany({
-    where: {
-      turn: { sessionId: { in: rowIds } },
-      success: false,
-      errorMessage: { not: null },
-    },
-    select: {
-      skillName: true,
-      eventType: true,
-      success: true,
-      errorMessage: true,
-      turn: { select: { sessionId: true, turnIndex: true } },
-    },
-  });
-  const errorCounts = countToolCallErrors(errorToolCalls, errorSkillEvents);
-  return rowIds.reduce((sum, sid) => sum + (errorCounts.get(sid)?.count ?? 0), 0);
+  const counts = await sessionErrorCounts(prisma, rowIds);
+  let total = 0;
+  for (const count of counts.values()) total += count;
+  return total;
 }
