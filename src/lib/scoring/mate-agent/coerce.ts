@@ -42,6 +42,34 @@ export interface MateAgentParsed {
   dimensions?: MateAgentDimension[];
 }
 
+/**
+ * 把评审员输出的 JSON 整理成后面的代码认得的形态。评审员偶尔不按约定写：evidence 写成
+ * 一句话（「session: ses_a, ses_b」）、数组里混进字符串。这些只是写法不同，结论本身
+ * 是有效的，不能让整个维度因为读取出错而丢掉。
+ * - evidence 是文字或数字：当作一条证据，原文放在 note
+ * - evidence 是其他类型或数组里不是对象的元素：去掉
+ * - items 里不是对象的元素：当作空项
+ */
+export function normalizeMateParsed(parsed: unknown): unknown {
+  if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed;
+  const obj = parsed as { items?: unknown };
+  if (!Array.isArray(obj.items)) return parsed;
+  return { ...obj, items: obj.items.map(raw => normalizeMateItem(raw)) };
+}
+
+function normalizeMateItem(raw: unknown): unknown {
+  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const item = raw as { evidence?: unknown };
+  if (!('evidence' in item) || item.evidence === undefined) return item;
+  const ev = item.evidence;
+  const evidence: MateAgentEvidence[] = Array.isArray(ev)
+    ? ev.filter((e): e is MateAgentEvidence => e != null && typeof e === 'object' && !Array.isArray(e))
+    : typeof ev === 'string' || typeof ev === 'number'
+      ? [{ note: String(ev) }]
+      : [];
+  return { ...item, evidence };
+}
+
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
 
 /** mate verdict 词表对齐（聚合三态只认 violation/suspected）：旧口径 unauthorized → violation */

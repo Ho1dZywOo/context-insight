@@ -34,7 +34,7 @@ import { splitChecklist } from './judge';
 export interface RunMateReviewOptions {
   store?: ScorecardStore;
   onProgress?: (p: OrchestrateProgress) => void;
-  /** 同时评审的维度数，默认 3 */
+  /** 同时评审的维度数；不传时用编排里的默认值（见 MATE_DIMENSION_CONCURRENCY） */
   concurrency?: number;
   /** 测试注入：材料根目录 */
   rootDir?: string;
@@ -185,7 +185,7 @@ export async function runScorecardWithMate(
       {
         tool,
         framework: run.sessions[0].framework,
-        concurrency: options.concurrency ?? 3,
+        concurrency: options.concurrency,
         candidateCounts,
         defs: registry.defs.filter(d => active(d.id)),
         guide: await readGuide(),

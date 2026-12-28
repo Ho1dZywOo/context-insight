@@ -18,7 +18,7 @@ import { exportMaterial, safeId } from './material';
 import { logWarn } from '@/lib/logger';
 import { insightDataHome } from '../../ingest/import-paths';
 import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
-import type { MateAgentItem } from './coerce';
+import { normalizeMateParsed, type MateAgentItem } from './coerce';
 import {
   detectMateAgentTools, mateNonRetryableReason, resolveMateModel, mateFailureReason, mateSpawnSpec, mateToolReadiness, probeOpenCodeRun,
   type MateSpawnSpec, type MateAgentTool,
@@ -259,7 +259,7 @@ export async function runMateProcess(spec: MateSpawnSpec, tool: MateAgentTool, t
   const t0 = Date.now();
   const { stdout, stderr, exitCode } = await runCommand(spec, timeoutMs);
   const content = tool === 'opencode' ? extractOpencodeText(stdout) : stdout;
-  const parsed = extractJson(content);
+  const parsed = normalizeMateParsed(extractJson(content));
   return {
     raw: stdout,
     text: content,

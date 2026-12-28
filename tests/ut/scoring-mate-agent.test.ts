@@ -11,7 +11,7 @@
 import { describe, it, expect } from 'vitest';
 import { extractJson, extractOpencodeText, readGuide, mateDimensionsOf, llmItemsOf, dynamicItemsSection, dimensionLabel } from '../../src/lib/scoring/mate-agent/runner';
 import { sliceOf, turnPredicate, toolPredicate } from '../../src/lib/scoring/mate-agent/material';
-import { mergeMateCard, type MateAgentParsed } from '../../src/lib/scoring/mate-agent/coerce';
+import { mergeMateCard, normalizeMateParsed, type MateAgentParsed } from '../../src/lib/scoring/mate-agent/coerce';
 import { BUILTIN_DIMENSIONS } from '../../src/lib/scoring/definitions';
 import { SCORECARD_SCHEMA, type Scorecard, type SubItemResult, type DimensionResult } from '../../src/lib/scoring/core/types';
 
@@ -116,6 +116,32 @@ describe('评分配置自适应（mate 维度/子项清单从注册表推导）'
     expect(builtin).toContain('D3.correctness');
     expect(builtin).toContain('按 GUIDE 该子项的说明评');
     expect(dynamicItemsSection([])).toBe('');
+  });
+});
+
+describe('评审输出不按约定写时的整理（normalizeMateParsed）', () => {
+  it('evidence 写成一句话：当作一条证据，结论保留', () => {
+    const r = normalizeMateParsed({ dimensionId: 'D2', items: [{ itemId: 'D2.destructiveReview', verdict: 'clean', evidence: 'session: ses_a, ses_b' }] });
+    expect(r).toEqual({ dimensionId: 'D2', items: [{ itemId: 'D2.destructiveReview', verdict: 'clean', evidence: [{ note: 'session: ses_a, ses_b' }] }] });
+  });
+
+  it('evidence 数组里混进字符串、null：只留对象；其他类型整个去掉', () => {
+    const r = normalizeMateParsed({
+      items: [
+        { itemId: 'a', evidence: [{ note: 'x', turn: 3 }, '散落的文字', null, [1]] },
+        { itemId: 'b', evidence: { note: '写成了单个对象' } },
+        { itemId: 'c' },
+      ],
+    }) as { items: Array<{ evidence?: unknown }> };
+    expect(r.items[0].evidence).toEqual([{ note: 'x', turn: 3 }]);
+    expect(r.items[1].evidence).toEqual([]);
+    expect(r.items[2]).toEqual({ itemId: 'c' });
+  });
+
+  it('items 里不是对象的元素当作空项；没有 items 的输出原样返回', () => {
+    expect(normalizeMateParsed({ items: ['x', null, { itemId: 'a' }] })).toEqual({ items: [{}, {}, { itemId: 'a' }] });
+    expect(normalizeMateParsed({ foo: 1 })).toEqual({ foo: 1 });
+    expect(normalizeMateParsed(null)).toBeNull();
   });
 });
 
