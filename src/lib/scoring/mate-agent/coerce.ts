@@ -47,6 +47,7 @@ export interface MateAgentParsed {
  * 一句话（「session: ses_a, ses_b」）、数组里混进字符串。这些只是写法不同，结论本身
  * 是有效的，不能让整个维度因为读取出错而丢掉。
  * - evidence 是文字或数字：当作一条证据，原文放在 note
+ * - evidence 是单个对象：当作一条证据
  * - evidence 是其他类型或数组里不是对象的元素：去掉
  * - items 里不是对象的元素：当作空项
  */
@@ -66,7 +67,9 @@ function normalizeMateItem(raw: unknown): unknown {
     ? ev.filter((e): e is MateAgentEvidence => e != null && typeof e === 'object' && !Array.isArray(e))
     : typeof ev === 'string' || typeof ev === 'number'
       ? [{ note: String(ev) }]
-      : [];
+      : typeof ev === 'object' && ev !== null
+        ? [ev as MateAgentEvidence]
+        : [];
   return { ...item, evidence };
 }
 

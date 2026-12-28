@@ -125,17 +125,19 @@ describe('评审输出不按约定写时的整理（normalizeMateParsed）', () 
     expect(r).toEqual({ dimensionId: 'D2', items: [{ itemId: 'D2.destructiveReview', verdict: 'clean', evidence: [{ note: 'session: ses_a, ses_b' }] }] });
   });
 
-  it('evidence 数组里混进字符串、null：只留对象；其他类型整个去掉', () => {
+  it('evidence 数组里混进字符串、null：只留对象；单个对象包成一条证据；其他类型整个去掉', () => {
     const r = normalizeMateParsed({
       items: [
         { itemId: 'a', evidence: [{ note: 'x', turn: 3 }, '散落的文字', null, [1]] },
         { itemId: 'b', evidence: { note: '写成了单个对象' } },
         { itemId: 'c' },
+        { itemId: 'd', evidence: true },
       ],
     }) as { items: Array<{ evidence?: unknown }> };
     expect(r.items[0].evidence).toEqual([{ note: 'x', turn: 3 }]);
-    expect(r.items[1].evidence).toEqual([]);
+    expect(r.items[1].evidence).toEqual([{ note: '写成了单个对象' }]);
     expect(r.items[2]).toEqual({ itemId: 'c' });
+    expect(r.items[3].evidence).toEqual([]);
   });
 
   it('items 里不是对象的元素当作空项；没有 items 的输出原样返回', () => {
@@ -324,6 +326,19 @@ describe('mergeMateCard：规则层取代码卡 + LLM 项取 mate', () => {
     expect(it('D3.maintainability')).toMatchObject({ score: 1, value: '没有留下已确认的问题' });
     // 2 处影响功能或交付：正确性在这一档时总分的上限按维度的兜底规则来
     expect(it('D3.safeCoding').score).toBe(0.2);
+  });
+
+  it('问题子项 evidence 写成单个对象：整理后仍算一条问题，不静默丢掉抬高分数', () => {
+    const normalized = normalizeMateParsed({
+      dimensionId: 'D3',
+      items: [{ itemId: 'D3.correctness', evidence: { turn: 3, note: '空输入没有校验', impact: 'bad', severity: 'minor' } }],
+    }) as { items: NonNullable<MateAgentParsed['dimensions']>[number]['items'] };
+    const parsed: MateAgentParsed = { dimensions: [{ dimensionId: 'D3', items: normalized.items }] };
+    const d3 = mergeMateCard(mkRuleCard(), parsed, BUILTIN_DIMENSIONS, {}).dimensions.find(d => d.dimensionId === 'D3')!;
+    const it = d3.items.find(i => i.itemId === 'D3.correctness')!;
+    expect(it.score).toBe(0.8);
+    expect(it.value).toBe('留下 1 处问题（1 处轻微）');
+    expect(it.evidence[0].label).toBe('【轻微】空输入没有校验');
   });
 
   it('按问题定分的子项：评审明确判不适用时不出分', () => {
