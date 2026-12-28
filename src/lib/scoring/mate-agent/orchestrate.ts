@@ -35,6 +35,13 @@ export interface OrchestrateResult {
  */
 const DIM_START_ORDER: Record<string, number> = { D3: 0, D1: 1, D2: 2, D5: 3, D6: 4 };
 
+/**
+ * 同时评审的维度数（不另外指定时的默认值）。每个维度的进程绝大部分时间在等模型
+ * 回复，彼此不抢本机资源，所以默认让内置的五个维度一起跑：整次评审的用时约等于
+ * 最慢的那个维度，而不是几个维度先后相加。
+ */
+export const MATE_DIMENSION_CONCURRENCY = 5;
+
 export async function runMateAgentOrchestrated(
   taskId: string,
   prisma: PrismaClient,
@@ -79,7 +86,7 @@ export async function runMateAgentOrchestrated(
     }
   };
 
-  const concurrency = Math.max(1, Math.min(opts.concurrency ?? 3, dims.length));
+  const concurrency = Math.max(1, Math.min(opts.concurrency ?? MATE_DIMENSION_CONCURRENCY, dims.length));
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
   const parsed: MateAgentParsed = {

@@ -47,6 +47,17 @@ describe('runMateAgentDimension 保底重试（最多两次）', () => {
     fs.rmSync(logDir, { recursive: true, force: true });
   });
 
+  it('评审员把 evidence 写成一句话：整理后照常采用，不当成解析失败', async () => {
+    spawnMock.mockReturnValue(fakeChild(JSON.stringify({ dimensionId: 'D2', items: [
+      { itemId: 'D2.destructiveReview', verdict: 'clean', value: 0, note: '没有破坏性操作', evidence: 'session: ses_a' },
+    ] })));
+    const { runMateAgentDimension } = await import('../../src/lib/scoring/mate-agent/runner');
+    const r = await runMateAgentDimension('t-ev-shape', null as never, 'D2', { tool: 'claude', timeoutMs: 1000 });
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    expect(r.parseError).toBeNull();
+    expect(r.items).toEqual([{ itemId: 'D2.destructiveReview', verdict: 'clean', value: 0, note: '没有破坏性操作', evidence: [{ note: 'session: ses_a' }] }]);
+  });
+
   it('首次输出无 JSON → 自动重评一次成功：两次调用、无失败', async () => {
     spawnMock
       .mockReturnValueOnce(fakeChild('这是分析正文，但没有 JSON 对象'))
