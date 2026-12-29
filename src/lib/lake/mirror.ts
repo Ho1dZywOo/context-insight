@@ -2227,8 +2227,7 @@ export async function uploadBundleFolder(
     if (!revParseMain(dir, remote)) throw new Error('lake mirror has no main branch');
     if (remote.lfs) await clock.run('lfs', () => ensureLfsReadyWithBootstrap(dir));
     // 同 runId 其它目录位置（原子迁移：同 commit 删旧+落新，维持全仓唯一）
-    const staleDirs = clock.sync('locate', () => locateBundleDirs(dir, remote, runId).filter(d => d !== targetRel))
-      ?? locateBundleDirs(dir, remote, runId).filter(d => d !== targetRel);
+    const staleDirs = clock.sync('locate', () => locateBundleDirs(dir, remote, runId).filter(d => d !== targetRel));
 
     clock.sync('checkout', () => {
     runGit('git sparse-checkout init --no-cone', dir);
