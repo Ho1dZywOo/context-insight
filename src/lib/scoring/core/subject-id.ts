@@ -21,7 +21,7 @@
 // 再按旧 id 读一次：已有的评审结论、人工确认、基准测试填报在新链接下照常可用，下一次
 // 写入（重算、评审、确认、填报）落到新 id。
 
-import { effectiveSoloFramework, isSoloRunId, SOLO_RUN_PREFIX } from '@/lib/run/identity';
+import { effectiveSoloFramework, isSoloRunId, parseSoloRunId, soloFrameworkOf, soloRunIdOf } from '@/lib/run/identity';
 import type { Scorecard } from './types';
 import type { ScorecardStore } from './store';
 
@@ -29,7 +29,7 @@ import type { ScorecardStore } from './store';
 export function scoringSubjectId(runId: string, framework?: string | null): string {
   if (!isSoloRunId(runId)) return runId;
   // runId 里已写明 framework 时 effectiveSoloFramework 返回它，runId 本身不用再变
-  const queryFramework = soloFrameworkInId(runId) == null ? framework : null;
+  const queryFramework = soloFrameworkOf(runId) == null ? framework : null;
   if (!queryFramework) return runId;
   if (queryFramework.includes(':')) {
     throw new Error(`评分对象 id 里的 framework 不能含冒号：${queryFramework}`);
@@ -37,21 +37,13 @@ export function scoringSubjectId(runId: string, framework?: string | null): stri
   return `${runId}:${queryFramework}`;
 }
 
-/** solo run id 里写明的 framework；旧写法或不是 solo run 时为 null */
-function soloFrameworkInId(runId: string): string | null {
-  if (!isSoloRunId(runId)) return null;
-  const tail = runId.slice(SOLO_RUN_PREFIX.length);
-  const cut = tail.lastIndexOf(':');
-  return cut > 0 && cut < tail.length - 1 ? tail.slice(cut + 1) : null;
-}
-
-/** 读一个评分对象的数据时要查的 id，按优先级排列：新 id 在前，它对应的旧 id 在后 */
+/** 读一个评分对象的数据时要查的 id，按优先级排列：新 id 在前，它对应的旧 id 在后。
+ *  解析口径与 run/identity 的 parseSoloRunId 一致——旧 id 是「去掉末尾 framework 段」
+ *  的 taskId 写法，不再各自按最后一个冒号切开。 */
 export function scoringSubjectReadIds(subjectId: string): string[] {
-  if (!isSoloRunId(subjectId)) return [subjectId];
-  const tail = subjectId.slice(SOLO_RUN_PREFIX.length);
-  const cut = tail.lastIndexOf(':');
-  if (cut <= 0 || cut === tail.length - 1) return [subjectId];
-  return [subjectId, `${SOLO_RUN_PREFIX}${tail.slice(0, cut)}`];
+  const identity = parseSoloRunId(subjectId);
+  if (!identity || identity.framework == null) return [subjectId];
+  return [subjectId, soloRunIdOf(identity.taskId)];
 }
 
 /** 一张卡是不是这个会话类型的：请求没有指定会话类型，或卡上没有记（很早以前算的卡）时
