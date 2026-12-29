@@ -19,7 +19,7 @@ import {
   KNOWN_SOURCE_TYPES,
 } from '@/lib/ingest/adapters/registry';
 import { NotOpencodeDbError } from '@/lib/ingest/adapters/opencode-db';
-import { checkImportablePath } from '@/lib/ingest/import-paths';
+import { checkImportablePath, resolveImportPath } from '@/lib/ingest/import-paths';
 import { prisma } from '@/lib/db';
 import { logDebug, logError } from '@/lib/logger';
 
@@ -46,10 +46,13 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+    // `~` / 相对路径在此一次解析（与 browse-directory 同一出处）：后面的
+    // 存在性检查、源解析、落库 sourcePath 用的都是同一个绝对路径
+    const resolvedPath = resolveImportPath(filePath);
 
     // 白名单收紧（CONTEXT_INSIGHT_IMPORT_ROOTS 设置时）先于一切文件读取——
     // resolveSource/fileExists 都不得触碰白名单外的路径
-    const pathDecision = checkImportablePath(filePath);
+    const pathDecision = checkImportablePath(resolvedPath);
     if (!pathDecision.ok) {
       return NextResponse.json(
         { error: `Path "${filePath}" is outside the allowed import roots: ${pathDecision.roots.join(', ')}`, reason: 'path-outside-import-roots' },
@@ -67,16 +70,16 @@ export async function POST(request: NextRequest) {
       fs.existsSync(p)
       || (p.endsWith('.jsonl') && (fs.existsSync(`${p}.7z`) || fs.existsSync(`${p}.gz`)))
       || (/\.jsonl\.(7z|gz)$/.test(p) && fs.existsSync(p.replace(/\.(7z|gz)$/, '')));
-    if (!fileExists(filePath)) {
+    if (!fileExists(resolvedPath)) {
       return NextResponse.json(
-        { error: `File not found: ${filePath}`, reason: 'file-not-found' },
+        { error: `File not found: ${resolvedPath}`, reason: 'file-not-found' },
         { status: 404 }
       );
     }
 
     // 伞形 + 目录：内容探测需要具体文件；目录批量导入请传扫描条目自带的
     // 具体 source（/import-file/sessions 的条目已标记）
-    if (isUmbrellaSource(source) && fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+    if (isUmbrellaSource(source) && fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isDirectory()) {
       return NextResponse.json(
         { error: `Umbrella source "${source}" requires a concrete file path; directory imports should pass the per-entry source from /import-file/sessions`, reason: 'umbrella-needs-file' },
         { status: 400 }
@@ -87,10 +90,10 @@ export async function POST(request: NextRequest) {
     // 纠偏的泛化——任何调用方传错源都被内容真相兜住）
     let resolved;
     try {
-      resolved = resolveSource(source, filePath);
+      resolved = resolveSource(source, resolvedPath);
     } catch (e) {
       if (e instanceof SourceResolutionError) {
-        logDebug('route:ingest/import-file', '伞形源无人认领', { source, filePath, error: e.message });
+        logDebug('route:ingest/import-file', '伞形源无人认领', { source, filePath: resolvedPath, error: e.message });
         return NextResponse.json({ error: e.message, reason: 'unresolved-source' }, { status: 400 });
       }
       throw e;
@@ -100,15 +103,15 @@ export async function POST(request: NextRequest) {
     // 同源，UI/调用方不再各自复制；DSH 的规则取日志父目录名，故传完整路径）；
     // 认不出命名约定（改名件）→ 400 请显式传
     const effectiveSessionId: string | null =
-      sessionId ?? resolved.deriveSessionId?.(filePath) ?? null;
+      sessionId ?? resolved.deriveSessionId?.(resolvedPath) ?? null;
     if (!effectiveSessionId) {
       return NextResponse.json(
-        { error: `无法从路径推导 sessionId（"${filePath}" 不符合 ${resolved.sourceType} 命名约定），请显式传入 sessionId`, reason: 'session-id-underivable' },
+        { error: `无法从路径推导 sessionId（"${resolvedPath}" 不符合 ${resolved.sourceType} 命名约定），请显式传入 sessionId`, reason: 'session-id-underivable' },
         { status: 400 }
       );
     }
 
-    const result = await importSession(filePath, effectiveSessionId, prisma, filePath, resolved.sourceType);
+    const result = await importSession(resolvedPath, effectiveSessionId, prisma, resolvedPath, resolved.sourceType);
     // 导入（含合并进已有会话）改写了会话行 → 观测缓存单点失效（run 作用域
     // 行 id、lake 视图列表/评分卡；缺失效则重导后 60s 内观测端点按旧行查）
     invalidateObservationCaches();

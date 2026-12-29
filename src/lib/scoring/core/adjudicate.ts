@@ -17,6 +17,7 @@ import { profileMatches, aggregateCard, aggregateDimension } from './aggregator'
 import { insightDataHome } from '../../ingest/import-paths';
 import type { DimensionDefinition } from './schema';
 import type { Evidence, Scorecard, SubItemResult } from './types';
+import { scoringSubjectReadIds } from './subject-id';
 
 export type AdjudicationVerdict = 'problem' | 'fine';
 
@@ -36,11 +37,16 @@ function fileOf(subjectId: string): string {
 }
 
 export function loadAdjudications(subjectId: string): Record<string, { verdict: AdjudicationVerdict; at: string }> {
-  try {
-    return JSON.parse(fs.readFileSync(fileOf(subjectId), 'utf-8'));
-  } catch {
-    return {};
+  // 评分对象换了 id（solo run 带上会话类型）时，旧 id 下的确认照样算数：先读旧 id 的，再用新 id 的覆盖
+  const merged: Record<string, { verdict: AdjudicationVerdict; at: string }> = {};
+  for (const id of scoringSubjectReadIds(subjectId).reverse()) {
+    try {
+      Object.assign(merged, JSON.parse(fs.readFileSync(fileOf(id), 'utf-8')));
+    } catch {
+      // 没有这个 id 下的确认记录
+    }
   }
+  return merged;
 }
 
 export function recordAdjudication(subjectId: string, key: string, verdict: AdjudicationVerdict): void {

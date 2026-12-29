@@ -8,6 +8,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { deltaRefreshSession } from '@/lib/ingest/data-service';
+import { SessionSourceMissingError } from '@/lib/ingest/session-files';
 import { invalidateObservationCaches } from '@/lib/observe/invalidation';
 import { logInfo } from '@/lib/logger';
 import { prisma } from '@/lib/db';
@@ -39,7 +40,20 @@ export const POST = withRouteLog('ingest/refresh-session', async (request: NextR
   // 直传已按 framework 消歧解析出的行——同 sid 双行下裸 taskId 会在
   // deltaRefreshSession 内二次查找时打到另一行（刷新错行）
   const t0 = Date.now();
-  const result = await deltaRefreshSession(taskId, prisma, session);
+  let result;
+  try {
+    result = await deltaRefreshSession(taskId, prisma, session);
+  } catch (e) {
+    // 源文件已不在盘上：与 import-file 的 file-not-found 同形（404 + reason），
+    // 不走 500——用户需要知道的是哪个文件没了，而不是服务器出了什么错
+    if (e instanceof SessionSourceMissingError) {
+      return NextResponse.json(
+        { error: e.message, reason: 'source-missing', sourcePath: e.sourcePath },
+        { status: 404 },
+      );
+    }
+    throw e;
+  }
   // 增量刷新改写了会话行（追加/重建轮次）→ 观测缓存单点失效；全量重建
   // （漂移）连行内容都会重排，缺失效则观测端点在 TTL 内读到旧快照
   invalidateObservationCaches();

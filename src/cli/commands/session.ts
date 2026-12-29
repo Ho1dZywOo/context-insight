@@ -11,7 +11,8 @@ import { InsightClient } from '../client';
 import { renderTable, TableColumn } from '../utils/table';
 import { formatTokens, formatCost, formatDuration, formatDate } from '../utils/format';
 import { sessionDurationMs } from '@/lib/session-duration';
-import { formatHeader, formatLabel, formatDivider } from '../utils/colors';
+import { formatHeader, formatLabel, formatDivider, formatWarning } from '../utils/colors';
+import { soloRunIdOf } from '@/lib/run/identity';
 import type { ApiSessionDetailResponse } from '../types';
 
 function displayDetail(session: ApiSessionDetailResponse): string {
@@ -23,6 +24,7 @@ function displayDetail(session: ApiSessionDetailResponse): string {
 
   lines.push(formatLabel('Task ID', session.taskId));
   lines.push(formatLabel('Session ID', session.sessionId));
+  lines.push(formatLabel('Framework', session.framework ?? '—'));
   lines.push(formatLabel('Model', session.model ?? '—'));
   lines.push(formatLabel('User', session.user ?? '—'));
   lines.push(formatLabel('Query', session.query ?? '—'));
@@ -99,6 +101,7 @@ export function sessionCommand(): Command {
   cmd
     .description('Show session detail')
     .argument('<taskId>', 'Session task ID')
+    .option('--framework <name>', 'Row framework when the same taskId has several rows (e.g. opencode for the native row, opencode-proxy for the captured row); omitted = server default row')
     .option('--json', 'Output as JSON')
     .action(async (taskId, opts, command) => {
       const globalOpts = command.parent?.opts() ?? {};
@@ -106,16 +109,25 @@ export function sessionCommand(): Command {
         timeout: +globalOpts.timeout,
       });
 
-      const session = await client.getSession(taskId);
-      const stats = await client.getStats(taskId);
+      const framework: string | undefined = opts.framework;
+      const runId = soloRunIdOf(taskId, framework);
+      const session = await client.getSession(taskId, framework);
+      const stats = await client.getStats(taskId, framework);
+      // 没指定 --framework 时问一下服务端这一行是怎么选的：同 taskId 有多行
+      // （原生 + 抓取）就提示还可以用 --framework 看另一行
+      const selection = framework ? undefined : (await client.getRun(runId).catch(() => null))?.sessionSelection;
+      const defaulted = selection != null && !selection.pinned;
 
       if (opts.json) {
-        console.log(JSON.stringify({ session, stats }, null, 2));
+        console.log(JSON.stringify({ session, stats, framework: session.framework ?? null, defaulted, candidates: selection?.candidates ?? [] }, null, 2));
         return;
       }
 
       const output = displayDetail(session);
       console.log(output);
+      if (defaulted) {
+        console.log(formatWarning(`同 taskId "${taskId}" 有 ${selection!.candidates.length} 条记录（${selection!.candidates.join(', ')}），未指定 --framework，显示的是默认选中的 ${session.framework}；用 --framework <name> 查看其他记录`));
+      }
     });
 
   return cmd;

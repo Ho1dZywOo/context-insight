@@ -12,9 +12,11 @@
 // Turns 深链管线，与 Graph 成员定位同一收口。画布与 Overview 同款
 //（全宽滚动 + bg-muted/30 衬底 + gap-4 卡片栈）。
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { PerfPanorama } from "@/components/observe/PerfPanorama";
+import { notifyNotice } from "@/components/NoticeHud";
 import { useRunDataEpoch } from "@/lib/run/data-epoch";
+import { TURNS_PAGE_CAP, turnsTotalOf, turnsTruncatedNotice } from "@/lib/run/overview-data";
 import type { RunTimeSummary } from "@/lib/observe/run-time-summary";
 
 export interface RunPerfTabProps {
@@ -32,10 +34,28 @@ export function RunPerfTab({ runId, timeSummary, onOpenTurn, onOpenSearch }: Run
     const base = `/api/observe/run/${encodeURIComponent(runId)}`;
     return {
       executions: `${base}/executions`,
-      turns: `${base}/turns?page=1&pageSize=20000`,
+      // 全景一次请求到单页上限；超出的轮次不进时间线（见下方提示）
+      turns: `${base}/turns?page=1&pageSize=${TURNS_PAGE_CAP}`,
       bridges: `${base}/bridges`,
       toolStats: `${base}/tool-stats`,
     };
+  }, [runId, dataEpoch]);
+
+  // 轮次超过单页上限时全景只画了前一段：取一次总数（pageSize=1，不拉正文），
+  // 没取全就如实提示，不让人把「前 N 轮」当成整个 run
+  useEffect(() => {
+    let cancelled = false;
+    const base = `/api/observe/run/${encodeURIComponent(runId)}`;
+    void fetch(`${base}/turns?page=1&pageSize=1`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((body: { total?: unknown } | null) => {
+        if (cancelled || !body) return;
+        const total = turnsTotalOf(body, 0);
+        const msg = turnsTruncatedNotice("Perf 全景", Math.min(total, TURNS_PAGE_CAP), total);
+        if (msg) notifyNotice({ tone: "warning", title: "轮次未全部统计", description: msg });
+      })
+      .catch(() => { /* 取数失败不打扰：全景自身呈现 */ });
+    return () => { cancelled = true; };
   }, [runId, dataEpoch]);
 
   return (

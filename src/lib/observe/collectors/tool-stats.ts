@@ -281,10 +281,10 @@ export async function collectScopeToolStats(prisma: PrismaClient, scope: Observe
     t.p50Ms = percentile(t.durations, 0.5);
     t.p95Ms = percentile(t.durations, 0.95);
     t.avgMs = t.timedCalls > 0 ? Math.round(t.totalMs / t.timedCalls) : 0;
+    // 错误类别是闭集，全量给出：工具耗时卡的悬停按类别逐条列出
     t.errorTypes = [...t.errorTypeCounts.entries()]
       .map(([type, count]) => ({ type, count }))
-      .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type))
-      .slice(0, 5);
+      .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
     list.push({
       toolName: t.toolName,
       calls: t.calls,

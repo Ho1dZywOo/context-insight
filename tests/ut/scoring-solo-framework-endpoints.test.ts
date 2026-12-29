@@ -53,6 +53,7 @@ const { GET: runScoreGET, POST: runScorePOST } = handlers;
 const { runScorecardWithLlm, SCORER_VERSION, scorecardStore, SCORECARD_SCHEMA } = await import('@/lib/scoring');
 const { runScorecardWithMate } = await import('@/lib/scoring/core/run-mate');
 const { setMateToolCommand } = await import('@/lib/scoring/mate-agent/cli');
+const { loadRegistry } = await import('@/lib/scoring/registry');
 
 let tmpDir: string;
 let scoreDir: string;
@@ -65,8 +66,9 @@ beforeAll(() => {
   process.env.SCORING_ADJUDICATION_DIR = path.join(tmpDir, 'adjudications');
   setMateToolCommand('claude', 'fake-claude');
 
-  fakePrisma.session.findMany.mockImplementation(async (args: { where: { taskId: { in: string[] }; framework?: string } }) =>
-    ROWS.filter(r => args.where.taskId.in.includes(r.taskId) && (args.where.framework == null || r.framework === args.where.framework)));
+  // 解析 solo 成员时除按 taskId 集合查，还会按单个 taskId 再查一次同 taskId 的行（只取 framework）：两种查询形状都应答
+  fakePrisma.session.findMany.mockImplementation(async (args: { where: { taskId: { in: string[] } | string; framework?: string } }) =>
+    ROWS.filter(r => (typeof args.where.taskId === 'string' ? r.taskId === args.where.taskId : args.where.taskId.in.includes(r.taskId)) && (args.where.framework == null || r.framework === args.where.framework)));
   fakePrisma.session.findFirst.mockImplementation(async (args: { where: { taskId: string; framework?: string } }) =>
     ROWS.find(r => r.taskId === args.where.taskId && (args.where.framework == null || r.framework === args.where.framework)) ?? null);
   fakePrisma.turn.groupBy.mockImplementation(async (args: { where: { sessionId: { in: string[] } } }) =>
@@ -148,9 +150,16 @@ describe('solo 双行 run 级评分端点：framework 消歧', () => {
   });
 
   it('Mate 评审（mate-agent 底层 runScorecardWithMate）framework 传到装配', async () => {
-    const judge = JSON.stringify({ dimensionId: 'D3', items: [{ itemId: 'D3.correctness', score: 8, note: 'ok', evidence: [] }] });
-    spawnMock.mockReset().mockImplementation((_cmd: string, _args: string[], _opts: { cwd: string }) => ({
-      stdout: { on: (_ev: string, cb: (d: Buffer) => void) => cb(Buffer.from(judge)) },
+    // 评审员对本轮每个评审子项都给结论（正确性给分，其余判不适用），这次评审才算完成、才出卡
+    const registry = await loadRegistry();
+    const judge = (dim: string) => JSON.stringify({
+      dimensionId: dim,
+      items: registry.defs.filter(d => d.id === dim).flatMap(d => d.items.filter(i => i.scorerKind === 'llm')).map(i => i.id === 'D3.correctness'
+        ? { itemId: i.id, score: 8, note: 'ok', evidence: [] }
+        : { itemId: i.id, verdict: 'na' }),
+    });
+    spawnMock.mockReset().mockImplementation((_cmd: string, args: string[], _opts: { cwd: string }) => ({
+      stdout: { on: (_ev: string, cb: (d: Buffer) => void) => cb(Buffer.from(judge(/只评审 (D\d)/.exec(String(args[1]))?.[1] ?? 'D3'))) },
       stderr: { on: () => {} },
       on: (ev: string, cb: (...a: unknown[]) => void) => { if (ev === 'close') setTimeout(() => cb(0), 1); },
       kill: () => {},
@@ -160,6 +169,7 @@ describe('solo 双行 run 级评分端点：framework 消歧', () => {
       rootDir: path.join(tmpDir, 'mate-material'),
       store: { get: async () => null, put: async () => {}, list: async () => [], listForBaseline: async () => [], archive: async () => {} } as never,
     });
+    expect(card?.review?.outcome).toBe('completed');
     expectProxy(card);
   });
 

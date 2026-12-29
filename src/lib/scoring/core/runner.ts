@@ -26,6 +26,7 @@ import { JudgeJournal } from './judge-log';
 import { TrackedLlmClient } from './llm';
 import { CachedLlmClient, llmCacheDir } from './llm-cache';
 import { scorecardStore, fileIdOfSubject, type ScorecardStore } from './store';
+import { scoringSubjectId } from './subject-id';
 import type { ReviewStatus } from './review-status';
 import { SCORECARD_SCHEMA, type CardOutdated, type Scorecard } from './types';
 import { loadRegistry, type Registry } from '../registry';
@@ -59,6 +60,8 @@ export interface RunScorecardOptions {
   framework?: string;
   /** 调用方已经装配好的评分输入（Mate 评审与规则层共用一次装配） */
   assembled?: RunInput;
+  /** 只算不写盘（默认写）：调用方要把规则层与别的结论合并成一张卡、由它自己落盘时用 */
+  persist?: boolean;
 }
 
 export type ScoreReason = 'run-not-found' | 'no-sessions' | 'review-failed' | null;
@@ -130,18 +133,20 @@ export async function runScorecard(
 
   // 前置门：发起会话被截断 → 整卡出局（中止的卡不写盘、不进基线语料）
   if (run.sessions[0].input.finishReason === 'truncated') {
-    const card = baseCard(runId, run, registry, []);
+    const card = baseCard(scoringSubjectId(runId, options.framework), run, registry, []);
     return {
       card: { ...card, status: 'aborted', abortReason: 'truncated', framework: { totalScore: null, veto: null, coverage: 0, weightsUsed: {} } },
       reason: null,
     };
   }
 
+  // 评分对象 id：solo run 指明了会话类型时带上它，同一个 taskId 的两行各是一张卡
+  const subjectId = scoringSubjectId(runId, options.framework);
   const executed = await executeScorecard({
-    subject: { kind: 'run', id: runId }, defs: registry.defs, scorerOf: registry.scorerOf, run,
+    subject: { kind: 'run', id: subjectId }, defs: registry.defs, scorerOf: registry.scorerOf, run,
   });
-  const card = baseCard(runId, run, registry, executed.dimensions);
-  await (options.store ?? scorecardStore()).put(card);
+  const card = baseCard(subjectId, run, registry, executed.dimensions);
+  if (options.persist !== false) await (options.store ?? scorecardStore()).put(card);
   return { card, reason: null };
 }
 
@@ -160,15 +165,16 @@ export async function runScorecardWithLlm(
 
   // 过程日志（可维护性）：真实 provider 路径逐 attempt 落盘请求/响应（claude-jsonl
   // 格式，可导入分析）；注入 client 的测试路径不落盘。创建失败返回 null，绝不阻断评分
+  const subjectId = scoringSubjectId(runId, options.framework);
   const journal = options.llmClient
     ? null
     // 日志目录名用落盘文件名同款的转义（run id 里的冒号不能进目录名）
-    : JudgeJournal.create(fileIdOfSubject({ kind: 'run', id: runId }), { model: provider.model, concurrency: options.llmConcurrency ?? LLM_CONCURRENCY, scorerVersion: SCORER_VERSION, withSemantic: true });
-  const llm: LlmClient = options.llmClient ?? new TrackedLlmClient(provider, journal ?? undefined, runId);
+    : JudgeJournal.create(fileIdOfSubject({ kind: 'run', id: subjectId }), { model: provider.model, concurrency: options.llmConcurrency ?? LLM_CONCURRENCY, scorerVersion: SCORER_VERSION, withSemantic: true });
+  const llm: LlmClient = options.llmClient ?? new TrackedLlmClient(provider, journal ?? undefined, subjectId);
   const cached = new CachedLlmClient(llm, options.cacheDir ?? llmCacheDir(), LLM_PROMPT_VERSION);
 
   const executed = await executeScorecard({
-    subject: { kind: 'run', id: runId }, defs: registry.defs, scorerOf: registry.scorerOf, run,
+    subject: { kind: 'run', id: subjectId }, defs: registry.defs, scorerOf: registry.scorerOf, run,
     llm: cached, journal: journal ?? undefined, concurrency: options.llmConcurrency ?? LLM_CONCURRENCY, onProgress: options.onProgress,
   });
   // 评审模型没有答上：盘上原有的卡不动，这次评审不出卡
@@ -176,7 +182,7 @@ export async function runScorecardWithLlm(
     return { card: null, reason: 'review-failed', reviewStatus: executed.review };
   }
   const completedAt = new Date().toISOString();
-  const card = baseCard(runId, run, registry, executed.dimensions);
+  const card = baseCard(subjectId, run, registry, executed.dimensions);
   card.computedAt = completedAt;
   card.judgeCost = { calls: executed.judgeCalls, tokens: executed.judgeTokens };
   card.review = { reviewer: 'llm', tool: llm.model, completedAt, durationMs: executed.durationMs, outcome: executed.review.outcome };

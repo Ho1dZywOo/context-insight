@@ -16,7 +16,10 @@
 // - solo run / 单成员 run：member 缺省自动取唯一成员
 // - 多成员 run：member 必填（400 member-required）
 // - member ∉ scope：400 member-not-in-scope
-// 转发时 query 重写：剥 member，注入 taskId + framework（scope 成员消歧行）。
+// 转发时 query 重写：剥 member / taskId / framework，注入成员自己的 taskId +
+// framework（scope 成员消歧行）。客户端不能靠 query 里的 framework 换行——
+// solo run 要看同 taskId 的哪一行，由 runId 自己指定（solo:<taskId>:<framework>，
+// 见 run/identity），scope 解析后这里注入的就是那一行的 framework。
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withRouteLog } from '@/lib/api-route';

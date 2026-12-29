@@ -20,18 +20,79 @@ import { normalize } from './normalize';
 import { splitIntoTurns, resetIdCounter } from './turn-split';
 import type { TurnRow, ToolCallRow, SkillEventRow } from './turn-split';
 import { dedupSession, mergeSkillEvents, diffTurns, diffToolCalls, rankedKeyMap, keyByRankedTurn, detectRankedPrefixDrift } from './merge';
+import { missingSessionSource, SessionSourceMissingError } from './session-files';
 import { buildBridges, resetIdCounter as resetBridgeIdCounter } from './bridge-builder';
 import { backfillTurnNamesFromDispatches } from './dispatch-tools';
 import { splitExecutions, resetIdCounter as resetExecIdCounter } from './execution-split';
 import type { ExecutionRow } from './execution-split';
 import type { InteractionBridgeRow } from './bridge-builder';
 import type { RawInteraction, SubagentLinkageMaps } from '../shared/types';
+import type { StoredTurnFacts } from './adapters/contract';
 import { createLogger } from '@/lib/logger';
 
 const impLog = createLogger('import');
 
 function toDate(v: string | null): Date | null {
   return v ? new Date(v) : null;
+}
+
+/** 导入选项：`emptySessionRow: 'restore'` 让 0 轮会话也把 Session 行建回来
+ *  （回收站恢复用——占位会话「捕获中」、bundle 里没跑起来的成员行删除后要能
+ *  原样恢复）。导入向导 / CLI 不传：0 轮导出件不落行，与既有口径一致。 */
+export interface ImportSessionOptions {
+  emptySessionRow?: 'restore';
+}
+
+/** 同 taskId 下按「记录类」找到要合并进去的行（方案一：原生 / proxy 各一行） */
+async function findExistingSessionRow(
+  client: PrismaClient,
+  taskId: string,
+  recordingClass: string,
+): Promise<{ id: string; query: string | null } | null> {
+  const rows = await client.session.findMany({ where: { taskId } });
+  return rows.find(r => recordingClassOfSessionRow(r) === recordingClass) ?? null;
+}
+
+/** 并发导入同一会话时建行的冲突：两个请求都查不到既有行、都去 create，后者撞
+ *  (taskId, framework) 唯一索引（P2002）；SQLite 下也可能先撞成写锁冲突
+ *  （P2028 / P2034 / SQLITE_BUSY）。两者都该改走合并，而不是让后到的请求 500。
+ *  只按错误上的 code 字段判断、不引 Prisma 命名空间的值——命令行打包时
+ *  @prisma/client 被替换成只有 PrismaClient 的延迟入口（见 src/cli/prisma-client.ts）。 */
+function isConcurrentCreateConflict(e: unknown): boolean {
+  const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
+  if (code === 'P2002' || code === 'P2028' || code === 'P2034') return true;
+  return e instanceof Error && e.message.includes('SQLITE_BUSY');
+}
+
+/** 导出件读回时，把快照里逐轮落库的事实按位次盖回重新切分的轮（见
+ *  contract.StoredTurnFacts）。切分管线对导出件算不出的列——输入消息快照、
+ *  上下文占用、首 token 时延、采样参数、内容块 JSON——原样采用快照值；工具调用的
+ *  错误结论同样采用快照值：它是导入时按当时规则下的结论（含 `suspected`），
+ *  是快照事实，不走 ToolCallInfo 通道（那条通道会把 suspected 判成失败）。
+ *  快照与重新切分的轮数不一致时只盖能对上位次的部分。 */
+function applyStoredTurnFacts(turns: TurnRow[], toolCalls: ToolCallRow[], stored: StoredTurnFacts[] | null): void {
+  if (!stored) return;
+  const factsByIndex = new Map(stored.map(f => [f.turnIndex, f]));
+  const turnIndexById = new Map(turns.map(t => [t.id, t.turnIndex]));
+  for (const turn of turns) {
+    const f = factsByIndex.get(turn.turnIndex);
+    if (!f) continue;
+    turn.contentJson = f.contentJson;
+    turn.inputMessagesJson = f.inputMessagesJson;
+    turn.inputMessagesCount = f.inputMessagesCount;
+    turn.inputMessagesTokens = f.inputMessagesTokens;
+    turn.contextWindowPct = f.contextWindowPct;
+    turn.ttftMs = f.ttftMs;
+    turn.temperature = f.temperature;
+    turn.maxTokens = f.maxTokens;
+  }
+  for (const tc of toolCalls) {
+    const f = factsByIndex.get(turnIndexById.get(tc.turnId) ?? -1);
+    const storedCall = f?.toolCalls.find(c => c.toolCallId === tc.toolCallId);
+    if (!storedCall) continue;
+    tc.errorType = storedCall.errorType;
+    tc.errorMessage = storedCall.errorMessage;
+  }
 }
 
 /** 行的记录类（framework 身份，方案一：同 sid 原生/proxy 各一行）：
@@ -489,12 +550,13 @@ export async function importSession(
   sessionId: string,
   prisma?: PrismaClient,
   sourcePath?: string,
-  sourceType?: string
+  sourceType?: string,
+  options?: ImportSessionOptions,
 ): Promise<{ sessionId: string; imported: boolean; query: string | null; found: boolean }> {
   const tImport = Date.now();
   impLog.info('session import start', { sid: sessionId, source: sourceType ?? 'opencode-db', path: dbPath });
   try {
-    const r = await importSessionInner(dbPath, sessionId, prisma, sourcePath, sourceType);
+    const r = await importSessionInner(dbPath, sessionId, prisma, sourcePath, sourceType, options);
     impLog.info('session import done', { sid: sessionId, imported: r.imported, rowId: r.sessionId, ms: Date.now() - tImport });
     return r;
   } catch (e) {
@@ -508,7 +570,8 @@ async function importSessionInner(
   sessionId: string,
   prisma?: PrismaClient,
   sourcePath?: string,
-  sourceType?: string
+  sourceType?: string,
+  options?: ImportSessionOptions,
 ): Promise<{ sessionId: string; imported: boolean; query: string | null; found: boolean }> {
   const client = prisma ?? new PrismaClient();
   const srcType = sourceType ?? 'opencode-db';
@@ -552,6 +615,8 @@ async function importSessionInner(
     // （(taskId, framework) 唯一索引下还会让 patchXLakeColumns 的 meta 恢复
     // 撞唯一键）
     let declaredFramework: string | null = null;
+    // summary* 三列是否来自源的会话级声明：没声明就不在合并时拿 0 覆盖既有值
+    let summaryDeclared = false;
     if (srcType === 'claude-jsonl') {
       // wire 身份管线（身份是推导出来的）：ccMeta 载体声明 + 线上分类 +
       // version marker 组装，claude 布局是通用捕获入口，逻辑自持于此
@@ -581,6 +646,7 @@ async function importSessionInner(
       const declared = descriptor.readSessionMeta?.(dbPath, sessionId) ?? null;
       if (declared) {
         declaredFramework = declared.framework ?? null;
+        summaryDeclared = true;
         sessionMeta = {
           parentId: declared.parentId ?? null,
           title: declared.title ?? null,
@@ -615,9 +681,8 @@ async function importSessionInner(
       // .jsonl.7z/.jsonl.gz 压缩态（7z at rest）也算已存在占位；同 sid 双会话（方案一）
       // 按记录类匹配，避免占位判定打到另一行上
       if (srcType === 'claude-jsonl' && (fs.existsSync(dbPath) || fs.existsSync(`${dbPath}.7z`) || fs.existsSync(`${dbPath}.gz`))) {
-        const placeholderRows = await client.session.findMany({ where: { taskId: sessionId } });
-        const existing = placeholderRows.find(r => recordingClassOfSessionRow(r) === incomingRecordingClass);
-        if (existing) return { sessionId: existing.id, imported: false, query: existing.query ?? null, found: true };
+        const existing = await findExistingSessionRow(client, sessionId, incomingRecordingClass);
+        if (existing) return { sessionId: existing.id, imported: false, query: existing.query, found: true };
         // 返回行 id（非 taskId 形参）：import-file route 以 findUnique({ id })
         // 取回，返回 taskId 会查不到 → 响应 framework/version 落 null（丢徽标）
         const created = await client.session.create({
@@ -630,6 +695,46 @@ async function importSessionInner(
           },
         });
         return { sessionId: created.id, imported: true, query: null, found: true };
+      }
+      // 回收站恢复（options.emptySessionRow === 'restore'）：0 轮会话的行原样建回。
+      // 行上没有可从轮次重推的事实，全部取自快照的 Session 行；同记录类已有行
+      // 时不重复建（与占位分支同规则）。快照读不出行 → found:false，调用方保留快照
+      if (options?.emptySessionRow === 'restore') {
+        const storedRow = descriptor.readSessionRow?.(dbPath, sessionId) ?? null;
+        if (!storedRow) return { sessionId, imported: false, query: null, found: false };
+        const existing = await findExistingSessionRow(client, sessionId, incomingRecordingClass);
+        if (existing) return { sessionId: existing.id, imported: false, query: existing.query, found: true };
+        const created = await client.session.create({
+          data: {
+            taskId: sessionId,
+            label: storedRow.title,
+            query: storedRow.query,
+            framework: frameworkForCapture,
+            model: storedRow.model,
+            startTime: new Date(storedRow.startTime),
+            endTime: toDate(storedRow.endTime),
+            totalTokens: storedRow.totalTokens,
+            totalInputTokens: storedRow.totalInputTokens,
+            totalOutputTokens: storedRow.totalOutputTokens,
+            totalReasoningTokens: storedRow.totalReasoningTokens,
+            totalCacheReadTokens: storedRow.totalCacheReadTokens,
+            totalCacheWriteTokens: storedRow.totalCacheWriteTokens,
+            totalCost: storedRow.totalCost,
+            totalLatencyMs: storedRow.totalLatencyMs,
+            totalToolCallCount: storedRow.totalToolCallCount,
+            totalLlmCallCount: storedRow.totalLlmCallCount,
+            totalSkillLoadCount: storedRow.totalSkillLoadCount,
+            totalSubagentCount: storedRow.totalSubagentCount,
+            sourcePath: sourcePath ?? dbPath,
+            parentId: storedRow.parentId,
+            version: storedRow.version,
+            directory: storedRow.directory,
+            summaryAdditions: storedRow.summaryAdditions,
+            summaryDeletions: storedRow.summaryDeletions,
+            summaryFiles: storedRow.summaryFiles,
+          },
+        });
+        return { sessionId: created.id, imported: true, query: created.query, found: true };
       }
       return { sessionId, imported: false, query: null, found: false };
     }
@@ -666,7 +771,30 @@ async function importSessionInner(
     // 不覆盖来源侧已有名字；本路径的去重匹配只用 rankedKey（不含名字字段），
     // 回填不影响匹配。存量行的落库补丁见 persistTurnNameBackfill。
     backfillTurnNamesFromDispatches(turns, toolCalls);
+    // 导出件读回：快照里逐轮落库的事实盖回重新切分的轮（见 applyStoredTurnFacts）；
+    // 原生来源没有这个能力，照常全部由切分管线现算
+    applyStoredTurnFacts(turns, toolCalls, descriptor.readStoredTurns?.(dbPath, sessionId) ?? null);
     impLog.info('normalize+split', { sid: sessionId, ms: Date.now() - t3, turns: turns.length, toolCalls: toolCalls.length, skillEvents: skillEvents.length });
+
+    // 会话行上由本次导入决定的事实——新建与合并两条路径同一份，重导入 / 换位置
+    // 重导入后行上记的仍是这一次的来源
+    const sessionFacts = {
+      // 标签：源的会话级声明（导出件 Session.label / opencode 标题）优先，否则取
+      // 首条真人输入；会话没有编辑标签的功能，标签就是导入推导值
+      label: sessionMeta.title
+        ?? (truncateUtf16Safe(firstHumanQueryText(rawInteractions) ?? rawInteractions[0]?.content ?? '', 100) || null),
+      // 来源路径记这一次读的文件 / 目录（sourcePath 形参缺省时是 dbPath）
+      sourcePath: sourcePath ?? dbPath,
+      directory: sessionMeta.directory,
+      parentId: sessionMeta.parentId,
+      summary: summaryDeclared
+        ? {
+            summaryAdditions: sessionMeta.summaryAdditions,
+            summaryDeletions: sessionMeta.summaryDeletions,
+            summaryFiles: sessionMeta.summaryFiles,
+          }
+        : null,
+    };
 
     const t4 = Date.now();
     // ── 同 sid 已存会话匹配：按「记录类」对齐（方案一：原生与 proxy 捕获各一行）──
@@ -674,271 +802,298 @@ async function importSessionInner(
     // opencode-proxy / …。同 sid 同类 → merge（既有行为）；同 sid 异类 → 各建
     // 一行共存。旧数据兼容：早期捕获行 framework 无 -proxy 后缀——按 version
     // 标记推导记录类，framework 误标史（claude-code→opencode 修正）不参与判定。
-    const sessionRowsForTask = await client.session.findMany({ where: { taskId: sessionId } });
-    const existingSession = sessionRowsForTask.find(r => recordingClassOfSessionRow(r) === incomingRecordingClass) ?? null;
+    let existingSession = await findExistingSessionRow(client, sessionId, incomingRecordingClass);
+    // 并发导入同一会话（导入向导 4 路并发 / 自动导入撞上手工导入）：两个请求都
+    // 查不到既有行、都去建行，后到的撞 (taskId, framework) 唯一索引。撞上后重新
+    // 查一次既有行、改走合并（至多重试一次），不让后到的请求报错
+    for (;;) {
+      const dedupResult = dedupSession(existingSession?.id ?? null, sessionId);
+      impLog.info('dedup check', { sid: sessionId, ms: Date.now() - t4, shouldImport: dedupResult.shouldImport });
 
-    const dedupResult = dedupSession(existingSession?.id ?? null, sessionId);
-    impLog.info('dedup check', { sid: sessionId, ms: Date.now() - t4, shouldImport: dedupResult.shouldImport });
+      // ── 增量导入路径（dedup/merge）──
+      if (!dedupResult.shouldImport && dedupResult.existingSessionId) {
+        const t5 = Date.now();
+        const existingTurns = await client.turn.findMany({
+          where: { sessionId: dedupResult.existingSessionId },
+        });
+        const existingToolCalls = await client.toolCall.findMany({
+          where: { turnId: { in: existingTurns.map(t => t.id) } },
+        });
+        const existingSkillEvents = await client.skillEvent.findMany({
+          where: { turnId: { in: existingTurns.map(t => t.id) } },
+        });
 
-    // ── 增量导入路径（dedup/merge）──
-    if (!dedupResult.shouldImport && dedupResult.existingSessionId) {
-      const t5 = Date.now();
-      const existingTurns = await client.turn.findMany({
-        where: { sessionId: dedupResult.existingSessionId },
-      });
-      const existingToolCalls = await client.toolCall.findMany({
-        where: { turnId: { in: existingTurns.map(t => t.id) } },
-      });
-      const existingSkillEvents = await client.skillEvent.findMany({
-        where: { turnId: { in: existingTurns.map(t => t.id) } },
-      });
+        const existingSessionPrismaId = dedupResult.existingSessionId!;
 
-      const existingSessionPrismaId = dedupResult.existingSessionId!;
+        const existingTurnByRankedKey = keyByRankedTurn(existingTurns);
+        const incomingRankedKeys = rankedKeyMap(turns);
 
-      const existingTurnByRankedKey = keyByRankedTurn(existingTurns);
-      const incomingRankedKeys = rankedKeyMap(turns);
+        const newTurns = turns
+          .filter(t => !existingTurnByRankedKey.has(incomingRankedKeys.get(t)!))
+          .map(t => ({ ...t, sessionId: existingSessionPrismaId }));
 
-      const newTurns = turns
-        .filter(t => !existingTurnByRankedKey.has(incomingRankedKeys.get(t)!))
-        .map(t => ({ ...t, sessionId: existingSessionPrismaId }));
-
-      const turnIdRemap = new Map<string, string>();
-      for (const turn of turns) {
-        const existingDbId = existingTurnByRankedKey.get(incomingRankedKeys.get(turn)!)?.id;
-        if (existingDbId) {
-          turnIdRemap.set(turn.id, existingDbId);
-        }
-      }
-
-      const newTurnsData = newTurns.map(t => {
-        const { cost: _turnCost, subagentType: _subagentType, ...rest } = t;
-        return { ...rest, createdAt_ts: toDate(rest.createdAt_ts), completedAt: toDate(rest.completedAt) };
-      });
-
-      const remapTurnId = (id: string): string => turnIdRemap.get(id) ?? id;
-
-      const remappedToolCalls = toolCalls.map(tc => ({ ...tc, turnId: remapTurnId(tc.turnId) }));
-      const remappedSkillEvents = skillEvents.map(se => ({ ...se, turnId: remapTurnId(se.turnId) }));
-      const turnsForGraph = turns.map(t => {
-        const dbId = turnIdRemap.get(t.id);
-        return dbId ? { ...t, id: dbId } : t;
-      });
-      const executionGraph = buildExecutionGraph(
-        turnsForGraph, remappedToolCalls, remappedSkillEvents,
-        normalized as unknown as RawInteraction[], sessionId, linkageMaps,
-      );
-
-      // 工具调用合并：增量 + 漂移更新（diffToolCalls，与 deltaRefresh / turns
-      // 同语义——来源侧为权威）。历史缺陷：此前纯增量合并（mergeToolCalls）
-      // 使存量行永不更新——结果负载归一等提取约定修复后，存量会话重导入
-      // 无法自愈（v2 内容块 JSON 壳固化），只能删库重导。
-      // dispatchBridgeId 现网全空（桥接走 InteractionBridge 表），无抹除风险。
-      const existingTcByToolCallId = new Map<string, ToolCallRow>();
-      for (const tc of existingToolCalls) {
-        existingTcByToolCallId.set(tc.toolCallId, existingToolCallToRow(tc));
-      }
-      const { toInsert: newToolCalls, toUpdate: tcUpdates } = diffToolCalls(existingTcByToolCallId, remappedToolCalls);
-
-      const newToolCallsData = newToolCalls.map(tc => ({
-        ...tc,
-        startedAt: toDate(tc.startedAt),
-        completedAt: toDate(tc.completedAt),
-      }));
-
-      const appliedTcUpdates = tcUpdates.map(u => {
-        const mapped: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(u.data)) {
-          if (k === 'completedAt' || k === 'startedAt') {
-            mapped[k] = toDate(v as string | null);
-          } else {
-            mapped[k] = v;
+        const turnIdRemap = new Map<string, string>();
+        for (const turn of turns) {
+          const existingDbId = existingTurnByRankedKey.get(incomingRankedKeys.get(turn)!)?.id;
+          if (existingDbId) {
+            turnIdRemap.set(turn.id, existingDbId);
           }
         }
-        return { dbId: u.dbId, data: mapped };
-      });
 
-      const { rows: mergedSkillEventRows, nameUpdates: skillEventNameUpdates } = mergeSkillEvents(
-        existingSkillEvents.map(se => ({
-          id: se.id,
-          turnId: se.turnId,
-          skillName: se.skillName,
-          skillVersion: se.skillVersion,
-          eventType: se.eventType,
-          success: se.success,
-          errorMessage: se.errorMessage,
-          argsJson: se.argsJson,
-          startedAt: se.startedAt?.toISOString() ?? null,
-          completedAt: se.completedAt?.toISOString() ?? null,
-          durationMs: se.durationMs,
-        })),
-        remappedSkillEvents
-      );
+        const newTurnsData = newTurns.map(t => {
+          const { cost: _turnCost, subagentType: _subagentType, ...rest } = t;
+          return { ...rest, createdAt_ts: toDate(rest.createdAt_ts), completedAt: toDate(rest.completedAt) };
+        });
 
-      const newSkillEvents = mergedSkillEventRows.filter(
-        ms => !existingSkillEvents.some(es =>
-          es.turnId === ms.turnId && es.skillName === ms.skillName && es.eventType === ms.eventType
-        )
-      ).map(ms => ({ ...ms, turnId: remapTurnId(ms.turnId) }));
+        const remapTurnId = (id: string): string => turnIdRemap.get(id) ?? id;
 
-      const newSkillEventsData = newSkillEvents.map(se => ({
-        ...se,
-        startedAt: toDate(se.startedAt),
-        completedAt: toDate(se.completedAt),
-      }));
+        const remappedToolCalls = toolCalls.map(tc => ({ ...tc, turnId: remapTurnId(tc.turnId) }));
+        const remappedSkillEvents = skillEvents.map(se => ({ ...se, turnId: remapTurnId(se.turnId) }));
+        const turnsForGraph = turns.map(t => {
+          const dbId = turnIdRemap.get(t.id);
+          return dbId ? { ...t, id: dbId } : t;
+        });
+        const executionGraph = buildExecutionGraph(
+          turnsForGraph, remappedToolCalls, remappedSkillEvents,
+          normalized as unknown as RawInteraction[], sessionId, linkageMaps,
+        );
 
-      await client.$transaction(async (tx) => {
-        await batchCreateMany(tx, 'Turn' as Prisma.ModelName, newTurnsData);
-        await persistTurnNameBackfill(tx, turns, existingTurnByRankedKey, incomingRankedKeys);
-        await batchCreateMany(tx, 'ToolCall' as Prisma.ModelName, newToolCallsData);
-        // 工具调用漂移自愈：存量行由旧提取约定产出（如 v2 内容块整体
-        // stringify 的 JSON 壳）——重导入即采纳来源侧新值（量小，逐行 update）
-        for (const u of appliedTcUpdates) {
-          await tx.toolCall.update({ where: { id: u.dbId }, data: u.data });
+        // 工具调用合并：增量 + 漂移更新（diffToolCalls，与 deltaRefresh / turns
+        // 同语义——来源侧为权威）。历史缺陷：此前纯增量合并（mergeToolCalls）
+        // 使存量行永不更新——结果负载归一等提取约定修复后，存量会话重导入
+        // 无法自愈（v2 内容块 JSON 壳固化），只能删库重导。
+        // dispatchBridgeId 现网全空（桥接走 InteractionBridge 表），无抹除风险。
+        const existingTcByToolCallId = new Map<string, ToolCallRow>();
+        for (const tc of existingToolCalls) {
+          existingTcByToolCallId.set(tc.toolCallId, existingToolCallToRow(tc));
         }
-        await batchCreateMany(tx, 'SkillEvent' as Prisma.ModelName, newSkillEventsData);
-        // 名字漂移自愈：存量行由旧提取约定产出（如 opencode skill `id` 键
-        // 识别前回落工具名字面量）——采纳来源侧新名（量小，逐行 update）
-        for (const u of skillEventNameUpdates) {
-          await tx.skillEvent.update({ where: { id: u.dbId }, data: { skillName: u.skillName } });
-        }
-        await replaceExecutionGraph(tx, existingSessionPrismaId, executionGraph);
-      }, { maxWait: 30000, timeout: 60000 });
+        const { toInsert: newToolCalls, toUpdate: tcUpdates } = diffToolCalls(existingTcByToolCallId, remappedToolCalls);
 
-      // Update session aggregates from all turns (old + new)
-      const allTurnsAfterMerge = await client.turn.findMany({ where: { sessionId: existingSessionPrismaId } });
-      const allToolCallsAfterMerge = await client.toolCall.findMany({
-        where: { turnId: { in: allTurnsAfterMerge.map(t => t.id) } },
-      });
-      const allSkillEventsAfterMerge = await client.skillEvent.findMany({
-        where: { turnId: { in: allTurnsAfterMerge.map(t => t.id) } },
-      });
+        const newToolCallsData = newToolCalls.map(tc => ({
+          ...tc,
+          startedAt: toDate(tc.startedAt),
+          completedAt: toDate(tc.completedAt),
+        }));
 
-      const turnRowsForAgg = allTurnsAfterMerge.map(t => ({
-        ...t,
-        subagentType: null,
-        cost: 0,
-        createdAt_ts: t.createdAt_ts ? t.createdAt_ts.toISOString() : null,
-        completedAt: t.completedAt ? t.completedAt.toISOString() : null,
-      }));
-      const updatedAggregates = computeSessionAggregates(
-        turnRowsForAgg,
-        allToolCallsAfterMerge as unknown as ToolCallRow[],
-        allSkillEventsAfterMerge as unknown as SkillEventRow[],
+        const appliedTcUpdates = tcUpdates.map(u => {
+          const mapped: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(u.data)) {
+            if (k === 'completedAt' || k === 'startedAt') {
+              mapped[k] = toDate(v as string | null);
+            } else {
+              mapped[k] = v;
+            }
+          }
+          return { dbId: u.dbId, data: mapped };
+        });
+
+        const { rows: mergedSkillEventRows, nameUpdates: skillEventNameUpdates } = mergeSkillEvents(
+          existingSkillEvents.map(se => ({
+            id: se.id,
+            turnId: se.turnId,
+            skillName: se.skillName,
+            skillVersion: se.skillVersion,
+            eventType: se.eventType,
+            success: se.success,
+            errorMessage: se.errorMessage,
+            argsJson: se.argsJson,
+            startedAt: se.startedAt?.toISOString() ?? null,
+            completedAt: se.completedAt?.toISOString() ?? null,
+            durationMs: se.durationMs,
+          })),
+          remappedSkillEvents
+        );
+
+        const newSkillEvents = mergedSkillEventRows.filter(
+          ms => !existingSkillEvents.some(es =>
+            es.turnId === ms.turnId && es.skillName === ms.skillName && es.eventType === ms.eventType
+          )
+        ).map(ms => ({ ...ms, turnId: remapTurnId(ms.turnId) }));
+
+        const newSkillEventsData = newSkillEvents.map(se => ({
+          ...se,
+          startedAt: toDate(se.startedAt),
+          completedAt: toDate(se.completedAt),
+        }));
+
+        await client.$transaction(async (tx) => {
+          await batchCreateMany(tx, 'Turn' as Prisma.ModelName, newTurnsData);
+          await persistTurnNameBackfill(tx, turns, existingTurnByRankedKey, incomingRankedKeys);
+          await batchCreateMany(tx, 'ToolCall' as Prisma.ModelName, newToolCallsData);
+          // 工具调用漂移自愈：存量行由旧提取约定产出（如 v2 内容块整体
+          // stringify 的 JSON 壳）——重导入即采纳来源侧新值（量小，逐行 update）
+          for (const u of appliedTcUpdates) {
+            await tx.toolCall.update({ where: { id: u.dbId }, data: u.data });
+          }
+          await batchCreateMany(tx, 'SkillEvent' as Prisma.ModelName, newSkillEventsData);
+          // 名字漂移自愈：存量行由旧提取约定产出（如 opencode skill `id` 键
+          // 识别前回落工具名字面量）——采纳来源侧新名（量小，逐行 update）
+          for (const u of skillEventNameUpdates) {
+            await tx.skillEvent.update({ where: { id: u.dbId }, data: { skillName: u.skillName } });
+          }
+          await replaceExecutionGraph(tx, existingSessionPrismaId, executionGraph);
+        }, { maxWait: 30000, timeout: 60000 });
+
+        // Update session aggregates from all turns (old + new)
+        const allTurnsAfterMerge = await client.turn.findMany({ where: { sessionId: existingSessionPrismaId } });
+        const allToolCallsAfterMerge = await client.toolCall.findMany({
+          where: { turnId: { in: allTurnsAfterMerge.map(t => t.id) } },
+        });
+        const allSkillEventsAfterMerge = await client.skillEvent.findMany({
+          where: { turnId: { in: allTurnsAfterMerge.map(t => t.id) } },
+        });
+
+        const turnRowsForAgg = allTurnsAfterMerge.map(t => ({
+          ...t,
+          subagentType: null,
+          cost: 0,
+          createdAt_ts: t.createdAt_ts ? t.createdAt_ts.toISOString() : null,
+          completedAt: t.completedAt ? t.completedAt.toISOString() : null,
+        }));
+        const updatedAggregates = computeSessionAggregates(
+          turnRowsForAgg,
+          allToolCallsAfterMerge as unknown as ToolCallRow[],
+          allSkillEventsAfterMerge as unknown as SkillEventRow[],
+        );
+
+        const query = resolveSessionQuery(sessionMeta, allTurnsAfterMerge);
+        const safeNum = (n: number) => (typeof n === 'number' && !isNaN(n)) ? n : 0;
+        const safeDate = (d: Date | null) => d instanceof Date && !isNaN(d.getTime()) ? d : null;
+        const updateData = {
+          // 修复历史脏数据：老代码把 opencode 捕获建成 framework=claude-code，
+          // merge 路径此前不回填 framework/version → 列表一直错显 Claude 徽标。
+          // proxy 捕获重导入/刷新时用捕获文件内的 source 标记矫正归属。
+          ...(srcType === 'claude-jsonl' && proxyVersionMarker ? {
+            framework: frameworkForCapture,
+            version: sessionMeta.version,
+          } : {}),
+          // 合并同样记下这一次的来源：此前合并路径不更新 sourcePath / label /
+          // directory——导出件换目录重导入、会话换了来源文件后，行上仍是旧路径
+          // （刷新按旧路径找源 → 找不到），标签也停在第一次导入时的推导值。
+          // summary* 只在源有会话级声明时写（没声明不拿 0 覆盖既有值）
+          label: sessionFacts.label,
+          sourcePath: sessionFacts.sourcePath,
+          ...(sessionFacts.directory != null ? { directory: sessionFacts.directory } : {}),
+          ...(sessionFacts.parentId != null ? { parentId: sessionFacts.parentId } : {}),
+          ...(sessionFacts.summary ?? {}),
+          // 首轮时刻随轮次走：只在这次读到轮次时更新
+          ...(turns.length > 0 && updatedAggregates.startTime ? { startTime: updatedAggregates.startTime } : {}),
+          totalTokens: safeNum(updatedAggregates.totalTokens),
+          totalInputTokens: safeNum(updatedAggregates.totalInputTokens),
+          totalOutputTokens: safeNum(updatedAggregates.totalOutputTokens),
+          totalReasoningTokens: safeNum(updatedAggregates.totalReasoningTokens),
+          totalCacheReadTokens: safeNum(updatedAggregates.totalCacheReadTokens),
+          totalCacheWriteTokens: safeNum(updatedAggregates.totalCacheWriteTokens),
+          totalCost: safeNum(updatedAggregates.totalCost),
+          totalLatencyMs: safeNum(updatedAggregates.totalLatencyMs),
+          totalToolCallCount: safeNum(updatedAggregates.totalToolCallCount),
+          totalLlmCallCount: safeNum(updatedAggregates.totalLlmCallCount),
+          totalSkillLoadCount: safeNum(updatedAggregates.totalSkillLoadCount),
+          totalSubagentCount: safeNum(updatedAggregates.totalSubagentCount),
+          endTime: safeDate(updatedAggregates.endTime),
+          rootExecutionId: executionGraph.rootExecutionId,
+          ...(query ? { query } : {}),
+          ...(updatedAggregates.model ? { model: updatedAggregates.model } : {}),
+        };
+        await client.session.update({
+          where: { id: existingSessionPrismaId },
+          data: updateData,
+        });
+
+        impLog.info('merge path total', { sid: sessionId, ms: Date.now() - t5, overallMs: Date.now() - t0 });
+        return { sessionId: dedupResult.existingSessionId, imported: false, query: query, found: true };
+      }
+
+      // ── 新建 session 路径 ──
+      const t6 = Date.now();
+      const executionGraph = buildExecutionGraph(
+        turns, toolCalls, skillEvents,
+        normalized as unknown as RawInteraction[], sessionId, linkageMaps,
       );
+      const rootExecutionId = executionGraph.rootExecutionId;
 
-      const query = resolveSessionQuery(sessionMeta, allTurnsAfterMerge);
-      const safeNum = (n: number) => (typeof n === 'number' && !isNaN(n)) ? n : 0;
-      const safeDate = (d: Date | null) => d instanceof Date && !isNaN(d.getTime()) ? d : null;
-      const updateData = {
-        // 修复历史脏数据：老代码把 opencode 捕获建成 framework=claude-code，
-        // merge 路径此前不回填 framework/version → 列表一直错显 Claude 徽标。
-        // proxy 捕获重导入/刷新时用捕获文件内的 source 标记矫正归属。
-        ...(srcType === 'claude-jsonl' && proxyVersionMarker ? {
-          framework: frameworkForCapture,
-          version: sessionMeta.version,
-        } : {}),
-        totalTokens: safeNum(updatedAggregates.totalTokens),
-        totalInputTokens: safeNum(updatedAggregates.totalInputTokens),
-        totalOutputTokens: safeNum(updatedAggregates.totalOutputTokens),
-        totalReasoningTokens: safeNum(updatedAggregates.totalReasoningTokens),
-        totalCacheReadTokens: safeNum(updatedAggregates.totalCacheReadTokens),
-        totalCacheWriteTokens: safeNum(updatedAggregates.totalCacheWriteTokens),
-        totalCost: safeNum(updatedAggregates.totalCost),
-        totalLatencyMs: safeNum(updatedAggregates.totalLatencyMs),
-        totalToolCallCount: safeNum(updatedAggregates.totalToolCallCount),
-        totalLlmCallCount: safeNum(updatedAggregates.totalLlmCallCount),
-        totalSkillLoadCount: safeNum(updatedAggregates.totalSkillLoadCount),
-        totalSubagentCount: safeNum(updatedAggregates.totalSubagentCount),
-        endTime: safeDate(updatedAggregates.endTime),
-        rootExecutionId: executionGraph.rootExecutionId,
-        ...(query ? { query } : {}),
-        ...(updatedAggregates.model ? { model: updatedAggregates.model } : {}),
-      };
-      await client.session.update({
-        where: { id: existingSessionPrismaId },
-        data: updateData,
+      const aggregates = computeSessionAggregates(turns, toolCalls, skillEvents);
+      const sessionQuery = resolveSessionQuery(sessionMeta, rawInteractions);
+
+      const createdSessionId = await client.$transaction(async (tx) => {
+        const ts0 = Date.now();
+        const sessionRow = await tx.session.create({
+          data: {
+            taskId: sessionId,
+            label: sessionFacts.label,
+            query: sessionQuery,
+            framework: frameworkForCapture,
+            model: aggregates.model,
+            startTime: aggregates.startTime,
+            endTime: aggregates.endTime,
+            totalTokens: aggregates.totalTokens,
+            totalInputTokens: aggregates.totalInputTokens,
+            totalOutputTokens: aggregates.totalOutputTokens,
+            totalReasoningTokens: aggregates.totalReasoningTokens,
+            totalCacheReadTokens: aggregates.totalCacheReadTokens,
+            totalCacheWriteTokens: aggregates.totalCacheWriteTokens,
+            totalCost: aggregates.totalCost,
+            totalLatencyMs: aggregates.totalLatencyMs,
+            totalToolCallCount: aggregates.totalToolCallCount,
+            totalLlmCallCount: aggregates.totalLlmCallCount,
+            totalSkillLoadCount: aggregates.totalSkillLoadCount,
+            totalSubagentCount: aggregates.totalSubagentCount,
+            rootExecutionId: rootExecutionId,
+            sourcePath: sessionFacts.sourcePath,
+            parentId: sessionFacts.parentId,
+            version: sessionMeta.version,
+            directory: sessionFacts.directory,
+            summaryAdditions: sessionFacts.summary?.summaryAdditions ?? 0,
+            summaryDeletions: sessionFacts.summary?.summaryDeletions ?? 0,
+            summaryFiles: sessionFacts.summary?.summaryFiles ?? 0,
+          },
+        });
+        const sid = sessionRow.id;
+        impLog.info('session.create', { sid: sessionId, ms: Date.now() - ts0 });
+
+        const turnsData = turns.map(t => {
+          const { cost: _turnCost, subagentType: _subagentType, ...rest } = t;
+          return { ...rest, sessionId: sid, createdAt_ts: toDate(rest.createdAt_ts), completedAt: toDate(rest.completedAt) };
+        });
+
+        const toolCallsData = toolCalls.map(tc => ({
+          ...tc,
+          startedAt: toDate(tc.startedAt),
+          completedAt: toDate(tc.completedAt),
+        }));
+
+        const skillEventsData = skillEvents.map(se => ({
+          ...se,
+          startedAt: toDate(se.startedAt),
+          completedAt: toDate(se.completedAt),
+        }));
+
+        const ts1 = Date.now();
+        await batchCreateMany(tx, 'Turn' as Prisma.ModelName, turnsData);
+        await batchCreateMany(tx, 'ToolCall' as Prisma.ModelName, toolCallsData);
+        await batchCreateMany(tx, 'SkillEvent' as Prisma.ModelName, skillEventsData);
+        await replaceExecutionGraph(tx, sid, executionGraph);
+        impLog.info('sessionSkill.createMany', { sid: sessionId, rows: executionGraph.sessionSkillsData.length });
+
+        return sid;
+      }, { maxWait: 30000, timeout: 60000 }).catch(async (e: unknown) => {
+        // 建行撞上并发导入（见 for(;;) 处注释）：重新查既有行、改走合并；查不到
+        // 仍不是并发（如数据本身冲突）就原样抛出
+        if (isConcurrentCreateConflict(e)) {
+          const raced = await findExistingSessionRow(client, sessionId, incomingRecordingClass);
+          if (raced) {
+            impLog.warn('session.create conflict → merge', { sid: sessionId, error: e instanceof Error ? e.message : String(e) });
+            existingSession = raced;
+            return null;
+          }
+        }
+        throw e;
       });
+      if (createdSessionId == null) continue;
 
-      impLog.info('merge path total', { sid: sessionId, ms: Date.now() - t5, overallMs: Date.now() - t0 });
-      return { sessionId: dedupResult.existingSessionId, imported: false, query: query, found: true };
-    }
-
-    // ── 新建 session 路径 ──
-    const t6 = Date.now();
-    const executionGraph = buildExecutionGraph(
-      turns, toolCalls, skillEvents,
-      normalized as unknown as RawInteraction[], sessionId, linkageMaps,
-    );
-    const rootExecutionId = executionGraph.rootExecutionId;
-
-    const aggregates = computeSessionAggregates(turns, toolCalls, skillEvents);
-    const sessionQuery = resolveSessionQuery(sessionMeta, rawInteractions);
-
-    const createdSessionId = await client.$transaction(async (tx) => {
-      const ts0 = Date.now();
-      const sessionRow = await tx.session.create({
-        data: {
-          taskId: sessionId,
-          label: truncateUtf16Safe(firstHumanQueryText(rawInteractions) ?? rawInteractions[0]?.content ?? '', 100) || null,
-          query: sessionQuery,
-          framework: frameworkForCapture,
-          model: aggregates.model,
-          startTime: aggregates.startTime,
-          endTime: aggregates.endTime,
-          totalTokens: aggregates.totalTokens,
-          totalInputTokens: aggregates.totalInputTokens,
-          totalOutputTokens: aggregates.totalOutputTokens,
-          totalReasoningTokens: aggregates.totalReasoningTokens,
-          totalCacheReadTokens: aggregates.totalCacheReadTokens,
-          totalCacheWriteTokens: aggregates.totalCacheWriteTokens,
-          totalCost: aggregates.totalCost,
-          totalLatencyMs: aggregates.totalLatencyMs,
-          totalToolCallCount: aggregates.totalToolCallCount,
-          totalLlmCallCount: aggregates.totalLlmCallCount,
-          totalSkillLoadCount: aggregates.totalSkillLoadCount,
-          totalSubagentCount: aggregates.totalSubagentCount,
-          rootExecutionId: rootExecutionId,
-          sourcePath: sourcePath ?? dbPath,
-          parentId: sessionMeta.parentId,
-          version: sessionMeta.version,
-          directory: sessionMeta.directory,
-          summaryAdditions: sessionMeta.summaryAdditions,
-          summaryDeletions: sessionMeta.summaryDeletions,
-          summaryFiles: sessionMeta.summaryFiles,
-        },
-      });
-      const sid = sessionRow.id;
-      impLog.info('session.create', { sid: sessionId, ms: Date.now() - ts0 });
-
-      const turnsData = turns.map(t => {
-        const { cost: _turnCost, subagentType: _subagentType, ...rest } = t;
-        return { ...rest, sessionId: sid, createdAt_ts: toDate(rest.createdAt_ts), completedAt: toDate(rest.completedAt) };
-      });
-
-      const toolCallsData = toolCalls.map(tc => ({
-        ...tc,
-        startedAt: toDate(tc.startedAt),
-        completedAt: toDate(tc.completedAt),
-      }));
-
-      const skillEventsData = skillEvents.map(se => ({
-        ...se,
-        startedAt: toDate(se.startedAt),
-        completedAt: toDate(se.completedAt),
-      }));
-
-      const ts1 = Date.now();
-      await batchCreateMany(tx, 'Turn' as Prisma.ModelName, turnsData);
-      await batchCreateMany(tx, 'ToolCall' as Prisma.ModelName, toolCallsData);
-      await batchCreateMany(tx, 'SkillEvent' as Prisma.ModelName, skillEventsData);
-      await replaceExecutionGraph(tx, sid, executionGraph);
-      impLog.info('sessionSkill.createMany', { sid: sessionId, rows: executionGraph.sessionSkillsData.length });
-
-      return sid;
-    }, { maxWait: 30000, timeout: 60000 });
-
-    impLog.info('new path total', { sid: sessionId, ms: Date.now() - t6, overallMs: Date.now() - t0 });
-    return { sessionId: createdSessionId, imported: true, query: sessionQuery, found: true };
+      impLog.info('new path total', { sid: sessionId, ms: Date.now() - t6, overallMs: Date.now() - t0 });
+      return { sessionId: createdSessionId, imported: true, query: sessionQuery, found: true };
+    } // for(;;)
   } finally {
     if (sharedDb) sharedDb.close();
     if (!prisma) await client.$disconnect();
@@ -1040,6 +1195,11 @@ export async function deltaRefreshSession(
   if (!session || !session.sourcePath) {
     throw new Error(`Session not found or no sourcePath: "${sessionId}"`);
   }
+  // 源已不在盘上（文件被删 / 被移 / 换了机器）：此前 readSession 读到空就按
+  // 「新增 0 轮、更新 0 轮」报成功，用户以为会话是最新的。读库前先判，明确报错
+  if (missingSessionSource(session)) {
+    throw new SessionSourceMissingError(session.sourcePath);
+  }
 
   // 适配器路由（格式轴单点 = sourceOfSessionRow；容器导出件里的 claude 会话
   // framework 是 claude-code 而 sourcePath 是 insight 导出 db，按 framework 反查
@@ -1102,6 +1262,9 @@ export async function deltaRefreshSession(
     // 名字空缺补值 null→非 null 可能触发一次全量替换——替换路径以补齐后的
     // turns 重建（自愈），属预期行为而非误判。
     backfillTurnNamesFromDispatches(turns, toolCalls);
+    // 导出件读回的轮（容器导出件作源）：快照里逐轮落库的事实盖回（与导入同源），
+    // 否则漂移比对会把每次刷新都当成这些列「变了」
+    applyStoredTurnFacts(turns, toolCalls, descriptor.readStoredTurns?.(session.sourcePath, sessionId) ?? null);
 
     const existingTurns = await prisma.turn.findMany({ where: { sessionId: session.id } });
     const existingToolCalls = await prisma.toolCall.findMany({

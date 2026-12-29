@@ -21,6 +21,26 @@ export interface RunOverviewPanelData {
   subagentCount: number
   turns: OverviewTurn[]
   skills: OverviewSkill[]
+  /** 服务端报告的轮次总数（turns 响应的 total） */
+  turnsTotal: number
+  /** 轮次端点单页最多返回 TURNS_PAGE_CAP 条：总数超过已取到的条数时，面板里的
+   *  轮次统计只覆盖前面一段 */
+  turnsTruncated: boolean
+}
+
+/** 轮次端点单页上限（与 collectors/turns.ts 的 MAX_PAGE_SIZE 一致）：Overview
+ *  与 Perf 全景一次请求这么多，超出的轮次不在统计里 */
+export const TURNS_PAGE_CAP = 20_000
+
+/** 轮次没有全部取到时的提示文案；取全了返回 null */
+export function turnsTruncatedNotice(scope: string, loaded: number, total: number): string | null {
+  return total > loaded ? `${scope}只统计了前 ${loaded.toLocaleString("en-US")} 轮，共 ${total.toLocaleString("en-US")} 轮` : null
+}
+
+/** 从轮次端点的响应里读总数：不是数字时按已返回的条数算（不凭空报截断） */
+export function turnsTotalOf(body: { total?: unknown; items?: unknown[] } | null | undefined, loaded: number): number {
+  const total = body?.total
+  return typeof total === "number" && Number.isFinite(total) ? total : loaded
 }
 
 const cache = new Map<string, { p: Promise<RunOverviewPanelData>; ts: number }>()
@@ -41,19 +61,24 @@ export function prefetchRunOverview(runId: string, opts?: { fresh?: boolean }): 
     const [execRes, turnsRes, skillsRes] = await Promise.all([
       fetch(`${base}/executions`),
       // Overview 全量消费（Perf 全景同款先例）：单页放行至硬上限，跨成员轮次混排；
-      // 错误信息经服务端预算摘要（includeErrorDigest）——不请求工具结果原文
-      fetch(`${base}/turns?page=1&pageSize=20000&includeErrorDigest=true`),
+      // 错误信息经服务端预算摘要（includeErrorDigest）——不请求工具结果原文。
+      // 响应的 total 大于取到的条数时说明轮次没取全，面板要如实提示
+      fetch(`${base}/turns?page=1&pageSize=${TURNS_PAGE_CAP}&includeErrorDigest=true`),
       fetch(`${base}/skills`),
     ])
     if (!execRes.ok) throw new Error(`executions ${execRes.status}`)
     const execData = (await execRes.json()) as { items?: AgentItem[]; subagentCount?: number }
     const turnsData = turnsRes.ok ? await turnsRes.json() : null
     const skillsData = skillsRes.ok ? await skillsRes.json() : null
+    const turns: OverviewTurn[] = Array.isArray(turnsData?.items) ? turnsData.items : []
+    const turnsTotal = turnsTotalOf(turnsData, turns.length)
     return {
       agents: Array.isArray(execData.items) ? execData.items : [],
       subagentCount: typeof execData.subagentCount === "number" ? execData.subagentCount : 0,
-      turns: Array.isArray(turnsData?.items) ? turnsData.items : [],
+      turns,
       skills: Array.isArray(skillsData?.skills) ? skillsData.skills : [],
+      turnsTotal,
+      turnsTruncated: turnsTotal > turns.length,
     }
   })()
   // 失败不缓存（下次进入重试）；同时为页面级 fire-and-forget 预取兜住未处理拒绝

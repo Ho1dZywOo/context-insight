@@ -59,7 +59,6 @@ function adoptLegacyRecord(ctx) {
         port,
         launcher: hasPid(old.launcher) ? old.launcher : null,
         next: hasPid(old.next) ? old.next : null,
-        agents: Array.isArray(old.agents) ? old.agents.filter(hasPid) : [],
         packageDir: null,
         product: ctx.pkgName,
         version: null,

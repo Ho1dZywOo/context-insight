@@ -57,11 +57,12 @@ export function sessionsCommand(): Command {
       });
 
       const limit = +opts.limit;
-      const offset = +opts.offset;
-      const page = Math.floor(offset / limit) + 1;
+      // 按条跳过直接交给端点（offset 优先于 page）：旧的「偏移换算成页号」只在
+      // 偏移恰好是页长整数倍时才等价，其余偏移会被整页取整
+      const offset = Math.max(0, Math.floor(+opts.offset || 0));
 
       const response = await client.listSessions({
-        page,
+        offset,
         pageSize: limit,
         user: opts.user,
       });
@@ -71,7 +72,7 @@ export function sessionsCommand(): Command {
         return;
       }
 
-      const rows = response.items as ApiSessionListItem[];
+      const rows = response.items;
       const table = renderTable(SESSION_COLUMNS, rows as unknown as Record<string, unknown>[], renderSessionRow as unknown as (row: Record<string, unknown>, key: string) => string);
 
       console.log(formatHeader('Sessions'));
@@ -81,7 +82,9 @@ export function sessionsCommand(): Command {
       const totalCost = rows.reduce((sum, r) => sum + (r.totalCost ?? 0), 0);
 
       console.log('');
-      console.log(theme.muted(`Total: ${response.total} sessions │ Page ${response.page} │ Tokens: ${formatTokens(totalTokens)} │ Cost: ${formatCost(totalCost)}`));
+      console.log(theme.muted(
+        `Total: ${response.total} sessions │ Page ${response.page}${offset > 0 ? ` │ Offset ${offset}` : ''} │ Tokens: ${formatTokens(totalTokens)} │ Cost: ${formatCost(totalCost)}`,
+      ));
     });
 
   return cmd;

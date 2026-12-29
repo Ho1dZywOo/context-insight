@@ -18,7 +18,7 @@
 
 import type { PrismaClient } from '@prisma/client';
 import { readRun, type StoredRun } from '@/lib/run/run-store';
-import { isSoloRunId, soloTaskIdOf } from '@/lib/run/identity';
+import { effectiveSoloFramework, isSoloRunId, soloTaskIdOf } from '@/lib/run/identity';
 import { joinSessionRefs, sessionRefsByTaskIds } from '@/lib/run/session-link';
 import { mapBounded } from '@/lib/shared/map-bounded';
 import type { SessionRef } from '@/lib/run/model';
@@ -91,7 +91,9 @@ export function rootIndexOf(sessions: Array<{ nodeId: string | null; startedAt: 
 async function memberSeeds(runId: string, prisma: PrismaClient, preloaded: StoredRun | null | undefined, framework?: string): Promise<{ seeds: MemberSeed[]; stored: StoredRun | null } | null> {
   if (isSoloRunId(runId)) {
     const taskId = soloTaskIdOf(runId)!;
-    const refs = await sessionRefsByTaskIds([taskId], prisma, framework);
+    // runId 里写明了 framework（solo:<taskId>:<framework>）就只装配那一行——同一个
+    // taskId 的原生行和抓取行各评各的；旧写法才看 ?framework=
+    const refs = await sessionRefsByTaskIds([taskId], prisma, effectiveSoloFramework(runId, framework));
     const ref = refs.get(taskId);
     return ref ? { seeds: [{ taskId, framework: ref.framework, nodeId: null, name: null, startedAt: ref.startTime }], stored: null } : null;
   }  const stored = preloaded !== undefined ? preloaded : readRun(runId);

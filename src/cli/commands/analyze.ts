@@ -17,6 +17,7 @@ export function analyzeCommand(): Command {
   cmd
     .description('AI-powered workflow analysis for a session')
     .argument('<taskId>', 'Session task ID')
+    .option('--framework <name>', 'Row framework when the same taskId has several rows (native vs captured); omitted = server default row')
     .option('--base-url <url>', 'AI provider base URL')
     .option('--api-key <key>', 'AI provider API key')
     .option('--model <model>', 'AI model to use', 'gpt-4o-mini')
@@ -47,7 +48,7 @@ export function analyzeCommand(): Command {
       console.log('');
       console.log('Analyzing...');
 
-      const response = await client.analyzeWorkflow(taskId, provider);
+      const response = await client.analyzeWorkflow(taskId, provider, opts.framework);
 
       if (opts.json) {
         console.log(JSON.stringify(response, null, 2));
@@ -66,6 +67,13 @@ export function analyzeCommand(): Command {
       lines.push(formatLabel('Active Time', formatDuration(workflow.summary.totalActiveTimeMs)));
       lines.push(formatLabel('Wait Time', formatDuration(workflow.summary.totalWaitTimeMs)));
       lines.push(formatLabel('Active %', `${workflow.summary.activeTimePct}%`));
+      // 分析的输入有长度上限：模型没看到整个会话时如实说明覆盖到了哪里
+      if (workflow.coverage) {
+        const c = workflow.coverage;
+        lines.push(formatLabel('Coverage', c.truncated
+          ? `Truncated: analyzed ${c.analyzedTurns} of ${c.candidateTurns} turns (up to turn #${c.lastTurnIndex}, ${c.totalTurns} turns in total)`
+          : `Full: analyzed ${c.analyzedTurns} turns`));
+      }
       lines.push('');
 
       for (const phase of workflow.phases) {

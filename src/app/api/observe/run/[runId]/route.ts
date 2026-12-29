@@ -7,8 +7,9 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 // GET    /api/observe/run/[runId] —— Run 详情：view-model + 成员会话 join。
-//          runId = solo:<taskId>（刀H）：无主 session 合成单例 run（不读
-//          run-store，framework 查询参数消歧同 sid 双行）。
+//          runId 是 solo run 时（solo:<taskId> 或 solo:<taskId>:<framework>）为
+//          无主 session 合成单例 run（不读 run-store）；同 sid 双行靠 runId 里的
+//          framework 定位，旧写法才看 ?framework= 查询参数。
 // DELETE /api/observe/run/[runId] —— 删 run 目录，并级联清理由它导入的成员
 //          会话行（owned 精确对，删除前经级联内部 best-effort 归档回收站，
 //          响应回传 recycle 条目名供前端撤销/手动恢复；run 目录本身删除后
@@ -95,11 +96,12 @@ export const GET = withRouteLog(
   async (request: NextRequest, { params }: { params: Promise<{ runId: string }> }) => {
     const { runId } = await params;
     try {
-      // solo:<taskId>（刀H）：单例合成 run——kind='solo' 供工作台显示「会话」标
+      // solo run（刀H）：单例合成 run——kind='solo' 供工作台显示「会话」标。
+      // framework 写在 runId 里（solo:<taskId>:<framework>）；旧写法才看 ?framework=
       if (isSoloRunId(runId)) {
         const taskId = soloTaskIdOf(runId)!;
-        const framework = request.nextUrl.searchParams.get('framework') ?? undefined;
-        const solo = await resolveSoloRun(prisma, taskId, framework);
+        const framework = request.nextUrl.searchParams.get('framework');
+        const solo = await resolveSoloRun(prisma, runId, framework);
         if (!solo) {
           return NextResponse.json(
             { error: `Session not found: ${taskId}`, reason: 'session-not-found' },
@@ -122,6 +124,8 @@ export const GET = withRouteLog(
             finishedAt: solo.ref.endTime,
             import: null,
           },
+          // 这一行是不是按默认规则选的（只给 taskId 且同 taskId 多行时 pinned=false）
+          sessionSelection: solo.selection,
           viewModel: vm,
           memberStats,
           members,

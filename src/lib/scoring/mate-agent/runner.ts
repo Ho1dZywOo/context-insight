@@ -19,8 +19,9 @@ import { logWarn } from '@/lib/logger';
 import { insightDataHome } from '../../ingest/import-paths';
 import type { DimensionDefinition, ScoreItemSchema } from '../core/schema';
 import { normalizeMateParsed, type MateAgentItem } from './coerce';
+import type { ReviewErrorKind } from '../core/review-error';
 import {
-  detectMateAgentTools, mateNonRetryableReason, resolveMateModel, mateFailureReason, mateSpawnSpec, mateToolReadiness, probeOpenCodeRun,
+  detectMateAgentTools, mateNonRetryableReason, providerErrorOf, resolveMateModel, mateFailureReason, mateSpawnSpec, mateToolReadiness, probeOpenCodeRun,
   type MateSpawnSpec, type MateAgentTool,
 } from './cli';
 
@@ -127,6 +128,9 @@ export interface DimensionRunResult {
   /** 额度用完、认证失败、CLI 不可用这类：再跑其他维度也是同样结果，编排层据此不再起后面的维度 */
   nonRetryable?: boolean;
   durationMs: number;
+  /** 失败的归因（与评审出错的原因分类是同一套词）：本机评审工具用不了 → unreachable；
+   *  模型服务额度 / 认证 / 限流 → rejected；回复里没有可用的结论 → format */
+  errorKind?: ReviewErrorKind;
 }
 
 const GUIDE_ASSET_PATH = fileURLToPath(new URL('./GUIDE.md', import.meta.url));
@@ -281,7 +285,7 @@ export async function runMateAgentDimension(
 ): Promise<DimensionRunResult> {
   // 就绪检查在导物料之前：CLI 不满足时五个维度各失败两回只是浪费（提示里直接说缺什么）
   const readiness = mateToolReadiness(opts.tool);
-  if (!readiness.ok) return { dimensionId, items: null, parseError: readiness.reason ?? 'CLI 不可用', nonRetryable: true, durationMs: 0 };
+  if (!readiness.ok) return { dimensionId, items: null, parseError: readiness.reason ?? 'CLI 不可用', nonRetryable: true, durationMs: 0, errorKind: 'unreachable' };
 
   const { dir } = await exportMaterial(taskId, prisma, opts.framework, { rootDir: opts.rootDir, dimension: dimensionId });
   try {
@@ -351,6 +355,9 @@ export async function runMateAgentDimension(
     const log = await writeMateFailureLog(taskId, dimensionId, { ...out, parseError, durationMs });
     if (log && !fatal) parseError = `${parseError}（${retried ? '重试后仍失败，' : ''}原始输出见 ${log}）`;
   }
+  const errorKind: ReviewErrorKind | undefined = parseError
+    ? (fatal ? (providerErrorOf({ exitCode: out.exitCode, stdout: out.raw, stderr: out.stderr }) ? 'rejected' : 'unreachable') : 'format')
+    : undefined;
   return {
     dimensionId,
     items: Array.isArray(parsedItems) ? (parsedItems as MateAgentItem[]) : null,
@@ -358,6 +365,7 @@ export async function runMateAgentDimension(
     /** 额度用完、认证失败、CLI 不可用这类：再跑其他维度也是同样结果 */
     nonRetryable: fatal != null,
     durationMs,
+    errorKind,
   };
   } finally {
     // 物料是临时切片（含代码/红线原文），跑完即清——不留 /tmp、不泄漏给同机其他用户

@@ -19,7 +19,9 @@ import { CompareOverviewCards } from "@/components/compare/CompareOverviewCards"
 import { CompareTokenChart } from "@/components/compare/CompareTokenChart"
 import { CompareToolTable } from "@/components/compare/CompareToolTable"
 import { CompareTurns } from "@/components/compare/CompareTurns"
-import { soloRunIdOf } from "@/lib/run/identity"
+import { isSoloRunId, soloRunIdOf } from "@/lib/run/identity"
+import { agentFrameworkOf, frameworkDisplayName } from "@/lib/shared/session-format"
+import type { RunToolStats } from "@/lib/observe/collectors/tool-stats"
 
 interface SessionData {
   taskId: string
@@ -60,19 +62,31 @@ interface TurnItem {
   skillEvents: Array<{ skillName: string; eventType: string; success: boolean }>
 }
 
-function computeToolStats(turns: TurnItem[]): Record<string, { count: number; successCount: number }> {
-  const stats: Record<string, { count: number; successCount: number }> = {}
-  for (const turn of turns) {
-    for (const tc of turn.toolCalls) {
-      if (!stats[tc.toolName]) stats[tc.toolName] = { count: 0, successCount: 0 }
-      stats[tc.toolName].count++
-      if (tc.state === "ok" || tc.state === "completed") stats[tc.toolName].successCount++
-    }
+/** Overview 工具表的一行：口径与 Perf 工具耗时卡一致——调用数、成功数（调用 −
+ *  失败 − 疑似失败；成败由 tool-stats 采集器按 outcomeOfStoredCall 判定，
+ *  不看 state 字面量）、疑似失败数 */
+interface CompareToolStat {
+  count: number
+  successCount: number
+  suspected: number
+}
+
+function toolStatsOf(stats: RunToolStats | null): Record<string, CompareToolStat> {
+  const out: Record<string, CompareToolStat> = {}
+  for (const t of stats?.tools ?? []) {
+    out[t.toolName] = { count: t.calls, successCount: Math.max(t.calls - t.errors - t.suspected, 0), suspected: t.suspected }
   }
-  return stats
+  return out
 }
 
 type Tab = "overview" | "turns"
+
+/** 两侧徽标里的记录说明：同一个 taskId 可能同时有原生记录和抓取记录两行，光看
+ *  taskId 分不出两边各是哪一行，徽标带上框架名，抓取行另外标明 */
+function frameworkSuffix(framework: string): string {
+  const name = frameworkDisplayName(framework) ?? framework
+  return agentFrameworkOf(framework) === framework ? ` · ${name}` : ` · ${name} 抓取记录`
+}
 
 export default function ComparePage() {
   return (
@@ -105,9 +119,12 @@ function ComparePageContent() {
   const idsParam = searchParams.get("ids") ?? ""
   const [activeTab, setActiveTab] = useState<Tab>("overview")
 
+  // sessions 参数的每一项是一个会话的身份：新写法就是 solo run id
+  // （solo:<taskId>:<framework>，资产列表「对比」按钮生成）；旧链接里是裸 taskId，
+  // 按只认 taskId 的旧写法解析。每项单独编码后用逗号连接，taskId 里的逗号不会串项
   const parsedIds = useMemo(() => {
-    if (idsParam) return idsParam.split(",").filter(Boolean)
-    return sessionsParam.split(",").filter(Boolean)
+    const raw = idsParam ? idsParam.split(",").filter(Boolean) : sessionsParam.split(",").filter(Boolean)
+    return raw.map((id) => (isSoloRunId(id) ? id : soloRunIdOf(id)))
   }, [idsParam, sessionsParam])
   const uniqueIds = useMemo(() => new Set(parsedIds), [parsedIds])
   const hasDuplicates = uniqueIds.size < parsedIds.length
@@ -121,6 +138,9 @@ function ComparePageContent() {
   const [sessionB, setSessionB] = useState<SessionData | null>(null)
   const [turnsA, setTurnsA] = useState<TurnItem[]>([])
   const [turnsB, setTurnsB] = useState<TurnItem[]>([])
+  // Overview 工具表的数据源：两边的 tool-stats（随详情一起取，不等 Turn-by-Turn）
+  const [toolStatsA, setToolStatsA] = useState<Record<string, CompareToolStat>>({})
+  const [toolStatsB, setToolStatsB] = useState<Record<string, CompareToolStat>>({})
   const [turnsLoading, setTurnsLoading] = useState(false)
   const [turnsLoaded, setTurnsLoaded] = useState(false)
   const [fetchLoading, setFetchLoading] = useState(parsedIds.length === 2)
@@ -131,11 +151,18 @@ function ComparePageContent() {
 
     async function fetchData() {
       try {
-        // run-first 刀J：compare 输入限定 solo run（taskId 维度）——成员详情投影
-        // 经 run 端点取（member-detail 转发，响应形状与 session 详情一致）
-        const [resA, resB] = await Promise.all([
-          fetch(`/api/observe/run/${encodeURIComponent(soloRunIdOf(parsedIds[0]))}/member-detail`),
-          fetch(`/api/observe/run/${encodeURIComponent(soloRunIdOf(parsedIds[1]))}/member-detail`),
+        // run-first 刀J：compare 输入是两个会话的 solo run id（身份 = taskId +
+        // framework）——成员详情投影经 run 端点取（member-detail 转发，响应形状与
+        // session 详情一致）；同 taskId 的原生行 / 抓取行各取各的。
+        // 工具调用成败与 Perf 工具耗时卡同一数据源（tool-stats 采集器按
+        // outcomeOfStoredCall 判定，不靠 state 字面量）；取不到时工具表降级为空，
+        // 不影响详情
+        const statsUrl = (runId: string) => `/api/observe/run/${encodeURIComponent(runId)}/tool-stats`
+        const [resA, resB, statsResA, statsResB] = await Promise.all([
+          fetch(`/api/observe/run/${encodeURIComponent(parsedIds[0])}/member-detail`),
+          fetch(`/api/observe/run/${encodeURIComponent(parsedIds[1])}/member-detail`),
+          fetch(statsUrl(parsedIds[0])),
+          fetch(statsUrl(parsedIds[1])),
         ])
 
         if (!resA.ok || !resB.ok) {
@@ -146,6 +173,12 @@ function ComparePageContent() {
 
         setSessionA(await resA.json())
         setSessionB(await resB.json())
+        const [statsA, statsB] = await Promise.all([
+          statsResA.ok ? statsResA.json() as Promise<RunToolStats> : Promise.resolve(null),
+          statsResB.ok ? statsResB.json() as Promise<RunToolStats> : Promise.resolve(null),
+        ])
+        setToolStatsA(toolStatsOf(statsA))
+        setToolStatsB(toolStatsOf(statsB))
         setFetchLoading(false)
       } catch {
         setFetchError("Error fetching data")
@@ -164,13 +197,11 @@ function ComparePageContent() {
       setTurnsLoading(true)
       try {
         // 对比轮次走同一 solo run 的成员富轮次（framework 由 scope 成员消歧行注入）
-        const memberTurnsUrl = (sid: string) =>
-          `/api/observe/run/${encodeURIComponent(soloRunIdOf(sid))}/member-turns?includeContent=true&skipOverhead=true&maxContentLen=0`
-        const sidA = sessionA?.taskId ?? parsedIds[0]
-        const sidB = sessionB?.taskId ?? parsedIds[1]
+        const memberTurnsUrl = (runId: string) =>
+          `/api/observe/run/${encodeURIComponent(runId)}/member-turns?includeContent=true&skipOverhead=true&maxContentLen=0`
         const [turnsResA, turnsResB] = await Promise.all([
-          fetch(memberTurnsUrl(sidA)),
-          fetch(memberTurnsUrl(sidB)),
+          fetch(memberTurnsUrl(parsedIds[0])),
+          fetch(memberTurnsUrl(parsedIds[1])),
         ])
 
         if (!turnsResA.ok || !turnsResB.ok) {
@@ -238,9 +269,6 @@ function ComparePageContent() {
     )
   }
 
-  const toolStatsA = computeToolStats(turnsA)
-  const toolStatsB = computeToolStats(turnsB)
-
   return (
     <div className="flex h-screen flex-col bg-background">
       <div className="shrink-0 border-b px-4 py-3">
@@ -252,9 +280,9 @@ function ComparePageContent() {
             <h1 className="text-lg font-bold tracking-tight">Session Compare</h1>
             <span className="text-xs text-muted-foreground">{VERSION_DISPLAY}</span>
             <div className="flex items-center gap-2 ml-2">
-              <Badge variant="blue" className="text-xs">A: {sessionA.query ?? sessionA.taskId}</Badge>
+              <Badge variant="blue" className="text-xs">A: {sessionA.query ?? sessionA.taskId}{frameworkSuffix(sessionA.framework)}</Badge>
               <span className="text-muted-foreground text-xs">vs</span>
-              <Badge variant="orange" className="text-xs">B: {sessionB.query ?? sessionB.taskId}</Badge>
+              <Badge variant="orange" className="text-xs">B: {sessionB.query ?? sessionB.taskId}{frameworkSuffix(sessionB.framework)}</Badge>
             </div>
           </div>
         </div>

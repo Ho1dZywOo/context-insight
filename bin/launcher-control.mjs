@@ -12,7 +12,7 @@
 // 只有一个监听者，所以「拿到监听」=「我是这份数据目录唯一的启动器」；进程一死
 // （含 kill -9）监听即消失，锁自动释放，不会留下需要猜的陈旧锁。
 // 协议：一行 JSON 请求 → 一行 JSON 应答 → 关闭。命令：
-//   status → { ok, product, home, port, pid, state, next, agents, version, startedAt }
+//   status → { ok, product, home, port, pid, state, next, version, startedAt }
 //   stop   → { ok }，应答写出后启动器自行收尾并退出
 // --stop 优先走这里：活着的启动器最清楚自己的子进程，让它自己收尾。
 

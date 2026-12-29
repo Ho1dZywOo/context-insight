@@ -16,6 +16,14 @@ export function expandHome(p: string): string {
   return p;
 }
 
+/** 接收文件路径的路由（import-file / import-file/sessions / browse-directory）
+ *  统一从这里拿到要访问的路径：展开 `~` 再转绝对路径。此前只有 browse-directory
+ *  自己展开，`~/...` 发到另两个路由时被当成当前工作目录下名为 `~` 的目录——
+ *  文件明明在却报 404 / 列不出会话。绝对路径原样返回。 */
+export function resolveImportPath(p: string): string {
+  return path.resolve(expandHome(p));
+}
+
 export function isPathInside(root: string, candidate: string): boolean {
   const r = path.resolve(root);
   const t = path.resolve(root, candidate);

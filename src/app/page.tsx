@@ -22,7 +22,7 @@ import { HEADER_PILL_TINTED } from '@/components/layout/header-actions';
 import { BAY_VIEWER_NAME, BRAND_NAME } from '@/lib/branding';
 import { VERSION_DISPLAY } from '@/lib/version';
 import { prisma } from '@/lib/db';
-import { queryAssetList, assetSummary } from '@/lib/collection/list-service';
+import { normalizeAssetPaging, queryAssetList, assetSummary } from '@/lib/collection/list-service';
 import { pageSessionErrorTotal } from '@/lib/collection/session-asset';
 import type { AssetKindFilter } from '@/lib/collection/types';
 import { ArrowLeftIcon, EyeIcon, SettingsIcon } from 'lucide-react';
@@ -88,8 +88,8 @@ export default async function Home({
     );
   }
 
-  const page = Math.max(1, Number(params.page ?? 1));
-  const pageSize = Math.max(1, Math.min(100, Number(params.pageSize ?? 20)));
+  // 分页参数的读法与 /api/observe/data 同一处：不是数字或越界时落到默认值
+  const { page, pageSize } = normalizeAssetPaging({ page: params.page, pageSize: params.pageSize });
   // 会话搜索（keyword / sessionID）：taskId / query / label 任一子串命中；
   // run 侧按 runId / name 子串命中（list-service 内分发）
   const q = params.q?.trim() ?? '';

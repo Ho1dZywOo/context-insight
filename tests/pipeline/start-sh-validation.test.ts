@@ -301,12 +301,6 @@ describe('start.sh 单实例收口（默认=杀已有自家实例后固定 BASE_
     expect(src).not.toContain('trying next');
   });
 
-  it('源级：smart-agent 恒 clean 模式（默认路径残留泄漏修复）', () => {
-    const src = fs.readFileSync(START_SH, 'utf8');
-    expect(src).toMatch(/pick-smart-agent-port\.sh.*"?\$SCRIPT_DIR"? clean/);
-    expect(src).not.toMatch(/pick-smart-agent-port\.sh.*echo clean \|\| echo keep/);
-  });
-
   it('源级：无关占用 fail-fast 诊断（占用者 PID/命令行 + 不漂移指引）', () => {
     const src = fs.readFileSync(START_SH, 'utf8');
     expect(src).toContain('ensure_base_port_free() {');

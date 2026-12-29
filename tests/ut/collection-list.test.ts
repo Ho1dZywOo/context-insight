@@ -89,7 +89,7 @@ async function seedSession(sid: string, prompt: string, importedAt: string) {
   await prisma.session.updateMany({ where: { taskId: sid }, data: { createdAt: new Date(importedAt) } });
 }
 
-async function getItems(query: string): Promise<{ items: Array<Record<string, unknown>>; total: number; totalCount?: number }> {
+async function getItems(query: string): Promise<{ items: Array<Record<string, unknown>>; total: number; totalCount?: number; page: number; pageSize?: number; offset?: number }> {
   const res = await dataRoute.GET(new NextRequest(`http://localhost/api/observe/data?${query}`));
   expect(res.status).toBe(200);
   return await res.json();
@@ -195,6 +195,58 @@ describe('统一资产列表：单表混排', () => {
     // 起止兜底：成员会话最早开始 / 最晚结束（fixture 首条 user turn 时刻）
     expect(stats.earliestStart).toBe('2026-10-01T10:00:00.000Z');
     expect(stats.latestEnd).toBe('2026-10-01T10:00:01.000Z');
+  });
+
+  it('按条偏移（offset）：混排时间线上从第 N 条起取，run 行照常穿插；offset 优先于 page', async () => {
+    const off1 = await getItems('q=cc-list&pageSize=2&offset=1');
+    expect(off1.items.map(i => (i.kind === 'run' ? 'run' : i.taskId))).toEqual([SID_B, 'run']);
+    expect(off1.offset).toBe(1);
+    expect(off1.total).toBe(4);
+    // 页号按「首条所在页」回显（偏移 1、页长 2 → 首条仍在第 1 页）
+    expect(off1.page).toBe(1);
+    expect(off1.pageSize).toBe(2);
+
+    const off2 = await getItems('q=cc-list&pageSize=2&offset=2');
+    expect(off2.items.map(i => (i.kind === 'run' ? 'run' : i.taskId))).toEqual(['run', SID_A]);
+    expect(off2.page).toBe(2);
+    const off3 = await getItems('q=cc-list&pageSize=2&offset=4');
+    expect(off3.items).toEqual([]);
+
+    // 同时给 page 与 offset：offset 说了算
+    const both = await getItems('q=cc-list&pageSize=2&offset=1&page=3');
+    expect(both.items.map(i => (i.kind === 'run' ? 'run' : i.taskId))).toEqual([SID_B, 'run']);
+    // 不给 offset：不回显 offset，按 page 取
+    const paged = await getItems('q=cc-list&pageSize=2&page=2');
+    expect('offset' in paged).toBe(false);
+  });
+
+  it('按条偏移（offset）：kind=session / kind=run 同样生效', async () => {
+    const sessions = await getItems('kind=session&q=cc-list&pageSize=1&offset=1');
+    expect(sessions.items.map(i => i.taskId)).toEqual([SID_B]);
+    const runs = await getItems('kind=run&pageSize=1&offset=1');
+    expect(runs.items).toEqual([]);
+    const runs0 = await getItems('kind=run&pageSize=1&offset=0');
+    expect(runs0.items.map(i => i.runId)).toEqual(['cc-list-run-01']);
+  });
+
+  it('分页参数非法（非数字 / 越界 / 空）：落默认值，不 500、不出 NaN（与 SSR 首屏同一读法）', async () => {
+    const bad = await getItems('q=cc-list&page=abc&pageSize=xyz&offset=');
+    expect(bad.page).toBe(1);
+    expect(bad.pageSize).toBe(20);
+    expect('offset' in bad).toBe(false);
+    expect(bad.total).toBe(4);
+
+    const edges = await getItems('q=cc-list&page=-5&pageSize=0&offset=-3');
+    expect(edges.page).toBe(1);
+    expect(edges.pageSize).toBe(1);
+    expect(edges.offset).toBe(0);
+
+    const capped = await getItems('q=cc-list&pageSize=500');
+    expect(capped.pageSize).toBe(100);
+
+    const fractional = await getItems('q=cc-list&page=1.9&pageSize=2.7');
+    expect(fractional.page).toBe(1);
+    expect(fractional.pageSize).toBe(2);
   });
 });
 

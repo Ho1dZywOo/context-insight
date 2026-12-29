@@ -11,6 +11,9 @@
 //   ② 镜像克隆：ensureMirror 在劫持环境下正常成形（runGit 面：clone/fetch）
 //   ③ 协议真相：镜像 origin 仍是显式配置的 URL——机器未改写合同
 //   ④ 物化面：listSessions 走 spawnGitAuthed（cat-file/ls-tree）不炸
+//   ⑤⑥ 异步面：换新镜像目录强制走异步克隆（ensureMirrorAsync）与异步读取
+//      （readRecords / readSubmitInfo / listSessionsDetailed）——这些通道曾经
+//      各自展开 process.env，全局配置隔离只覆盖了同步 runGit
 // 边界：显式 process.env.GIT_CONFIG_GLOBAL 穿透不在此测（cred UT 的诱饵
 // helper 用例覆盖）；系统层保留（GIT_CONFIG_SYSTEM 由本测试指空求确定性，
 // 属测试自身隔离，非产品行为）。
@@ -45,7 +48,14 @@ beforeAll(() => {
   git('git config uploadpack.allowAnySHA1InWant true', BARE);
   const seed = path.join(TMP, 'seed');
   execSync(`git clone --quiet "${BARE}" "${seed}"`, { stdio: 'pipe' });
-  fs.writeFileSync(path.join(seed, 'README.md'), '# lake\n');
+  // seed 提交里带一个会话（meta + notes 记录）：异步读取面（readRecords /
+  // listSessionsDetailed）要按需回源取 blob，是 insteadOf 劫持的必经路径
+  const sessDir = path.join(seed, 'others', 'hijack-notes01');
+  fs.mkdirSync(sessDir, { recursive: true });
+  fs.writeFileSync(path.join(sessDir, 'hijack-notes01.meta.json'), JSON.stringify({
+    x_lake: { schema: 'cc-session-meta', version: 1, data: { sid: 'hijack-notes01', framework: 'claude-code', submitter: 'zhang3', description: '劫持夹具会话', remark: null } },
+  }));
+  fs.writeFileSync(path.join(sessDir, 'hijack-notes01.notes.jsonl'), `${JSON.stringify({ ts: '2026-09-01T00:00:00.000Z', type: 'note', text: '劫持夹具备注' })}\n`);
   git('git add .', seed);
   git('git -c user.name=seeder -c user.email=s@t commit -q -m "init"', seed);
   git('git push -q origin main', seed);
@@ -104,5 +114,44 @@ describe('lake URL 劫持隔离（全局 insteadOf 不改写显式合同）', ()
   it('④ 物化面：listSessions 走 spawnGitAuthed 在劫持环境下不炸', () => {
     const remote = remoteMod.resolveLakeRemote();
     expect(() => mirror.listSessions(remote)).not.toThrow();
+  });
+
+  // 异步面（ensureMirrorAsync / runGitAsync / notes 的 captureGitAsync /
+  // cat-file 批量通道）曾经各自展开 process.env 起 git，全局配置隔离只覆盖了
+  // 同步 runGit；这里换一个全新的镜像目录强制走异步克隆，再走一遍异步读取
+  const ASYNC_CACHE = path.join(TMP, 'cache-async');
+  const LOC = { sid: 'hijack-notes01', paradigm: 'others', isBaseline: false };
+
+  it('⑤ 异步克隆面：劫持环境下 ensureMirrorAsync 正常成形，origin 未被改写', async () => {
+    const prev = process.env.LAKE_CACHE_DIR;
+    process.env.LAKE_CACHE_DIR = ASYNC_CACHE;
+    try {
+      const remote = remoteMod.resolveLakeRemote();
+      expect(remote.cacheDir.startsWith(ASYNC_CACHE)).toBe(true);
+      const dir = await mirror.ensureMirrorAsync(remote);
+      expect(fs.existsSync(path.join(dir, '.git'))).toBe(true);
+      expect(git('git config --get remote.origin.url', dir).trim()).toBe(REMOTE_URL);
+    } finally {
+      process.env.LAKE_CACHE_DIR = prev;
+    }
+  });
+
+  it('⑥ 异步读取面：readRecords / readSubmitInfo / listSessionsDetailed 在劫持环境下读到内容', async () => {
+    const prev = process.env.LAKE_CACHE_DIR;
+    process.env.LAKE_CACHE_DIR = ASYNC_CACHE;
+    try {
+      const remote = remoteMod.resolveLakeRemote();
+      const notes = await import('../../src/lib/lake/notes');
+      const records = await notes.readRecords(LOC, remote);
+      expect(records.map(r => r.type === 'note' ? r.text : '')).toEqual(['劫持夹具备注']);
+
+      const submit = await notes.readSubmitInfo(LOC, remote);
+      expect(submit.author).toBe('zhang3');
+
+      const detailed = await mirror.listSessionsDetailed(remote);
+      expect(detailed.some(s => s.sid === 'hijack-notes01')).toBe(true);
+    } finally {
+      process.env.LAKE_CACHE_DIR = prev;
+    }
   });
 });

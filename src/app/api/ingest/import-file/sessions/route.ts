@@ -21,7 +21,7 @@ import {
 } from '@/lib/ingest/adapters/registry';
 import type { SourceDescriptor } from '@/lib/ingest/adapters/contract';
 import { NotOpencodeDbError } from '@/lib/ingest/adapters/opencode-db';
-import { checkImportablePath } from '@/lib/ingest/import-paths';
+import { checkImportablePath, resolveImportPath } from '@/lib/ingest/import-paths';
 import { logDebug, logError, logInfo } from '@/lib/logger';
 
 export const maxDuration = 300;
@@ -47,10 +47,12 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+    // `~` / 相对路径在此一次解析（与 browse-directory 同一出处）
+    const resolvedPath = resolveImportPath(filePath);
 
     // 白名单收紧（CONTEXT_INSIGHT_IMPORT_ROOTS 设置时）先于一切文件读取——
     // resolveSource/listSessions 都不得触碰白名单外的路径
-    const pathDecision = checkImportablePath(filePath);
+    const pathDecision = checkImportablePath(resolvedPath);
     if (!pathDecision.ok) {
       return NextResponse.json(
         { error: `Path "${filePath}" is outside the allowed import roots: ${pathDecision.roots.join(', ')}`, reason: 'path-outside-import-roots' },
@@ -65,23 +67,23 @@ export async function POST(request: NextRequest) {
     // - 伞形 + 文件 → resolveSource 落单源（内容探测）
     // - 具体 + 文件 → resolveSource（安全网纠偏，原散装 sqlite detect 泛化）
     // - 具体 + 目录 → 信任声明（目录无法内容探测；原行为）
-    const stat = fs.existsSync(filePath) ? fs.statSync(filePath) : null;
+    const stat = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath) : null;
     let members: SourceDescriptor[];
     if (isUmbrellaSource(source)) {
       members = (stat == null || stat.isDirectory())
         ? SOURCE_FAMILIES[source]
             .map(t => getSource(t))
             .filter((m): m is SourceDescriptor => m != null)
-        : [resolveSource(source, filePath)];
+        : [resolveSource(source, resolvedPath)];
     } else {
-      members = stat?.isFile() ? [resolveSource(source, filePath)] : [requireSource(source)];
+      members = stat?.isFile() ? [resolveSource(source, resolvedPath)] : [requireSource(source)];
     }
 
     const sessions = [];
     for (const m of members) {
       const t0 = Date.now();
-      const listed = m.listSessions(filePath);
-      logInfo('ingest', 'listSessions', { source: m.sourceType, path: filePath, count: listed.length, ms: Date.now() - t0 });
+      const listed = m.listSessions(resolvedPath);
+      logInfo('ingest', 'listSessions', { source: m.sourceType, path: resolvedPath, count: listed.length, ms: Date.now() - t0 });
       sessions.push(...listed.map(s => ({
         id: s.id,
         createdAt: s.createdAt,

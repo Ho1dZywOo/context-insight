@@ -8,7 +8,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { sniffImportableFile } from '@/lib/ingest/adapters/registry';
-import { expandHome, checkImportablePath } from '@/lib/ingest/import-paths';
+import { resolveImportPath, checkImportablePath } from '@/lib/ingest/import-paths';
 import { fsRoots } from '@/lib/ingest/browse-roots';
 import { MANIFEST_FILENAMES } from '@/lib/run/model';
 import fs from 'node:fs';
@@ -122,7 +122,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const resolved = path.resolve(expandHome(target));
+    const resolved = resolveImportPath(target);
 
     if (!fs.existsSync(resolved)) {
       return NextResponse.json(

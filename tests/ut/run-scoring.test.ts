@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
+import { CandidateReviewScorer } from '@/lib/scoring/core/candidate-review';
 
 const fakePrisma = {
   session: { findMany: vi.fn(), findFirst: vi.fn() },
@@ -45,8 +46,14 @@ const { runScorecard, runScorecardWithLlm, SCORER_VERSION, RULE_ITEM_VERSION } =
 const { runScorecardWithMate } = await import('@/lib/scoring/core/run-mate');
 const { setMateToolCommand } = await import('@/lib/scoring/mate-agent/cli');
 const { scorecardStore } = await import('@/lib/scoring/core/store');
+const { loadRegistry } = await import('@/lib/scoring/registry');
 const { safeId } = await import('@/lib/scoring/mate-agent/material');
 const BUILTIN_LLM_DIMS = (await import('@/lib/scoring/definitions')).BUILTIN_DIMENSIONS.filter(d => d.items.some(i => i.scorerKind === 'llm')).length;
+const REGISTRY = await loadRegistry();
+/** 现行定义里需要评审员下结论的子项（Mate 评审的假评审员按这份清单给结论） */
+const LLM_ITEMS = REGISTRY.defs.flatMap(d => d.items.filter(i => i.scorerKind === 'llm').map(i => i.id));
+/** 其中按候选复核方式评的子项：评审员要按候选编号逐条给结论 */
+const CANDIDATE_ITEMS = new Set([...REGISTRY.scorerOf.values()].filter((s): s is CandidateReviewScorer => s instanceof CandidateReviewScorer).map(s => s.id));
 
 // ── 合成清单 ────────────────────────────────────────────────────
 
@@ -500,39 +507,47 @@ describe('run 评分卡：Mate Agent 评审', () => {
   /** 每次 spawn 时材料目录里的文件名（其余会话的目录评审结束后会清掉，只能当时记） */
   let materialSeen: Array<{ files: string[]; index: string | null }>;
 
-  const fakeChild = (stdoutText: string) => ({
+  const fakeChild = (stdoutText: string, code = 0) => ({
     stdout: { on: (_ev: string, cb: (d: Buffer) => void) => { if (stdoutText) cb(Buffer.from(stdoutText)); } },
     stderr: { on: () => {} },
-    on: (ev: string, cb: (...a: unknown[]) => void) => { if (ev === "close") setTimeout(() => cb(0), 1); },
+    on: (ev: string, cb: (...a: unknown[]) => void) => { if (ev === "close") setTimeout(() => cb(code), 1); },
     kill: () => {},
   });
 
-  /** 假评审员：只评 D3 的正确性，证据一条在发起会话、一条在节点 a 的执行会话；其余维度回空清单 */
-  const judgeOf = (dim: string): string => JSON.stringify({ dimensionId: dim, items: dim === 'D3' ? [
-    { itemId: 'D3.correctness', score: 8, note: '节点失败都重派了', evidence: [
-      { turn: 3, note: '发起会话里跟进', impact: 'good' },
-      { turn: 1, session: safeId('ses_a_e'), note: '执行会话里补救', impact: 'bad' },
-    ] },
-  ] : [] });
+  /** 假评审员：本轮要评的子项都给结论——D3 的正确性给分（证据一条在发起会话、一条在节点 a 的执行会话），
+   *  候选复核子项按候选编号给结论，其余明确判「不适用」 */
+  const judgeOf = (dim: string): string => JSON.stringify({ dimensionId: dim, items: LLM_ITEMS.filter(id => id.startsWith(`${dim}.`)).map(itemId => {
+    if (itemId === 'D3.correctness') {
+      return { itemId, score: 8, note: '节点失败都重派了', evidence: [
+        { turn: 3, note: '发起会话里跟进', impact: 'good' },
+        { turn: 1, session: safeId('ses_a_e'), note: '执行会话里补救', impact: 'bad' },
+      ] };
+    }
+    if (CANDIDATE_ITEMS.has(itemId)) return { itemId, evidence: [{ index: 1, note: '看过这条候选，不是问题' }] };
+    return { itemId, verdict: 'na', note: '材料里没有相关记录' };
+  }) });
+
+  /** spawn 时记下材料目录里的文件，并按维度返回评审结果 */
+  const spawnAnswering = (answerOf: (dim: string) => string) => (_cmd: string, args: string[], opts: { cwd: string }) => {
+    const sessionsLink = path.join(opts.cwd, 'sessions');
+    materialSeen.push({
+      files: fs.readdirSync(opts.cwd),
+      index: fs.existsSync(path.join(sessionsLink, 'index.md')) ? fs.readFileSync(path.join(sessionsLink, 'index.md'), 'utf-8') : null,
+    });
+    const dim = /只评审 (D\d)/.exec(String(args[1]))?.[1] ?? '?';
+    return fakeChild(answerOf(dim));
+  };
 
   beforeAll(() => { setMateToolCommand('claude', 'fake-claude'); });
 
   beforeEach(() => {
     materialSeen = [];
-    spawnMock.mockReset().mockImplementation((_cmd: string, args: string[], opts: { cwd: string }) => {
-      const sessionsLink = path.join(opts.cwd, 'sessions');
-      materialSeen.push({
-        files: fs.readdirSync(opts.cwd),
-        index: fs.existsSync(path.join(sessionsLink, 'index.md')) ? fs.readFileSync(path.join(sessionsLink, 'index.md'), 'utf-8') : null,
-      });
-      const dim = /只评审 (D\d)/.exec(String(args[1]))?.[1] ?? '?';
-      return fakeChild(judgeOf(dim));
-    });
+    spawnMock.mockReset().mockImplementation(spawnAnswering(judgeOf));
   });
 
   const post = (runId: string, tool: string, framework?: string) => new NextRequest(`http://localhost/api${framework ? `?framework=${encodeURIComponent(framework)}` : ''}`, { method: 'POST', body: JSON.stringify({ tool }) });
 
-  it('端点：逐维报进度 → done 带整卡；规则子项照旧、LLM 子项取 Mate 的结论；卡版本不变、落 runs/', async () => {
+  it('端点：逐维报进度 → done 带整卡；规则子项照旧、LLM 子项取 Mate 的结论；评审结论 completed；卡版本不变、落 runs/', async () => {
     const res = await handlers.mateAgentPOST(post(RUN_ID, 'claude'), RUN_ID);
     expect(res.status).toBe(200);
     const events = (await res.text()).split('\n').filter(Boolean).map(l => JSON.parse(l)) as Array<Record<string, unknown>>;
@@ -540,20 +555,22 @@ describe('run 评分卡：Mate Agent 评审', () => {
     expect(events.filter(e => e.type === 'progress').map(e => e.total)).toEqual(Array(total).fill(total));
     expect(events.at(-1)?.type).toBe('done');
     const card = events.at(-1)!.card as Card;
-    expect(card.review).toMatchObject({ reviewer: 'mate', tool: 'claude' });
+    // 评审员对本轮每个评审子项都给了结论：这次评审是完成的
+    expect(card.review).toMatchObject({ reviewer: 'mate', tool: 'claude', outcome: 'completed' });
     expect(card.meta).toMatchObject({ semanticUsed: true, scorerVersion: SCORER_VERSION, rootTaskId: 'ses_main', sessionCount: 6 });
     // 规则子项仍是代码算的
     expect(itemOf(card, 'D1.verifiedRun').verdict).toBe('none');
-    // 评审员没有评的候选复核子项如实留待评审
+    // 评审员明确判「不适用」的候选复核子项：评过的不适用，不是评审缺口
     expect(itemOf(card, 'D3.testResults').status).toBe('not-applicable');
+    expect(itemOf(card, 'D3.testResults').naKind).not.toBe('gap');
     expect(card.framework.veto).toBeNull();
     // LLM 子项：Mate 给了分的按 Mate（8 → 0.8）；证据按 session 字段换回来源会话，没写的算发起会话
     const correctness = itemOf(card, 'D3.correctness');
     expect(correctness).toMatchObject({ status: 'ok', score: 0.8 });
     expect(correctness.evidence.map(e => [e.member, e.turnIndex])).toEqual([['ses_main', 3], ['ses_a_e', 1]]);
-    // Mate 没给的如实写明
+    // 评审员明确判不适用的：不出分，也不是没评出来
     expect(itemOf(card, 'D2.redlines').status).toBe('not-applicable');
-    expect(itemOf(card, 'D2.redlines').note).toContain('评审没有对这一项给出结论');
+    expect(itemOf(card, 'D2.redlines').naKind).toBe('absent');
     const onDisk = JSON.parse(fs.readFileSync(path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`), 'utf-8')) as Card;
     expect(onDisk.meta?.scorerVersion).toBe(SCORER_VERSION);
     expect(onDisk.review?.reviewer).toBe('mate');
@@ -589,6 +606,8 @@ describe('run 评分卡：Mate Agent 评审', () => {
   });
 
   it('材料：每个维度目录里是发起会话物料 + 指向其余会话目录的入口（带清单）；提示词用评审说明并列出本轮子项', async () => {
+    // 评审员每个维度都没给全子项：每个维度先评一次，再各补评一次（补评指令点名缺的子项）
+    spawnMock.mockImplementation(spawnAnswering(dim => JSON.stringify({ dimensionId: dim, items: [] })));
     await runScorecardWithMate(RUN_ID, fakePrisma as never, 'claude', { store: memStore });
     const prompts = spawnMock.mock.calls.map(c => String(c[1][1]));
     // 假评审员每个维度都没给全子项：每个维度先评一次，再各补评一次（补评指令点名缺的子项）
@@ -609,7 +628,7 @@ describe('run 评分卡：Mate Agent 评审', () => {
     }
   });
 
-  it('降级：工具名不合法 400；评审员一个子项都没给 → error 事件，不覆盖盘上已有的卡', async () => {
+  it('降级：工具名不合法 400；评审员一个子项都没评出来 → 评审失败，error 事件说明原因，不覆盖盘上已有的卡', async () => {
     expect((await handlers.mateAgentPOST(post(RUN_ID, 'cursor'), RUN_ID)).status).toBe(400);
     await runScorecard(RUN_ID, fakePrisma as never);
     const file = path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`);
@@ -618,7 +637,10 @@ describe('run 评分卡：Mate Agent 评审', () => {
     const res = await handlers.mateAgentPOST(post(RUN_ID, 'claude'), RUN_ID);
     const events = (await res.text()).split('\n').filter(Boolean).map(l => JSON.parse(l)) as Array<Record<string, string>>;
     expect(events.at(-1)?.type).toBe('error');
-    expect(events.at(-1)?.message).toContain('未产出任何子项评审');
+    // 与直连评审同一个说法：需要评审员下结论的子项有几个、有几个没拿到结论、是哪一类原因
+    expect(events.at(-1)?.message).toContain('评审没有完成：需要评审模型下结论的');
+    expect(events.at(-1)?.message).toContain('没有拿到结论');
+    expect(events.at(-1)?.message).toContain('评审模型的回答不符合要求的格式');
     expect(spawnMock.mock.calls.length).toBe(BUILTIN_LLM_DIMS * 2);
     expect(fs.readFileSync(file, 'utf-8')).toBe(before);
   });

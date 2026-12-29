@@ -14,7 +14,8 @@
 // 会 OOM。
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fetchExportFile, ZIP_FILE, SQLITE_FILE } from '@/lib/observe/export-download';
+import { downloadHtml } from '@/lib/observe/export-html';
+import { fetchExportFile, saveBlob, HTML_FILE, MARKDOWN_FILE, SQLITE_FILE, ZIP_FILE } from '@/lib/observe/export-download';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -53,7 +54,7 @@ describe('fetchExportFile 落盘：流式优先、Blob 锚点回落', () => {
     expect(suggested).toBe('out.zip');
     expect(pipeTo).toHaveBeenCalledTimes(1);
     expect(arrayBuffer).not.toHaveBeenCalled();
-    expect(result).toEqual({ filename: 'out.zip', bytes: 12 });
+    expect(result).toEqual({ status: 'saved', filename: 'out.zip', bytes: 12 });
   });
 
   it('showSaveFilePicker 不可用：整包 arrayBuffer → Blob 锚点回落', async () => {
@@ -69,7 +70,8 @@ describe('fetchExportFile 落盘：流式优先、Blob 锚点回落', () => {
 
     expect(arrayBuffer).toHaveBeenCalledTimes(1);
     expect(click).toHaveBeenCalledTimes(1);
-    expect(result.filename).toBe('out.zip');
+    // 锚点回落：响应没有 body（Content-Length 不可信），字节数按实际写入的 blob 算
+    expect(result).toEqual({ status: 'saved', filename: 'out.zip', bytes: 11 });
   });
 
   it('showSaveFilePicker 可用但对话框失败（非取消）：整包读回落锚点，不重试 picker', async () => {
@@ -91,6 +93,75 @@ describe('fetchExportFile 落盘：流式优先、Blob 锚点回落', () => {
     expect(calls).toBe(1); // 不重试 picker
     expect(arrayBuffer).toHaveBeenCalledTimes(1);
     expect(click).toHaveBeenCalledTimes(1);
-    expect(result.filename).toBe('out.zip');
+    expect(result).toEqual({ status: 'saved', filename: 'out.zip', bytes: 11 });
+  });
+
+  it('用户在另存为对话框点取消（AbortError）：返回 cancelled，不写盘、不回落锚点、不抛错', async () => {
+    const arrayBuffer = vi.fn(async () => new TextEncoder().encode('hello world').buffer);
+    const pipeTo = vi.fn(async () => {});
+    vi.stubGlobal('fetch', async () => fileResponse({ body: { pipeTo } as unknown as ReadableStream<Uint8Array>, arrayBuffer }));
+    (window as unknown as Record<string, unknown>).showSaveFilePicker = async () => {
+      throw new DOMException('The user aborted a request.', 'AbortError');
+    };
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const result = await fetchExportFile('/api/export', { mime: 'application/zip', kind: ZIP_FILE, fallbackName: 'fb.zip' });
+
+    expect(result).toEqual({ status: 'cancelled' });
+    expect(pipeTo).not.toHaveBeenCalled();
+    expect(arrayBuffer).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it('对话框打开后写盘阶段取消（createWritable 抛 AbortError）：同样返回 cancelled', async () => {
+    const arrayBuffer = vi.fn(async () => new ArrayBuffer(4));
+    vi.stubGlobal('fetch', async () => fileResponse({ body: null, arrayBuffer }));
+    (window as unknown as Record<string, unknown>).showSaveFilePicker = async () => ({
+      createWritable: async () => { throw new DOMException('aborted', 'AbortError'); },
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const result = await fetchExportFile('/api/export', { mime: 'text/markdown', kind: MARKDOWN_FILE, fallbackName: 'fb.md' });
+
+    expect(result).toEqual({ status: 'cancelled' });
+    expect(click).not.toHaveBeenCalled();
+  });
+});
+
+describe('saveBlob / downloadHtml：取消是明确结果', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    delete (window as unknown as Record<string, unknown>).showSaveFilePicker;
+  });
+
+  it('saveBlob：另存为对话框取消 → cancelled；对话框可用且确认 → saved', async () => {
+    let mode: 'cancel' | 'ok' = 'cancel';
+    const written: Blob[] = [];
+    (window as unknown as Record<string, unknown>).showSaveFilePicker = async () => {
+      if (mode === 'cancel') throw new DOMException('aborted', 'AbortError');
+      return {
+        createWritable: async () => ({
+          write: async (b: Blob) => { written.push(b); },
+          close: async () => {},
+        }),
+      };
+    };
+
+    expect(await saveBlob(new Blob(['abc']), 'a.html', HTML_FILE)).toEqual({ status: 'cancelled' });
+    expect(written).toHaveLength(0);
+
+    mode = 'ok';
+    expect(await saveBlob(new Blob(['abc']), 'a.html', HTML_FILE)).toEqual({ status: 'saved', filename: 'a.html', bytes: 3 });
+    expect(written).toHaveLength(1);
+  });
+
+  it('downloadHtml：取消 → cancelled，不回落锚点', async () => {
+    (window as unknown as Record<string, unknown>).showSaveFilePicker = async () => {
+      throw new DOMException('aborted', 'AbortError');
+    };
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    expect(await downloadHtml('<html></html>', 'session_x.html')).toEqual({ status: 'cancelled' });
+    expect(click).not.toHaveBeenCalled();
   });
 });

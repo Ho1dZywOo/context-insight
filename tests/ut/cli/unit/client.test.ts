@@ -53,10 +53,25 @@ describe('InsightClient', () => {
       });
       await client.listSessions({ page: 1, pageSize: 20 });
       expect(mockFetch).toHaveBeenCalledTimes(1);
-      const url = mockFetch.mock.calls[0][0];
+      const url = String(mockFetch.mock.calls[0][0]);
       expect(url).toContain('/api/observe/data');
       expect(url).toContain('page=1');
       expect(url).toContain('pageSize=20');
+    });
+
+    it('listSessions 固定带 kind=session（不带时端点返回会话与 run 混排）；offset 原样透传', async () => {
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ items: [], total: 0, page: 1 }) });
+      await client.listSessions({ page: 1, pageSize: 20 });
+      const pageUrl = String(mockFetch.mock.calls[0][0]);
+      expect(pageUrl).toContain('kind=session');
+      expect(pageUrl).not.toContain('kind=sessions');
+
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ items: [], total: 0, page: 1 }) });
+      await client.listSessions({ offset: 25, pageSize: 20 });
+      const offsetUrl = String(mockFetch.mock.calls[1][0]);
+      expect(offsetUrl).toContain('offset=25');
+      expect(offsetUrl).toContain('pageSize=20');
+      expect(offsetUrl).not.toContain('page=');
     });
 
     it('getSession sends GET to solo run member-detail (run-first 刀J：session 端点退役)', async () => {

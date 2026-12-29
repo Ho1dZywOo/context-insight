@@ -104,6 +104,8 @@ export interface AssetQuery {
   isSubagent?: string;
   page?: number;
   pageSize?: number;
+  /** 按条跳过（与 page 二选一，给了 offset 时优先） */
+  offset?: number;
 }
 
 export interface AssetSummary {

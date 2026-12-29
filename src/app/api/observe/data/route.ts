@@ -14,13 +14,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { withRouteLog } from '@/lib/api-route';
-import { queryAssetList } from '@/lib/collection/list-service';
+import { normalizeAssetPaging, queryAssetList } from '@/lib/collection/list-service';
 import type { AssetKindFilter } from '@/lib/collection/types';
 
 export const GET = withRouteLog('observe/data', async (request: NextRequest) => {
   const { searchParams } = request.nextUrl;
-  const page = Math.max(1, Number(searchParams.get('page') ?? 1));
-  const pageSize = Math.max(1, Math.min(100, Number(searchParams.get('pageSize') ?? 20)));
+  // 分页读法与 SSR 首屏同一单点：非法值落默认；offset（按条跳过）优先于 page
+  const paging = normalizeAssetPaging({
+    page: searchParams.get('page'),
+    pageSize: searchParams.get('pageSize'),
+    offset: searchParams.get('offset'),
+  });
   const kindParam = searchParams.get('kind');
   const kind: AssetKindFilter = kindParam === 'session' || kindParam === 'run' ? kindParam : 'all';
 
@@ -29,14 +33,17 @@ export const GET = withRouteLog('observe/data', async (request: NextRequest) => 
     kind,
     user: searchParams.get('user') ?? undefined,
     isSubagent: searchParams.get('isSubagent') ?? undefined,
-    page,
-    pageSize,
+    page: paging.page,
+    pageSize: paging.pageSize,
+    offset: paging.offset ?? undefined,
   });
 
   return NextResponse.json({
     items: result.items,
     total: result.total,
-    page,
+    page: paging.page,
+    pageSize: paging.pageSize,
+    ...(paging.offset != null ? { offset: paging.offset } : {}),
     ...(result.totalCount != null ? { totalCount: result.totalCount } : {}),
   });
 });

@@ -9,7 +9,8 @@
 // 工作台导出件的浏览器落盘单点（页头的 SQLite / Markdown / 离线 HTML 三个导出
 // 钮共用）：File System Access API 可用（Chromium）走系统「另存为」对话框
 // （showSaveFilePicker，带格式类型过滤）；不可用（Firefox / Safari）或对话框
-// 以外的失败回落 Blob 锚点下载；用户取消（AbortError）静默收场。
+// 以外的失败回落 Blob 锚点下载。用户取消（AbortError）是一个明确的结果
+// （SaveFileResult.status = "cancelled"），调用方据此不提示成功、也不报错。
 // GET 型文件端点的取流收尾也在本模块（fetchExportFile）：文件名以服务端
 // content-disposition 为单一源，取不到才用调用方的回落名。
 
@@ -23,12 +24,43 @@ export const MARKDOWN_FILE: SaveFileKind = { description: "Markdown", accept: { 
 export const HTML_FILE: SaveFileKind = { description: "HTML", accept: { "text/html": [".html"] } };
 export const ZIP_FILE: SaveFileKind = { description: "Zip Archive", accept: { "application/zip": [".zip"] } };
 
+/** 一次落盘的结果：saved = 文件已写盘（bytes 是写入的字节数，服务端没给
+ *  Content-Length 时为 0）；cancelled = 用户在另存为对话框点了取消，什么都没写 */
+export type SaveFileResult =
+  | { status: "saved"; filename: string; bytes: number }
+  | { status: "cancelled" };
+
 /** FileSystemWritableFileStream 的最小形态：本身是 WritableStream（可被
  *  res.body.pipeTo 直灌、大文件不过内存），又带 write(Blob) 便捷写。 */
 type SaveWritable = WritableStream<Uint8Array> & { write: (data: Blob) => Promise<void> };
 type SaveHandle = { createWritable: () => Promise<SaveWritable> };
+type Picker = (o: { suggestedName: string; types: SaveFileKind[] }) => Promise<SaveHandle>;
 
-export function fallbackDownload(blob: Blob, filename: string): void {
+function pickerOf(): Picker | undefined {
+  const picker = (window as unknown as { showSaveFilePicker?: Picker }).showSaveFilePicker;
+  return typeof picker === "function" ? picker.bind(window) : undefined;
+}
+
+/** 另存为对话框的取消（浏览器抛 DOMException，name 为 AbortError） */
+function isUserCancel(e: unknown): boolean {
+  return typeof e === "object" && e !== null && "name" in e && (e as { name?: unknown }).name === "AbortError";
+}
+
+/** 另存为对话框里的写入：取消返回 cancelled，其他失败抛给调用方决定是否回落 */
+async function saveWithPicker(picker: Picker, blob: Blob, filename: string, kind: SaveFileKind): Promise<SaveFileResult> {
+  try {
+    const handle = await picker({ suggestedName: filename, types: [kind] });
+    const writable = await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return { status: "saved", filename, bytes: blob.size };
+  } catch (e) {
+    if (isUserCancel(e)) return { status: "cancelled" };
+    throw e;
+  }
+}
+
+export function fallbackDownload(blob: Blob, filename: string): { status: "saved"; filename: string; bytes: number } {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -37,24 +69,21 @@ export function fallbackDownload(blob: Blob, filename: string): void {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 15000);
+  return { status: "saved", filename, bytes: blob.size };
 }
 
-export function saveBlob(blob: Blob, filename: string, kind: SaveFileKind): void {
-  const w = window as unknown as { showSaveFilePicker?: (o: { suggestedName: string; types: SaveFileKind[] }) => Promise<SaveHandle> };
-  if (typeof w.showSaveFilePicker === "function") {
-    w.showSaveFilePicker({ suggestedName: filename, types: [kind] })
-      .then(async (handle) => {
-        const writable = await handle.createWritable();
-        await writable.write(blob);
-        await writable.close();
-      })
-      .catch((e: unknown) => {
-        if (e instanceof DOMException && e.name === "AbortError") return;
-        fallbackDownload(blob, filename);
-      });
-    return;
+/** 把一个已备好的 Blob 落盘：有另存为对话框就走对话框，对话框以外的失败或
+ *  没有对话框时回落 Blob 锚点下载 */
+export async function saveBlob(blob: Blob, filename: string, kind: SaveFileKind): Promise<SaveFileResult> {
+  const picker = pickerOf();
+  if (picker) {
+    try {
+      return await saveWithPicker(picker, blob, filename, kind);
+    } catch {
+      // 对话框外失败（安全限制等）→ 回落锚点下载
+    }
   }
-  fallbackDownload(blob, filename);
+  return fallbackDownload(blob, filename);
 }
 
 /** 从 content-disposition 取文件名：filename*（UTF-8 原名）优先，其次 filename=。 */
@@ -73,11 +102,11 @@ export function filenameFromDisposition(header: string | null, fallback: string)
 }
 
 /** GET 一个文件导出端点并落盘。失败抛 Error（服务端 error 文案 / 网络错误），
- *  提示交给调用方。 */
+ *  提示交给调用方；用户在另存为对话框点取消时返回 cancelled，调用方不提示。 */
 export async function fetchExportFile(
   url: string,
   opts: { mime: string; kind: SaveFileKind; fallbackName: string },
-): Promise<{ filename: string; bytes: number }> {
+): Promise<SaveFileResult> {
   let res: Response;
   try {
     res = await fetch(url);
@@ -93,25 +122,21 @@ export async function fetchExportFile(
   // 流式落盘：归档件可过 4GB，整包 arrayBuffer 进内存浏览器会 OOM——FS Access
   // API 可用且响应带体时 res.body 直灌 writable；不可用 / 无 body / 对话框失败
   // 才整包读回落 Blob 锚点
-  const picker = (window as unknown as {
-    showSaveFilePicker?: (o: { suggestedName: string; types: SaveFileKind[] }) => Promise<SaveHandle>;
-  }).showSaveFilePicker;
-  if (typeof picker === "function" && res.body) {
+  const picker = pickerOf();
+  if (picker && res.body) {
     const total = Number(res.headers.get("Content-Length") ?? 0) || 0;
     try {
       const handle = await picker({ suggestedName: filename, types: [opts.kind] });
       const writable = await handle.createWritable();
       await res.body.pipeTo(writable);
-      return { filename, bytes: total };
+      return { status: "saved", filename, bytes: total };
     } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return { filename, bytes: 0 };
+      if (isUserCancel(e)) return { status: "cancelled" };
       // 对话框外失败（安全限制等）→ 整包读回落锚点，不再重试 picker
       const blob = new Blob([await res.arrayBuffer()], { type: opts.mime });
-      fallbackDownload(blob, filename);
-      return { filename, bytes: blob.size };
+      return fallbackDownload(blob, filename);
     }
   }
   const blob = new Blob([await res.arrayBuffer()], { type: opts.mime });
-  saveBlob(blob, filename, opts.kind);
-  return { filename, bytes: blob.size };
+  return saveBlob(blob, filename, opts.kind);
 }

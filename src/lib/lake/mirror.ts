@@ -20,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { defaultLakeRemote, escapeRegExp, normalizeDirPrefix, redactRemoteSecrets, stripUrlCreds } from './remote';
 import type { LakeRemote, PushAuth } from './remote';
+import { lakeGitEnv } from './git-env';
 import { BUNDLE_MANIFEST_FILE, BUNDLE_REPORT_FILE, BUNDLE_META_FILE } from './bundle-layout';
 import { privateLfsBinDir, ensureLfsBinaryAvailable } from './lfs-setup';
 import { readEnvelope } from '../shared/envelope';
@@ -52,37 +53,14 @@ const LFS_NEUTRALIZE = '-c filter.lfs.process= -c filter.lfs.smudge=cat -c filte
 // smudge=cat 让既有 LFS 文件落指针文本——clean 对指针透传，re-add 不炸）
 // opts.env / opts.input：git plumbing 场景（notes 记录链的临时 GIT_INDEX_FILE
 // 操纵、hash-object -w --stdin 内容写入）——env 与 process.env 合并传入。
-// GIT_TERMINAL_PROMPT=0 不可被调用方覆写：服务端 git 绝不允许终端交互——
-// 私有仓匿名 401 时 git 会退到终端问用户名，把 HTTP 请求冻到超时、提示
-// 串进服务器终端（现场形态：进 viewer 页面终端停在 Username for ...）。
-// 快速失败，错误文案由 classifyLakeError 分诊 auth-failed
-//
-// lake git 子进程环境（合同模型）：GIT_CONFIG_GLOBAL 缺省指空——全局层
-// （~/.gitconfig / $XDG git config）是机器个人状态，不参与服务端网络面。
-// 现场事故实证：全局 url.*.insteadOf 把 UI 显式配置的 https 数据仓静默
-// 改道 ssh，22 端口不通即超时（classifyLakeError 只能 unknown），用户配置
-// 的地址与实际协议脱钩——URL/协议是显式合同，机器不得改写。三层边界：
-//   ① 显式 process.env.GIT_CONFIG_GLOBAL（运维/测试意图）穿透——cred UT 的
-//      诱饵全局 helper、受控环境的合规定制照常参与；
-//   ② 系统层（/etc/gitconfig，管理员域）保留——机房代理等合法生效；
-//   ③ 凭据层 amb 兜底语义不受影响：单源在管期间 -c 清位项隔离（确定性），
-//      撤销后回归机器自然形态（系统级 helper 仍生效，个人级走全局文件——
-//      被 ① 封的是这一档，产品有三条官方凭据通道，见 MissingPushCredentialsError）。
-// 代理需要显式走 https_proxy 等 env（git 原生认），不再隐式吃个人 gitconfig。
-function lakeGitEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL ?? os.devNull,
-    ...(extra ?? {}),
-    GIT_TERMINAL_PROMPT: '0',
-  };
-}
-
+// GIT_TERMINAL_PROMPT=0 不可被调用方覆写（原因见 git-env.ts）。
+// git 子进程的 env 一律取自 lakeGitEnv（git-env.ts，单一出处）：同步与异步
+// 调用点都不直接展开 process.env。
 export function runGit(
   cmd: string,
   cwd: string,
   timeoutMs = 120_000,
-  opts?: { raw?: boolean; env?: NodeJS.ProcessEnv; input?: string },
+  opts?: { raw?: boolean; env?: Record<string, string | undefined>; input?: string },
 ): Buffer {
   const neutral = !opts?.raw && cmd.startsWith('git ')
     ? `git ${LFS_NEUTRALIZE} ${cmd.slice('git '.length)}`
@@ -103,7 +81,7 @@ function runGitText(cmd: string, cwd: string): string {
 // HTTPS 协商（平台实测 ~1s/个）。批量预取 = 一轮 git fetch <oids> 协商拉齐
 // 全部缺失（实测 1601 个 meta 9.3s，懒取需 ~28min），与懒取走同一服务端能力
 // （uploadpack.allowAnySHA1InWant；平台支持，本地 bare fixture 同配）。
-// 任何失败静默跳过 —— 后续逐对象 cat-file 懒取路径不变，行为不劣化。
+// 任何失败回退逐对象 cat-file 懒取，行为不劣化；失败原因写日志（prefetchBlobs）。
 
 // 单次 fetch 的 OID 数（命令行长度安全：200 × 41B ≈ 8KB，Windows 限制内）
 const FETCH_OID_CHUNK = 200;
@@ -114,15 +92,29 @@ export function localObjectOids(dir: string): Set<string> {
   return new Set(out.toString('utf8').split('\n').map(l => l.trim()).filter(Boolean));
 }
 
+/** 批量预取的结果：失败了几块、最近一次失败的原因（全部成功时为 null）。
+ *  失败不抛错——后续逐对象 cat-file 懒取路径照常兜底，但原因要写进日志，
+ *  不能静默吞掉（服务端拒绝按 OID fetch、鉴权失败等需要能从日志查到）。 */
+export interface PrefetchResult { failed: number; lastError: string | null }
+
 /** 把缺失 blob 分块批量拉齐。oid 白名单校验（拼进 shell 命令）。私有仓经
- * 一次性 credential helper 鉴权（同 clone/fetch 的 pullAuth 通道）。 */
-export function prefetchBlobs(dir: string, oids: string[], auth?: { username: string; password: string } | null): void {
+ *  一次性 credential helper 鉴权（同 clone/fetch 的 pullAuth 通道）。 */
+export function prefetchBlobs(dir: string, oids: string[], auth?: { username: string; password: string } | null): PrefetchResult {
   const valid = oids.filter(o => /^[0-9a-f]{40,64}$/.test(o));
+  const result: PrefetchResult = { failed: 0, lastError: null };
   for (let i = 0; i < valid.length; i += FETCH_OID_CHUNK) {
     try {
       runGitWithAuth(`git fetch --quiet origin ${valid.slice(i, i + FETCH_OID_CHUNK).join(' ')}`, dir, auth ?? null, 300_000);
-    } catch { /* 服务端拒绝按 OID fetch 等 → 回退逐对象懒取 */ }
+    } catch (e) {
+      // 服务端拒绝按 OID fetch 等 → 回退逐对象懒取；原因进日志
+      result.failed += 1;
+      result.lastError = e instanceof Error ? e.message.split('\n').slice(-1)[0] || e.message : String(e);
+    }
   }
+  if (result.failed > 0) {
+    lakeLog.warn('blob 批量预取失败，回退逐对象懒取', { dir, chunks: result.failed, oids: valid.length, error: result.lastError });
+  }
+  return result;
 }
 
 // ── 镜像生命周期 ───────────────────────────────────────────────────────
@@ -1020,11 +1012,51 @@ export interface UploadResult {
   gitattributesFixed: boolean;
 }
 
+/** git 失败的说明文字：取 stderr（没有就取异常 message），去掉远端地址里的凭据
+ *  和已知凭据值。远端地址可能带 token、钩子输出可能回显任何内容，所以凡是
+ *  要带出给用户或日志的 git 报错都必须经过这里。 */
+export function describeGitFailure(err: unknown, remote: LakeRemote | null): string {
+  const raw = err instanceof Error
+    ? String((err as { stderr?: Buffer }).stderr ?? '').trim() || err.message.trim()
+    : String(err);
+  const secrets = remote ? [remote.pushAuth?.password, remote.pullAuth?.password] : [];
+  // 地址里内嵌的凭据按通用形态去掉（钩子输出、git 报错可能回显与当前远端无关的
+  // 带凭据地址），再去掉当前远端地址里的凭据与已知凭据值
+  const noUrlCreds = raw.replace(/\b(https?:\/\/)[^/@\s:]+:[^@\s]+@/gi, '$1');
+  const redacted = redactRemoteSecrets(noUrlCreds, remote, secrets);
+  return redacted.length > 2000 ? `${redacted.slice(0, 2000)}…（已截断）` : redacted;
+}
+
+/** 把镜像里已 staged 的改动提交（会话与 bundle 上传共用）。提交说明经临时文件
+ *  传给 git（-F，不经 shell 转义）；临时文件无论成败都删除，失败时不留在工作区。
+ *  返回 unchanged：commit 失败且 staged 确有差异时是真实失败（钩子拒绝、index
+ *  损坏等），带着 git 的报错抛出；staged 没有差异（重复上传同内容）才视为无变化。 */
+function commitStaged(dir: string, commitMessage: string, what: string, remote: LakeRemote): { unchanged: boolean } {
+  const msgFile = path.join(dir, '_commit_msg.txt');
+  try {
+    fs.writeFileSync(msgFile, commitMessage);
+    try {
+      runGit(`git -c user.name=context-insight -c user.email=insight@localhost commit -F "${msgFile}"`, dir);
+      return { unchanged: false };
+    } catch (commitErr) {
+      // git diff --cached --quiet：exit 0 = 无 staged 差异
+      try {
+        runGit('git diff --cached --quiet', dir);
+        return { unchanged: true };
+      } catch {
+        throw new Error(`git commit failed for ${what} while staged changes exist: ${describeGitFailure(commitErr, remote)}`);
+      }
+    }
+  } finally {
+    fs.rmSync(msgFile, { force: true });
+  }
+}
+
 // ── LFS 模式（opt-in：remote.lfs，config.lfs > env LAKE_LFS）─────────
 
 export function hasGitLfs(): boolean {
   try {
-    const r = spawnSync('git', ['lfs', 'version'], { stdio: 'pipe', timeout: 10_000 });
+    const r = spawnSync('git', ['lfs', 'version'], { stdio: 'pipe', timeout: 10_000, env: lakeGitEnv() });
     return r.status === 0;
   } catch {
     return false;
@@ -1281,22 +1313,7 @@ export async function uploadFolder(stagingDir: string, sid: string, commitMessag
     // LFS 模式 add 不中和：clean 过滤器要把 .gz 转成 LFS 指针（对指针文本
     // 透传，baseline 搬移的 re-add 不重传）
     runGit(`git add ${addPaths.join(' ')}`, dir, 120_000, remote.lfs ? { raw: true } : undefined);
-    const msgFile = path.join(dir, '_commit_msg.txt');
-    fs.writeFileSync(msgFile, commitMessage);
-    let unchanged = false;
-    try {
-      runGit(`git -c user.name=context-insight -c user.email=insight@localhost commit -F "${msgFile}"`, dir);
-    } catch {
-      // commit 失败 ≠ 无变化：staged 仍有差异说明是真实失败（hook 拒绝/index 损坏等），
-      // 不能静默报 unchanged 跳过 push。git diff --cached --quiet：exit 0 = 无 staged 差异
-      try {
-        runGit('git diff --cached --quiet', dir);
-        unchanged = true; // 确无 staged 变更（重复上传同内容）
-      } catch {
-        throw new Error(`git commit failed for session "${sid}" while staged changes exist`);
-      }
-    }
-    try { fs.unlinkSync(msgFile); } catch { /* ignore */ }
+    const { unchanged } = commitStaged(dir, commitMessage, `session "${sid}"`, remote);
 
     if (!unchanged) {
       const push = () => { pushMirror(dir, remote); };
@@ -1437,7 +1454,7 @@ export function runGitAsync(cmd: string, cwd: string, timeoutMs: number, onStder
   return new Promise((resolve) => {
     // detached：bash 自成进程组长。超时必须杀整组——只杀 bash 会把 git
     // （孙进程）留成孤儿，继续写 tmp/镜像并与重试竞争。
-    const child = spawn('bash', ['-c', neutral], { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    const child = spawn('bash', ['-c', neutral], { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: lakeGitEnv() });
     let pending = '';
     child.stderr.on('data', (chunk: Buffer) => {
       pending += chunk.toString('utf8');
@@ -1566,6 +1583,9 @@ export async function ensureMirrorAsync(remote: LakeRemote = defaultLakeRemote()
 // 克隆一份 tmp——浪费一次克隆但安全：交换由锁串行，后换者胜；交换前的
 // 「他人是否已交付」判定用本地检查（mirrorLocallyUsable，纯本地 git 读、
 // 毫秒级），不用 fetch（网络操作进锁定区等于换一种方式长持锁）。
+// 异步克隆失败时写进错误信息的 stderr 行数上限（进度行也在 stderr 里，只留末尾几行）
+const CLONE_ERR_TAIL_LINES = 15;
+
 async function cloneAndSwapAsync(dir: string, remote: LakeRemote): Promise<void> {
   const target = path.resolve(dir);
   const tmp = `${target}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
@@ -1574,14 +1594,22 @@ async function cloneAndSwapAsync(dir: string, remote: LakeRemote): Promise<void>
     setLakePhase('clone', '连接远端…');
     const t0 = Date.now();
     lakeLog.info('clone start', { branch: remote.branch });
+    // stderr 行留最后几行：失败时写进错误信息（已逐行脱敏），不只让用户去查 /api/lake-status
+    const tail: string[] = [];
     const code = await runGitAsyncWithAuth(
       `git clone --no-local --filter=blob:none --no-checkout --progress "${remote.pullUrl}" "${tmp}"`,
       path.dirname(target), remote.pullAuth, 600_000,
-      line => setLakePhase('clone', redactRemoteSecrets(line, remote, [])),
+      line => {
+        const safe = redactRemoteSecrets(line, remote, [remote.pullAuth?.password]);
+        tail.push(safe);
+        if (tail.length > CLONE_ERR_TAIL_LINES) tail.shift();
+        setLakePhase('clone', safe);
+      },
     );
     if (code !== 0) {
-      lakeLog.warn('clone 失败', { code });
-      throw new Error(`git clone 失败（exit ${code}），详见 /api/lake-status`);
+      lakeLog.warn('clone 失败', { code, stderr: tail.join('\n') });
+      const reason = tail.length > 0 ? `：${tail.join('\n')}` : '';
+      throw new Error(`git clone 失败（exit ${code}）${reason}`);
     }
     lakeLog.info('clone done', { ms: Date.now() - t0 });
     const lock = `${dir}.lock`;
@@ -1761,7 +1789,7 @@ async function readSessionMetasDetailed(dir: string, remote: LakeRemote): Promis
       await runGitAsyncWithAuth(`git fetch --quiet origin ${missing.slice(i, i + FETCH_OID_CHUNK).join(' ')}`, dir, remote.pullAuth, 300_000);
     }
     const buf = await new Promise<Buffer>(resolve => {
-      const child = spawn('git', ['cat-file', '--batch'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+      const child = spawn('git', ['cat-file', '--batch'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], env: lakeGitEnv() });
       const chunks: Buffer[] = [];
       const timer = setTimeout(() => child.kill('SIGKILL'), 120_000);
       child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -1771,7 +1799,10 @@ async function readSessionMetasDetailed(dir: string, remote: LakeRemote): Promis
       child.stdin.end(wanted.map(w => `${w.oid}\n`).join(''));
     });
     return parseSessionMetas(buf, wanted);
-  } catch { /* meta 批量读失败 → 指标列降级为空，列表主体不受影响 */ }
+  } catch (e) {
+    // meta 批量读失败 → 指标列降级为空，列表主体不受影响；原因写日志，不静默吞掉
+    lakeLog.warn('meta 批量读失败，指标列降级为空', { dir, error: describeGitFailure(e, remote) });
+  }
   return new Map();
 }
 
@@ -2145,20 +2176,7 @@ export async function uploadBundleFolder(
     }
 
     runGit(`git add ${[targetRel, ...staleDirs].join(' ')}`, dir, 120_000, remote.lfs ? { raw: true } : undefined);
-    const msgFile = path.join(dir, '_commit_msg.txt');
-    fs.writeFileSync(msgFile, commitMessage);
-    let unchanged = false;
-    try {
-      runGit(`git -c user.name=context-insight -c user.email=insight@localhost commit -F "${msgFile}"`, dir);
-    } catch {
-      try {
-        runGit('git diff --cached --quiet', dir);
-        unchanged = true;
-      } catch {
-        throw new Error(`git commit failed for bundle "${runId}" while staged changes exist`);
-      }
-    }
-    try { fs.unlinkSync(msgFile); } catch { /* ignore */ }
+    const { unchanged } = commitStaged(dir, commitMessage, `bundle "${runId}"`, remote);
 
     if (!unchanged) {
       const push = () => { pushMirror(dir, remote); };

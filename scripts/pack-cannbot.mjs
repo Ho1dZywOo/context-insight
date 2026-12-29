@@ -18,7 +18,7 @@
 // 品牌边界（与 context-insight 主包同内容、仅品牌面不同）：
 //   翻转 —— 显示名 / CLI 别名 / bin 文件名 / 数据目录（~/.cannbot-insight）/
 //           Bay 显示名（branding.ts 常量）/ 环境变量前缀（CONTEXT_* → CANNBOT_*）/
-//           smart-agent 服务标识 / mate-agent 临时目录 / 导出文件前缀（cannbot_session_）/
+//           mate-agent 临时目录 / 导出文件前缀（cannbot_session_）/
 //           lake git 机器提交身份
 //   保留 —— 数据格式标识（BRAND_SOURCE_TYPE="context-insight"，两品牌数据互通）/
 //           x_lake 命名空间 / cc-* schema 名 / LAKE_* 环境变量名
@@ -70,8 +70,6 @@ const GLOBAL_RULES = [
   { find: '[context-insight postinstall]', replace: '[cannbot-insight postinstall]', minHits: 1 },
   // 环境变量前缀还原：cannbot 老用户的部署脚本 / systemd 单元继续读 CANNBOT_* 生效
   { find: 'CONTEXT_', replace: 'CANNBOT_', minHits: 5 },
-  // smart-agent 服务标识还原（启动器 isSmartAgent 契约随包内五点同源翻转，自洽）
-  { find: 'context-smart-agent', replace: 'cannbot-smart-agent', minHits: 2 },
   { find: 'context-mate-agent', replace: 'cannbot-mate-agent', minHits: 1 },
   // 导出文件名前缀还原（用户可见文件名属品牌面；导入侧另有内容级探测兜底）
   { find: 'context_session_', replace: 'cannbot_session_', minHits: 2 },

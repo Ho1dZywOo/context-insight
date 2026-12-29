@@ -24,9 +24,12 @@ import { runMateAgentOrchestrated, type OrchestrateProgress } from '../mate-agen
 import { assembleRunInput, type RunInput, type RunSession } from './run-assembler';
 import { outdatedOf, runScorecard, RULE_ITEM_VERSION, SCORER_VERSION, type ScorecardResult } from './runner';
 import { reaggregateWith } from './aggregator';
+import { reviewStatusOf, usesLlm } from './review-status';
+import type { ReviewErrorKind } from './review-error';
 import { CandidateReviewScorer, findingsFromMate, renderReviewDoc } from './candidate-review';
 import { inputForItem } from './execute';
 import { scorecardStore, type ScorecardStore } from './store';
+import { readScorecard } from './subject-id';
 import type { Scorecard, SubItemResult } from './types';
 import type { MateAgentParsed } from '../mate-agent/coerce';
 import { splitChecklist } from './judge';
@@ -47,6 +50,44 @@ export interface RunMateReviewOptions {
 export interface RunMateReviewResult extends ScorecardResult {
   /** 评审失败的维度及原因；失败的维度里 LLM 子项保持「无法评判」 */
   failures: Record<string, string>;
+}
+
+/**
+ * 评审员没有给出结论的子项（评审缺口）记成「没评出来」：所在维度有失败说明的，原因取那条说明
+ * （连不上、被拒绝、格式不合要求按维度失败的归因），这样页面上看得到是哪一类原因、为什么。
+ * 规则自己定下结果的子项和评审员明确判「不适用」的不在此列。只看这次要评的维度（active）。
+ */
+export function markReviewGaps(
+  card: Scorecard,
+  defs: Registry['defs'],
+  active: (dimensionId: string) => boolean,
+  failures: Record<string, string>,
+  failureKinds: Record<string, ReviewErrorKind>,
+): Scorecard {
+  const kindOf = new Map<string, ReviewErrorKind>();
+  const gapItemIds = new Set<string>();
+  for (const def of defs) {
+    if (!active(def.id)) continue;
+    for (const itemDef of def.items) {
+      if (!usesLlm(itemDef)) continue;
+      const result = card.dimensions.find(d => d.dimensionId === def.id)?.items.find(i => i.itemId === itemDef.id);
+      if (result?.status === 'not-applicable' && result.naKind === 'gap') {
+        gapItemIds.add(itemDef.id);
+        if (failures[def.id]) kindOf.set(def.id, failureKinds[def.id] ?? 'internal');
+      }
+    }
+  }
+  if (gapItemIds.size === 0) return card;
+  const marked: Scorecard = {
+    ...card,
+    dimensions: card.dimensions.map(d => ({
+      ...d,
+      items: d.items.map(item => gapItemIds.has(item.itemId)
+        ? { ...item, status: 'error', naKind: undefined, error: { kind: kindOf.get(d.dimensionId) ?? 'format', message: failures[d.dimensionId] ?? '评审员没有对这一项给出结论' } }
+        : item),
+    })),
+  };
+  return reaggregateWith(marked, defs);
 }
 
 /** 失败明细的一句话：维度名：原因；没有失败返回空串 */
@@ -150,14 +191,15 @@ export async function runScorecardWithMate(
   if ('reason' in assembled) return { card: null, reason: assembled.reason, failures: {} };
   const { input: run } = assembled;
 
-  // 规则层是确定性的：盘上有按现行定义算的规则卡（没评审过）就直接用（评审失败时盘上的卡原样不动）
+  // 规则层是确定性的：盘上有按现行定义算的规则卡（没评审过）就直接用。没有的话现算一份，
+  // 但不单独落盘——盘上的卡只在这次评审评成（全部或部分）之后、由合并后的卡整体替换；评审失败时盘上的卡原样不动
   const store = options.store ?? scorecardStore();
-  const cached = await store.get({ kind: 'run', id: runId });
-  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review && outdatedOf(cached, registry) === null
-    && (options.framework == null || cached.meta?.framework == null || cached.meta?.framework === options.framework);
+  const cached = await readScorecard(store, runId, options.framework);
+  // 卡上记的会话类型与本行是否相符，readScorecard 已经按 runId 里的会话类型和 ?framework= 判过
+  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review && outdatedOf(cached, registry) === null;
   const rule = reusable
     ? { card: cached, reason: null }
-    : await runScorecard(runId, prisma, { store, registry, assembled: run });
+    : await runScorecard(runId, prisma, { store, registry, assembled: run, persist: false });
   if (!rule.card || rule.card.status === 'aborted') return { ...rule, failures: {} };
 
   const rootDir = options.rootDir ?? path.join(os.tmpdir(), 'context-mate-agent', `run-${safeId(runId)}-${Date.now()}`);
@@ -171,6 +213,7 @@ export async function runScorecardWithMate(
   try {
     // 候选复核子项：候选清单写进各自维度的材料目录，agent 给出的证据在合并后由程序汇总（applyCandidateReviews）
     const active = (id: string): boolean => !options.dimensions || options.dimensions.includes(id.split('.')[0]);
+    const activeDefs = registry.defs.filter(d => active(d.id));
     const reviewers = candidateReviewers(registry).filter(r => active(r.id));
     const plans = new Map(reviewers.map(r => [r.id, r.plan(run.merged)] as const));
     const candidateCounts = Object.fromEntries([...plans].filter(([, p]) => p.candidates.length > 0).map(([id, p]) => [id, p.candidates.length]));
@@ -187,7 +230,7 @@ export async function runScorecardWithMate(
         framework: run.sessions[0].framework,
         concurrency: options.concurrency,
         candidateCounts,
-        defs: registry.defs.filter(d => active(d.id)),
+        defs: activeDefs,
         guide: await readGuide(),
         rootDir,
         materialNote: sessionsDir
@@ -218,15 +261,8 @@ export async function runScorecardWithMate(
       options.onProgress,
     );
 
-    // 一个子项都没评出来就如实报错，不落一张语义层全空的卡
-    const usable = reviewed.parsed.dimensions?.some(d => (d.items ?? []).length > 0) ?? false;
-    if (!usable) {
-      const detail = mateFailureNote(reviewed.failures);
-      throw new Error(detail ? `Mate Agent 未产出任何子项评审：${detail}` : 'Mate Agent 未产出任何子项评审');
-    }
-
     const completedAt = new Date().toISOString();
-    const card: Scorecard = applyCandidateReviews(
+    let card: Scorecard = applyCandidateReviews(
       mergeMateCard(rule.card, reviewed.parsed, registry.defs, {}, { reviewer: 'mate', tool, completedAt, durationMs: reviewed.totalMs }),
       reviewed.parsed,
       run,
@@ -241,11 +277,18 @@ export async function runScorecardWithMate(
         evidence: item.evidence.map(e => ({ ...e, member: e.member ? dirOf.get(e.member) ?? e.member : run.rootTaskId })),
       }),
     }));
+    // 评审员没给结论的子项记成「没评出来」（原因取所在维度的失败说明），各维度分与总分随之重算
+    card = markReviewGaps(card, registry.defs, d => active(d), reviewed.failures, reviewed.failureKinds);
     card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, ruleItemVersion: RULE_ITEM_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length, framework: run.sessions[0].framework };
-    // 有维度没评成 = 这次评审只完成了一部分（没评到的子项在卡上是不适用，等评审）
-    if (Object.keys(reviewed.failures).length > 0 && card.review) card.review = { ...card.review, outcome: 'partial' };
+    // 这次评审评成了没有，与直连评审同一个口径：需要评审员下结论的子项里，没拿到结论的不少于拿到结论的，
+    // 这次评审不能代表这个运行——不出卡、不写盘，原因带回给调用方；少数没拿到的照常出卡，记为只完成了一部分
+    const reviewStatus = reviewStatusOf(activeDefs, card.dimensions, null);
+    if (reviewStatus.outcome === 'failed') {
+      return { card: null, reason: 'review-failed', reviewStatus, failures: reviewed.failures };
+    }
+    if (card.review) card.review = { ...card.review, outcome: reviewStatus.outcome };
     await store.put(card);
-    return { card, reason: null, failures: reviewed.failures };
+    return { card, reason: null, failures: reviewed.failures, reviewStatus };
   } finally {
     // rootDir 本次自建（未注入）时清理，与会话数无关：单会话（solo）评审同样由
     // exportMaterial 建出 run-<id>-<ts>/<safeId(taskId)>/ 两层目录，不删会逐步累积

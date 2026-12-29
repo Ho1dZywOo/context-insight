@@ -75,7 +75,12 @@ export class WorkbenchHomePO {
 
   /** 点会话行标题下钻 solo 会话视图。 */
   async openSession(taskId: string): Promise<void> {
-    await this.sessionRowByTaskId(taskId).getByRole("link").click();
-    await this.page.waitForURL(new RegExp(`/run/solo:${encodeURIComponent(taskId)}$`));
+    // 会话行的链接指向这一行自己的记录：solo:<taskId>:<framework>（同一个 taskId 的
+    // 原生记录和抓取记录各一行）。按链接实际的地址等待，不在这里重写一遍写法
+    const link = this.sessionRowByTaskId(taskId).getByRole("link");
+    const href = (await link.getAttribute("href")) ?? "";
+    expect(href, "会话行链接应指向这个会话的 solo run").toMatch(new RegExp(`^/run/solo:${encodeURIComponent(taskId)}(?::[^/]+)?$`));
+    await link.click();
+    await this.page.waitForURL((url) => url.pathname === href);
   }
 }

@@ -49,11 +49,9 @@ export function sessionMemberIds(index: RunIndex): string[] {
   ];
 }
 
-/** 按 taskId 集合 join 会话行（run 成员 join / solo 合成共用）。同 sid 双行
- *  消歧（谓词族，禁裸等值）：①优先原生行（agentFrameworkOf 剥 -proxy 后缀
- *  等于 framework 原值 = 非 proxy 记录）；②同 sid 多原生行（罕见双框架导出）
- *  优先有 turn 的行；③仍并列取首行（稳定序：DB 返回序）。framework 显式
- *  传入时精确消歧（同 sid 双行：proxy + native）。 */
+/** 按 taskId 集合 join 会话行（run 成员 join / solo 合成共用）。每 sid 最多
+ *  返回一条。framework 显式传入时精确命中（同 sid 双行：proxy + native）；没有
+ *  传入时按默认规则选一行——规则只有一份，见 pickDefaultRow。 */
 export async function sessionRefsByTaskIds(
   sids: string[],
   prisma: PrismaClient,
@@ -70,6 +68,7 @@ export async function sessionRefsByTaskIds(
       totalCacheReadTokens: true, model: true, totalCost: true, version: true,
       sourcePath: true,
     },
+    orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
   });
 
   // turns 计数 + 上下文峰值水位（turn 级 contextWindowPct 的最大值，导入时已
@@ -100,10 +99,7 @@ export async function sessionRefsByTaskIds(
   for (const sid of sids) {
     const candidates = byTaskId.get(sid);
     if (!candidates || candidates.length === 0) continue;
-    const native = candidates.filter(r => agentFrameworkOf(r.framework) === r.framework);
-    const pool = native.length > 0 ? native : candidates;
-    const withTurns = pool.filter(r => (turnsByRow.get(r.id) ?? 0) > 0);
-    const chosen = (withTurns.length > 0 ? withTurns : pool)[0];
+    const chosen = pickDefaultRow(candidates, turnsByRow);
     result.set(sid, {
       taskId: sid,
       framework: chosen.framework,
@@ -126,6 +122,63 @@ export async function sessionRefsByTaskIds(
     });
   }
   return result;
+}
+
+type SessionRowLite = { id: string; framework: string; startTime: Date };
+
+/** 同一个 taskId 有多行、调用方没有指定 framework 时选哪一行。规则只有这一份
+ *  （bundle 成员 join 与 solo run 共用），不依赖数据库返回顺序：
+ *  ① 原生行优先（agentFrameworkOf 剥 -proxy 后缀后等于原值 = 不是抓取记录；
+ *     同一会话的原生记录比 cpx 抓取记录信息全）；
+ *  ② 仍有并列时有轮次的行优先；
+ *  ③ 仍有并列取开始时间最早的，再按行 id 升序（查询已按这个顺序排好）。 */
+function pickDefaultRow<T extends SessionRowLite>(
+  candidates: readonly T[],
+  turnsByRow: Map<string, number>,
+): T {
+  const native = candidates.filter(r => agentFrameworkOf(r.framework) === r.framework);
+  const pool = native.length > 0 ? native : candidates;
+  const withTurns = pool.filter(r => (turnsByRow.get(r.id) ?? 0) > 0);
+  return (withTurns.length > 0 ? withTurns : pool)[0];
+}
+
+/** 一次按 taskId 取行的结果说明：调用方有没有把行定死 */
+export interface SessionRowSelection {
+  /** true = 调用方给了 framework，按 taskId + framework 精确命中；
+   *  false = 只给了 taskId，这一行是按默认规则（pickDefaultRow）选出来的 */
+  pinned: boolean;
+  /** 这个 taskId 在库里的全部 framework（升序）。pinned 时只有命中的这一行 */
+  candidates: string[];
+}
+
+export interface SessionRowChoice {
+  ref: SessionRef;
+  selection: SessionRowSelection;
+}
+
+/** 会话身份（taskId，可选的 framework）→ 落库行。只给 taskId 时走默认规则，
+ *  并在 selection 里说明这是默认选的、同 taskId 还有哪些行。查无此行返回 null。 */
+export async function resolveSessionRow(
+  taskId: string,
+  prisma: PrismaClient,
+  framework?: string | null,
+): Promise<SessionRowChoice | null> {
+  const explicit = framework ?? undefined;
+  const lookup = await sessionRefsByTaskIds([taskId], prisma, explicit);
+  const ref = lookup.get(taskId);
+  if (!ref) return null;
+  if (explicit != null) {
+    return { ref, selection: { pinned: true, candidates: [ref.framework] } };
+  }
+  const rows = await prisma.session.findMany({
+    where: { taskId },
+    select: { framework: true },
+    orderBy: { framework: 'asc' },
+  });
+  return {
+    ref,
+    selection: { pinned: rows.length <= 1, candidates: rows.map(r => r.framework) },
+  };
 }
 
 /** 把 join 结果注入 view-model 的成员引用（API 层组装，view-model 保持纯函数）。 */

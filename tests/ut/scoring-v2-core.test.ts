@@ -493,9 +493,9 @@ describe('基线位置分（方向感知）', () => {
   });
 });
 
-// ── parity 用例：与 Python 侧 smart-agent/tests/test_trajectory.py 同表，改动两侧同步 ──
+// ── buildChatUrl / stripJsonFence 的行为锁定用例 ──
 
-describe('buildChatUrl 端点归一（parity）', () => {
+describe('buildChatUrl 端点归一', () => {
   it('裸主机补 /v1；/v1 与 /api/v3 直接拼；已含 /chat/completions 原样；尾斜杠先剥', () => {
     expect(buildChatUrl('http://llm.test')).toBe('http://llm.test/v1/chat/completions');
     expect(buildChatUrl('http://llm.test/v1')).toBe('http://llm.test/v1/chat/completions');
@@ -509,7 +509,7 @@ describe('buildChatUrl 端点归一（parity）', () => {
   });
 });
 
-describe('stripJsonFence（parity）', () => {
+describe('stripJsonFence', () => {
   it('全围栏 / 无围栏 / 半截围栏', () => {
     expect(stripJsonFence('```json\n{"a": 1}\n```')).toBe('{"a": 1}');
     expect(stripJsonFence('```\n{"a": 1}\n```')).toBe('{"a": 1}');

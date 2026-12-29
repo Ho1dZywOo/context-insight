@@ -13,11 +13,26 @@
 // src/export-view/offline-kernel.ts）。对账结果（sessionStorage）迁移为
 // 全局，挂载即读。
 
-import { HTML_FILE, saveBlob } from "@/lib/observe/export-download";
+import { HTML_FILE, saveBlob, type SaveFileResult } from "@/lib/observe/export-download";
 import { BRAND_NAME } from "@/lib/branding"
 import { runMemberRowsOf, type RunMemberRow } from "@/lib/run/member-rows"
 import { runMemberUrlFor } from "@/lib/observe/member-url"
 import type { OfflineMemberTurns } from "@/export-view/offline-kernel"
+import type { FileAnalysis, FileReadsSummary } from "@/lib/observe/collectors/files"
+
+/** file-reads 端点的响应：字段以采集器 analyzeFileReadsForRows 的产出为准，
+ *  这里只借用它的类型，不走手写的形状 */
+export interface FileReadsBody {
+  files: FileAnalysis[]
+  summary: FileReadsSummary
+}
+
+/** Files 页签逐文件还原要归档的文件：file-reads 清单里的每个文件去重，保持清单次序。
+ *  归档里的清单可能是降级响应（端点失败时只记了 ok）：没有文件列表就当空 */
+export function restorableFilePathsOf(fileReads: FileReadsBody | null | undefined): string[] {
+  const files = Array.isArray(fileReads?.files) ? fileReads.files : []
+  return [...new Set(files.map(f => f.path).filter((p): p is string => typeof p === "string"))]
+}
 
 export function captureStylesheets(): string {
   const out: string[] = []
@@ -107,9 +122,11 @@ export async function gatherRunExportData(runId: string): Promise<RunExportPaylo
     archiveIfOk(fileReadsUrl),
   ])
 
-  // ③ 文件还原档案（Files tab 逐文件查看）：file-reads 清单枚举
-  const fileReads = archive[urlKeyOf(fileReadsUrl)] as { files?: Array<{ filePath?: string }> } | undefined
-  const filePaths = [...new Set((fileReads?.files ?? []).map(f => f.filePath).filter((p): p is string => !!p))]
+  // ③ 文件还原档案（Files tab 逐文件查看）：按 file-reads 清单逐文件归档。
+  // 清单的路径字段是采集器的 `path`，不是工具入参的 `filePath`——取错字段
+  // 清单恒为空，离线里点开任一文件都没有还原数据
+  const fileReads = archive[urlKeyOf(fileReadsUrl)] as FileReadsBody | undefined
+  const filePaths = restorableFilePathsOf(fileReads)
   await Promise.all(filePaths.map(p => archiveIfOk(`${base}/file-restore?filePath=${encodeURIComponent(p)}`)))
 
   // ④ 成员域：富轮仓（合成器单一数据源）+ 转发端点档案（按 UI 同一构造器）
@@ -207,6 +224,7 @@ window.__EXPORT_AUDITS = ${auditsJson};
 </html>`
 }
 
-export function downloadHtml(html: string, filename: string): void {
-  saveBlob(new Blob([html], { type: "text/html;charset=utf-8" }), filename, HTML_FILE)
+/** 把离线 HTML 落盘；用户在另存为对话框点取消时返回 cancelled，调用方不提示 */
+export function downloadHtml(html: string, filename: string): Promise<SaveFileResult> {
+  return saveBlob(new Blob([html], { type: "text/html;charset=utf-8" }), filename, HTML_FILE)
 }
