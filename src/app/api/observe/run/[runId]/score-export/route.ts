@@ -15,7 +15,7 @@ import { withRouteLog } from '@/lib/api-route';
 import { prisma } from '@/lib/db';
 import { resolveRunScope } from '@/lib/run/observe/scope';
 import { readRun } from '@/lib/run/run-store';
-import { isSoloRunId } from '@/lib/run/identity';
+import { isSoloRunId, effectiveSoloFramework } from '@/lib/run/identity';
 import { buildScoreExport } from '@/lib/scoring';
 import { scoreExportFileName } from '@/lib/observe/score-export-name';
 
@@ -32,8 +32,9 @@ export const GET = withRouteLog<{ params: Promise<{ runId: string }> }>('observe
   // run 身份：solo 合成作用域无 run-store 记录（kind=solo）
   const solo = isSoloRunId(runId);
   const stored = solo ? null : readRun(runId);
-  // solo run 同 taskId 双行消歧：导出取卡与实际看的行同源（framework 透传给派生读取）
-  const framework = request.nextUrl.searchParams.get('framework') ?? undefined;
+  // solo run 同 taskId 双行消歧：导出取卡与实际看的行同源——runId 里写明的
+  // framework 优先，旧写法（solo:<taskId>）才看 ?framework=（透传给派生读取）
+  const framework = effectiveSoloFramework(runId, request.nextUrl.searchParams.get('framework'));
   const file = await buildScoreExport(
     { runId, name: stored?.manifest.name ?? null, kind: solo ? 'solo' : stored?.manifest.kind ?? 'run' },
     prisma,

@@ -103,7 +103,7 @@ while getopts "uc:kfadp" opt; do
     p) PROD=true ;;
     *) echo "Usage: $0 [-u] [-f] [-a] [-d] [-c <command|tui>] [--stop]  (-u: update; -f: force rebuild; -a: show advanced tabs; -d: dev mode — default is production; -c: CLI mode)" >&2
        echo "       -k 仍被接受（历史别名，语义=默认：杀已有自家实例后从 BASE_PORT 单实例重启）" >&2
-       echo "       --stop 显式停止自家实例（击杀 next + smart-agent 并确认端口释放后退出；不启动新实例）" >&2; exit 1 ;;
+       echo "       --stop 显式停止自家实例（停掉 next 并确认端口释放后退出；不启动新实例）" >&2; exit 1 ;;
   esac
 done
 
@@ -239,7 +239,7 @@ PORT=$BASE_PORT
 CONTEXT_HOME_DIR="$(dirname "${CONTEXT_PROXY_DIR:-${CONTEXT_INSIGHT_HOME:-$HOME/.context-insight}/proxy}")"
 INSIGHT_PORT_REGISTRY="$CONTEXT_HOME_DIR/insight-port"
 
-# 端口占用查询三级 fallback（与 pick-smart-agent-port.sh 同款）：本机 WSL2
+# 端口占用查询三级 fallback：本机 WSL2
 # 上 lsof 对部分 LISTEN 套接字失明（ss 可见 21025 占用、lsof 全列表为空，
 # 实测）——只信 lsof 会让 -k 恒报 "free"，next start EADDRINUSE 秒死，
 # 主脚本 wait 立即返回再被 trap 收尾（"把自己杀掉"的完整链条）。
@@ -297,14 +297,12 @@ proc_cwd() {
   fi
 }
 
-# 杀掉所有自家实例（不限端口，扫进程表；单实例收口默认调用，-k 等价）——next 系（cmdline 含
-# next-server / next start / npx next）且 cwd 在本包，以及 cwd 在
-# smart-agent 的 python 进程（cmdline 锚定解释器：vim/less/grep server.py
-# 的命令行也含该字样，只凭 pgrep 会把编辑器一并 SIGTERM）。别人的 Next
-# 项目（cwd 不在包内）与无关进程不碰。cwd 解析跨平台走 proc_cwd（/proc →
-# readlink；macOS → lsof -d cwd），读取失败（权限/进程已退出）按不认定处理
-# ——误杀别人的进程比漏杀更伤，漏杀兜底由 ensure_base_port_free 的占用者
-# 诊断 fail-fast 收口。
+# 杀掉所有自家实例（不限端口，扫进程表；单实例收口默认调用，-k 等价）——
+# cmdline 含 next-server / next start / npx next 且 cwd 在本包的进程。
+# 别人的 Next 项目（cwd 不在包内）与无关进程不碰。cwd 解析跨平台走
+# proc_cwd（/proc → readlink；macOS → lsof -d cwd），读取失败（权限/进程
+# 已退出）按不认定处理——误杀别人的进程比漏杀更伤，漏杀兜底由
+# ensure_base_port_free 的占用者诊断 fail-fast 收口。
 #
 # 击杀升级（SIGTERM → 3s 宽限 → SIGKILL）：next-server 对 SIGTERM 走
 # graceful close——释放 LISTEN 但等存量 keep-alive 连接收尾，而浏览器在
@@ -312,7 +310,7 @@ proc_cwd() {
 # 转圈（实测 2026-09-20，新连接打到新实例正常、旧连接挂死）。宽限后
 # 必须对残存者 SIGKILL 补刀。
 kill_all_insight() {
-  local pid cmd cwd killed="" pids=""
+  local pid cwd killed="" pids=""
   for pid in $(pgrep -f 'next-server|next start|npx next' 2>/dev/null || true); do
     cwd=$(proc_cwd "$pid")
     case "$cwd" in
@@ -320,17 +318,6 @@ kill_all_insight() {
         pids="$pids $pid"
         ;;
     esac
-  done
-  for pid in $(pgrep -f 'server\.py' 2>/dev/null || true); do
-    cmd=$(ps -o command= -p "$pid" 2>/dev/null || true)
-    case "$cmd" in
-      python*) ;;
-      *) continue ;;
-    esac
-    cwd=$(proc_cwd "$pid")
-    if [ "$cwd" = "$SCRIPT_DIR/smart-agent" ]; then
-      pids="$pids $pid"
-    fi
   done
   [ -z "$pids" ] && return 0
   slog INFO start "Stopping old instances (PID$pids)"
@@ -355,12 +342,12 @@ kill_all_insight() {
 
 # 单实例收口：杀掉所有自家实例（kill_all_insight：SIGTERM→3s 宽限→SIGKILL
 # 补刀，cwd 锚定跨平台走 proc_cwd——/proc readlink / macOS lsof -d cwd，
-# 只杀本包 next-server + smart-agent）→ 等 BASE_PORT 释放（10s 上限）。
+# 只杀本包的 next 进程）→ 等 BASE_PORT 释放（10s 上限）。
 # 超时仍被占 = 占用者是无关进程 → fail-fast 报占用者诊断——绝不端口漂移
 # （漂移会断 cpx 自动导入的 INSIGHT_BASE=21025 探测与浏览器书签，静默换
 # 址比明确报错更伤）
 # --stop：显式停止自家实例——击杀（kill_all_insight：cwd 锚定，只杀本
-# checkout 的 next 系 + smart-agent，SIGTERM→3s 宽限→SIGKILL 补刀）→ 等
+# checkout 的 next 系进程，SIGTERM→3s 宽限→SIGKILL 补刀）→ 等
 # BASE_PORT 释放确认死透 → 退出。端口校验用的 BASE_PORT 需与实例启动时
 # 一致：自定义端口的用户 stop 时要带同样的 CONTEXT_INSIGHT_PORT 环境。
 if [ "$STOP_REQUESTED" = true ]; then
@@ -373,41 +360,11 @@ fi
 kill_all_insight
 ensure_base_port_free
 
-# Launch Python smart-agent (v2 backend) in background.
-# 端口选择与存量进程处置交给 scripts/pick-smart-agent-port.sh（可独立行为测试）：
-# 避让 next 实占 PORT（防 EADDRINUSE 撞车）；/health 验明正身才杀旧重启；
-# 自家 insight 残留实例（next-server + cwd 在包内）击杀回收；无关进程不杀、
-# 错开端口；无可用候选则跳过 smart-agent（主服务不受影响）。
-AGENT_PID=""
-AGENT_LOG="$SCRIPT_DIR/tmp/smart-agent.log"
-
-if [ -f "$SCRIPT_DIR/smart-agent/server.py" ]; then
-  # 恒 clean：单实例语义下旧 smart-agent 总在击杀回收范围（keep 模式是默认
-  # 路径 smart-agent 残留泄漏的来源——实测 2026-09-21：21026 python3 从
-  # 上午存活到晚间）
-  AGENT_PORT=$(bash "$SCRIPT_DIR/scripts/pick-smart-agent-port.sh" "$BASE_PORT" "$PORT" "$SCRIPT_DIR" clean)
-  if [ -n "$AGENT_PORT" ]; then
-    mkdir -p "$SCRIPT_DIR/tmp"
-    (cd "$SCRIPT_DIR/smart-agent" && CONTEXT_AGENT_PORT=$AGENT_PORT python3 server.py) > "$AGENT_LOG" 2>&1 &
-    AGENT_PID=$!
-    export CONTEXT_AGENT_URL="http://localhost:$AGENT_PORT"
-    for i in $(seq 1 10); do
-      if curl -s "http://localhost:$AGENT_PORT/health" > /dev/null 2>&1; then
-        slog INFO start "smart-agent ready (port $AGENT_PORT)"
-        break
-      fi
-      sleep 0.5
-    done
-  else
-    slog WARN start "smart-agent skipped (no free candidate port in $((BASE_PORT + 1))-$((BASE_PORT + 3)) after avoiding PORT=$PORT)"
-  fi
-fi
-
 # 随会话清理（多人服务器核心诉求：关闭即零残留）：无论哪条退出路径——
 # Ctrl+C(INT)、终止(TERM)、终端/SSH 会话结束(HUP)、正常退出(EXIT)——都把
 # 本次拉起的子进程收干净。HUP 是此前泄漏的主洞：trap 原来只挂
 # EXIT INT TERM，而 bash 默认 huponexit=off + 后台子进程不随控制终端死 →
-# SSH 断开后 next/smart-agent 双双存活（实测 smart-agent 曾从上午活到晚间）。
+# SSH 断开后 next 存活不退。
 # cleanup 幂等（kill -0 守卫），EXIT 与信号 trap 连跑无副作用；kill_all_insight
 # 扫尾兜住「杀掉 npx 壳但 next-server 成孤儿」的边缘（cwd 锚定不伤他人实例）。
 # SIGKILL 等暴力路径 trap 天然无效 → 由下次启动的 kill_all_insight 兜底。
@@ -415,7 +372,7 @@ fi
 # nohup ./start.sh = 显式脱离会话语义（nohup 拦截 HUP），用户自担。
 cleanup() {
   local pid label
-  for label in BACKEND_PID NEXT_PID AGENT_PID; do
+  for label in BACKEND_PID NEXT_PID; do
     pid=${!label}
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
       slog INFO start "cleanup: stopping $label (PID $pid)..."
@@ -426,23 +383,28 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
-# 端口已由上方 ensure_base_port_free 定死为 BASE_PORT（单实例不漂移）；
-# smart-agent 端口由 pick 脚本避让 PORT 自选。
+# 端口已由上方 ensure_base_port_free 确认为空闲，本次固定绑 BASE_PORT（单实例不漂移）。
 slog INFO start "Launching on port $PORT..."
 
 # 生产模式（默认）：next build + next start。dev 模式对 API 路由按需编译——
 # "某个 turn 首次点击数秒"的主因即此；生产模式启动时一次性构建，请求零编译。
-# 构建产物复用：源码（src/prisma/public/配置）没有比 .next/BUILD_ID 更新的
-# 文件即跳过重建——改代码后自动重建，无需记 -f；-f 仍可强制。
-# public/export-view.js 例外：它是 build:export-view 的产物（每次启动重写），
-# 且 public/ 由 next start 运行时直读、不进 next build 产物——不排除则每次
-# 启动都误判"源码已变"触发无谓全量重建。
+# 构建产物复用：构建输入（源码 / public / 配置 / prisma schema 与 migrations）
+# 没有比 .next/BUILD_ID 更新的文件即跳过重建——改代码后自动重建，无需记 -f；
+# -f 仍可强制。哪些文件算构建输入只在 scripts/build-stale-check.sh 判定
+# （prisma/ 下的运行数据库不算；public/export-view.js 是 build:export-view 的
+# 产物、由 next start 运行时直读，也不算）。
 NEXT_CMD="dev"
 if [ "$PROD" = true ] && [ "$CLI" != true ]; then
   NEED_BUILD=true
   if [ "$FRESH" != true ] && [ -f ".next/BUILD_ID" ]; then
-    STALE=$(find src prisma public package.json next.config.ts tsconfig.json -newer .next/BUILD_ID ! -path "public/export-view.js" -print -quit 2>/dev/null || true)
-    if [ -z "$STALE" ]; then
+    # 构建输入的新旧判定只在 scripts/build-stale-check.sh 一处（与 E2E 的
+    # boot-server.sh 共用）：prisma/ 下的运行数据库不是构建输入，不算进来——
+    # 否则任何一次写库都会让缓存失效、每次启动全量重建。判定脚本自身出错按
+    # 「需要重建」处理（不能把出错当成「缓存有效」）
+    STALE="$(bash "$SCRIPT_DIR/scripts/build-stale-check.sh" .next/BUILD_ID "$SCRIPT_DIR" 2>/dev/null)" || STALE="<check-failed>"
+    if [ -n "$STALE" ]; then
+      slog INFO start "Build cache stale ($STALE) — rebuilding"
+    else
       NEED_BUILD=false
       slog INFO start "Build cached — skip"
     fi

@@ -7,6 +7,7 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 import { PrismaClient } from '@prisma/client';
+import { outcomeOfStoredCall } from '@/lib/ingest/tool-outcome/resolve';
 
 const MAX_CONTENT = 10000;
 const MAX_ARGS_JSON = 2000;
@@ -116,7 +117,10 @@ type TurnData = {
 // Subagent turns: 2.1.1, 2.1.2, 2.1.3...
 
 function renderToolCall(tc: ToolCallData, dispatchNums: string[]): string {
-  const isErr = tc.state !== 'ok' && tc.state !== 'completed';
+  // 成败按 outcomeOfStoredCall（与界面同一口径）：行上记了结论直接采用，旧数据按
+  // 原文重新判断；确定的失败才写 Error，疑似失败写一行提示，不当作失败
+  const outcome = outcomeOfStoredCall(tc);
+  const isErr = outcome?.status === 'failed';
   const name = tc.toolName;
   const parts: string[] = [];
 
@@ -203,9 +207,11 @@ function renderToolCall(tc: ToolCallData, dispatchNums: string[]): string {
   }
 
   if (isErr) {
-    const errType = tc.errorType ?? 'unknown';
-    const errMsg = tc.errorMessage ?? '';
+    const errType = outcome.errorType ?? tc.errorType ?? 'unknown';
+    const errMsg = tc.errorMessage ?? outcome.evidence;
     parts.push(`*Error: ${errType}${errMsg ? ` - ${truncate(errMsg, 200)}` : ''}*`);
+  } else if (outcome?.status === 'suspected') {
+    parts.push(`*Warning: 输出里有报错迹象，未能确认这次调用失败*`);
   }
 
   if (tc.durationMs > 0) {

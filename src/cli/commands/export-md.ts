@@ -16,7 +16,7 @@ export function exportMdCommand(): Command {
   cmd
     .description('Export session to a Markdown file (same output as the web UI export & audit step 1)')
     .option('--session <taskId>', 'Session taskId to export')
-    .option('--framework <name>', 'Source framework: claude-code | opencode')
+    .option('--framework <name>', 'Row framework when the same taskId has several rows (native vs captured, e.g. claude-code | claude-code-proxy); omitted = server default row')
     .option('--output <path>', 'Output file path (default: ./session_<taskId>.md)')
     .option('--json', 'Output result as JSON')
     .action(async (opts, command) => {

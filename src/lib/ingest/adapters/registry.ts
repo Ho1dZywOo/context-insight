@@ -34,7 +34,7 @@ import {
   deriveSessionIdFromPath as deriveCodexSessionId,
 } from './codex-jsonl';
 import { isRolloutFileName } from './codex-naming';
-import { listSessions as contextInsightListSessions, listSessionFiles as contextInsightListSessionFiles, readSession as contextInsightReadSession, readSessionMeta as contextInsightReadSessionMeta, detectContent as detectContextContent, deriveSessionId as deriveContextSessionId } from './context-insight';
+import { listSessions as contextInsightListSessions, listSessionFiles as contextInsightListSessionFiles, readSession as contextInsightReadSession, readSessionMeta as contextInsightReadSessionMeta, readSessionRow as contextInsightReadSessionRow, readStoredTurns as contextInsightReadStoredTurns, detectContent as detectContextContent, deriveSessionId as deriveContextSessionId } from './context-insight';
 import {
   listSessions as dshNativeListSessions,
   readSession as dshNativeReadSession,
@@ -134,6 +134,10 @@ const contextInsightSource: SourceDescriptor = {
   listSessions: contextInsightListSessions,
   readSession: contextInsightReadSession,
   readSessionMeta: contextInsightReadSessionMeta,
+  // 快照里逐轮落库的事实（输入消息快照 / 上下文占用 / 工具错误结论…）与整行
+  // Session 原样读出：重新导入与回收站恢复据此带回 RawInteraction 带不回的列
+  readSessionRow: contextInsightReadSessionRow,
+  readStoredTurns: contextInsightReadStoredTurns,
   // 导出件本身就是这个会话的原件：整件即文件集（无子代理/meta 伴随件）
   listSessionFiles: contextInsightListSessionFiles,
   // 前缀嗅探：context_session_ 为本品牌导出件；cannbot_session_ 为存量

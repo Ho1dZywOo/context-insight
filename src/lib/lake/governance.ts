@@ -167,16 +167,24 @@ export const MAX_SESSION_BYTES = { value: (() => {
 })() };
 
 // 单条 jsonl 行：能 parse 则结构层+字符串层双重清洗后回序列化（保持一行），
-// 不能 parse 的行整行过字符串层（不丢内容）。
-function redactLine(line: string): string {
+// 不能 parse 的行整行过字符串层（不丢内容）。没有命中时原行原样保留
+// （返回 changed=false），调用方据此区分「清洗过」与「原样」。
+function redactLine(line: string): { output: string; changed: boolean } {
   const trimmed = line.trim();
-  if (!trimmed) return line;
+  if (!trimmed) return { output: line, changed: false };
   try {
     const parsed: unknown = JSON.parse(trimmed);
-    redactInPlace(parsed);
-    return JSON.stringify(parsed);
+    // 标量行（"文本"、123、true）没有结构层可走，按普通文本过字符串层
+    if (parsed === null || typeof parsed !== 'object') return plain(line);
+    const changed = redactInPlace(parsed);
+    return changed ? { output: JSON.stringify(parsed), changed: true } : { output: line, changed: false };
   } catch {
-    return redactString(line);
+    return plain(line);
+  }
+
+  function plain(l: string): { output: string; changed: boolean } {
+    const output = redactString(l);
+    return { output, changed: output !== l };
   }
 }
 
@@ -221,8 +229,29 @@ export function scanResidue(text: string): string[] {
 // 治理一份文件文本：清洗 → 复检。调用方负责把 output 写入 staging 副本；
 // residue 非空时必须熔断，不得上传。
 export function governText(text: string): GovernanceResult {
-  const output = text.split('\n').map(redactLine).join('\n');
+  const lines = text.split('\n').map(redactLine);
+  const output = lines.map(l => l.output).join('\n');
   return { output, residue: scanResidue(output) };
+}
+
+/** 自由文本的治理结果：清洗后的文本 + 是否改动了内容 */
+export interface FreeTextGovernance {
+  output: string;
+  /** 清洗改动了内容（原文里检出密钥并已遮蔽）——调用方要让用户知道落盘的文本与其输入不同 */
+  changed: boolean;
+}
+
+/** 治理一段用户填写的自由文本（数据湖备注、提交说明）：与会话上传同一套清洗规则
+ *  （逐行 redactLine：JSON 形态的行走结构层+字符串层，其余行走字符串层）→ 复检。
+ *  复检仍有残留时抛 GovernanceError，不写入数据仓（与上传熔断同一口径）。 */
+export function governFreeText(text: string): FreeTextGovernance {
+  const lines = text.split('\n').map(redactLine);
+  const output = lines.map(l => l.output).join('\n');
+  const residue = scanResidue(output);
+  if (residue.length > 0) {
+    throw new GovernanceError(`拒绝写入：清洗后仍检出疑似密钥残留。检出项（值已截断）：\n${residue.slice(0, 10).join('\n')}`);
+  }
+  return { output, changed: lines.some(l => l.changed) };
 }
 
 // 治理一份 JSON 文件（会话的 meta、工具调用成败的伴生文件、bundle 的清单等）：

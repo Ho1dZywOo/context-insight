@@ -24,6 +24,19 @@ import { PrismaClient } from '@prisma/client';
 import { NextRequest } from 'next/server';
 import { seedLakeConfig } from '../helpers/lake-env';
 
+// 路由级缓存失效观察点：包住真实实现，只记录调用次数
+const { mockInvalidateObservationCaches } = vi.hoisted(() => ({ mockInvalidateObservationCaches: vi.fn() }));
+vi.mock('@/lib/observe/invalidation', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/lib/observe/invalidation')>();
+  return {
+    ...actual,
+    invalidateObservationCaches: () => {
+      mockInvalidateObservationCaches();
+      return actual.invalidateObservationCaches();
+    },
+  };
+});
+
 function git(cmd: string, cwd: string): string {
   return execSync(cmd, { cwd, stdio: 'pipe', timeout: 60_000 }).toString();
 }
@@ -430,6 +443,7 @@ describe('bundle 导入：物化 → 解压 → run 导入 job → Run 工作台
     expect(wrongRes.status).toBe(500);
 
     // bundle-upload 路由通道：category = 物理落点（迁移 reduction → others）
+    mockInvalidateObservationCaches.mockClear();
     const upRes = await route.POST(makeRequest({
       action: 'bundle-upload',
       runId: RUN_ID,
@@ -438,6 +452,12 @@ describe('bundle 导入：物化 → 解压 → run 导入 job → Run 工作台
       opGen: 'failure',
     }));
     expect(upRes.status).toBe(200);
+    // 上传成功后观测缓存必须失效（lake 视图缓存按会话行算，不失效要等缓存过期才可见）
+    expect(mockInvalidateObservationCaches).toHaveBeenCalledTimes(1);
+    // 被参数校验拒掉的请求不触碰缓存
+    mockInvalidateObservationCaches.mockClear();
+    expect((await route.POST(makeRequest({ action: 'bundle-upload' }))).status).toBe(400);
+    expect(mockInvalidateObservationCaches).not.toHaveBeenCalled();
     const upBody = await upRes.json();
     expect(upBody.runId).toBe(RUN_ID);
     expect(upBody.sessionCount).toBe(1);

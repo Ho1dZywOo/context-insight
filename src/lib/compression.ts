@@ -55,10 +55,24 @@ function assertNotLfsPointer(filePath: string): void {
   }
 }
 
+/** 7za 进程没能跑起来（status 为 null、stderr 为空）时，把 spawn 的原因翻成
+ *  用户能处理的一句话。此前这条错误报的是「exit null: 」后面空着——原因是
+ *  7zip-bin 发布包里的 7za 没带执行位，或二进制不在了，线索只在 error 里。 */
+function describeSpawnFailure(error: NodeJS.ErrnoException | undefined, bin: string): string {
+  if (error?.code === 'ENOENT') return `找不到 7za 可执行文件：${bin}`;
+  if (error?.code === 'EACCES') return `7za 没有执行权限：${bin}（chmod +x 后重试）`;
+  return `7za 未能启动（${bin}）：${error?.message ?? '未知原因'}`;
+}
+
 function run7za(args: string[], maxBuffer = 1 << 28): Buffer {
-  const r = spawnSync(sevenZipBin(), args, { maxBuffer, stdio: ['ignore', 'pipe', 'pipe'] });
+  const bin = sevenZipBin();
+  const r = spawnSync(bin, args, { maxBuffer, stdio: ['ignore', 'pipe', 'pipe'] });
   if (r.status !== 0) {
-    throw new Error(`7za ${args[0]} failed (exit ${r.status}): ${r.stderr?.toString().slice(0, 500)}`);
+    // status 为 null = 进程根本没起来，不是 7za 自己报错——stderr 必空，不能报「exit null」
+    const detail = r.status === null
+      ? describeSpawnFailure(r.error as NodeJS.ErrnoException | undefined, bin)
+      : `7za ${args[0]} failed (exit ${r.status}): ${r.stderr?.toString().slice(0, 500)}`;
+    throw new Error(detail);
   }
   return r.stdout as Buffer;
 }

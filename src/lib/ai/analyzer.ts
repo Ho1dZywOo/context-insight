@@ -7,6 +7,7 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 import type { WorkflowTree, WorkflowPhaseNode, WorkflowStepNode, WorkflowCheckpointNode, WorkflowParallelGroupNode, WorkflowSummary } from '@/lib/ingest/phase-split';
+import { resolveSessionRow } from '@/lib/run/session-link';
 
 export interface AIProviderConfig {
   baseUrl: string;
@@ -21,8 +22,6 @@ export interface AIProviderConfig {
 // - 裸主机/无版本段 → 补 /v1/chat/completions（OpenAI 惯例）
 // - 先 trim：粘贴带入的尾随空格会让版本段正则失配（"/v4 " 不在串尾也不后跟 /），
 //   落进裸主机分支拼出 "/v4%20/v1/…" 畸形路径 → 服务端 404 path 含 %20
-// 成对权威源：Python 侧 smart-agent/trajectory_analyzer.build_chat_url 与本函数同口径，
-// 改动必须两侧同步并跑两侧 parity 用例（tests/scoring-semantic.test.ts ↔ smart-agent/tests/test_trajectory.py）
 export function buildChatUrl(baseUrl: string): string {
   const apiBase = baseUrl.trim().replace(/\/+$/, "");
   if (apiBase.endsWith("/chat/completions")) return apiBase;
@@ -33,7 +32,6 @@ export function buildChatUrl(baseUrl: string): string {
 // 剥掉 LLM 输出外层的 markdown 代码围栏（```json … ```）——部分网关（如火山方舟
 // + Qwen）不强制 response_format=json_object，模型会把 JSON 包进围栏返回，裸
 // JSON.parse 会直接抛错。TS 侧唯一权威源，LLM content 的 JSON 解析只准先过这里。
-// 成对权威源：Python 侧 smart-agent/trajectory_analyzer.strip_code_fence 同口径，改动两侧同步。
 export function stripJsonFence(text: string): string {
   let s = text.trim();
   const m = s.match(/^```(?:json|JSON)?\s*\n?([\s\S]*?)\n?\s*```$/);
@@ -113,7 +111,7 @@ const SYSTEM_PROMPT = `你是一个 AI Agent 工作流阶段划分专家。你�
 
 const MAX_INPUT_CHARS = 30000;
 
-function buildTurnDigest(turns: Array<{
+type TurnDigestTurn = {
   turnIndex: number;
   role: string;
   agentName: string | null;
@@ -127,7 +125,26 @@ function buildTurnDigest(turns: Array<{
   latencyMs: number;
   model: string | null;
   toolCalls: Array<{ toolName: string; state: string }>;
-}>): string {
+};
+
+/** 一次 AI 分析实际看到的轮次范围：交给模型的只是 root agent 的
+ *  assistant/user/system 轮，且受输入预算限制——超出预算的轮次没有参与分析，
+ *  结论只覆盖前面一段。调用方据此如实说明覆盖面。 */
+export interface WorkflowCoverage {
+  /** 会话的全部轮次数（含子代理轮） */
+  totalTurns: number;
+  /** 符合精简条件、本应分析的轮次数（root 的 assistant/user/system） */
+  candidateTurns: number;
+  /** 实际写进输入、模型看到的轮次数 */
+  analyzedTurns: number;
+  /** 模型看到的最后一条轮次序号（一条都没看到时 null） */
+  lastTurnIndex: number | null;
+  /** 输入超出预算被截断：后面的轮次没有参与分析 */
+  truncated: boolean;
+}
+
+/** 轮次清单 + 覆盖面：预算内逐条累积，超出的不再写入 */
+function buildTurnDigestWithCoverage(turns: TurnDigestTurn[]): { digest: string; coverage: WorkflowCoverage } {
   const filtered = turns.filter(t =>
     !t.isSubagent && (t.role === "assistant" || t.role === "user" || t.role === "system")
   );
@@ -150,9 +167,10 @@ function buildTurnDigest(turns: Array<{
     return `#${t.turnIndex} ${roleTag} +${relMin} ${tok} ${lat} ${tools ? `tools:[${tools}]` : ""} "${content}"`;
   });
 
+  let kept = lines;
   let digest = lines.join("\n");
   if (digest.length > MAX_INPUT_CHARS) {
-    const kept = [];
+    kept = [];
     let totalLen = 0;
     for (const line of lines) {
       if (totalLen + line.length > MAX_INPUT_CHARS) break;
@@ -163,7 +181,20 @@ function buildTurnDigest(turns: Array<{
     digest = kept.join("\n") + `\n... (截断, 仅显示到 turn #${lastTurn?.turnIndex ?? "?"})`;
   }
 
-  return digest;
+  return {
+    digest,
+    coverage: {
+      totalTurns: turns.length,
+      candidateTurns: filtered.length,
+      analyzedTurns: kept.length,
+      lastTurnIndex: filtered[kept.length - 1]?.turnIndex ?? null,
+      truncated: kept.length < filtered.length,
+    },
+  };
+}
+
+function buildTurnDigest(turns: TurnDigestTurn[]): string {
+  return buildTurnDigestWithCoverage(turns).digest;
 }
 
 function buildBridgeDigest(bridges: Array<{
@@ -209,18 +240,21 @@ ${bridgeDigest}
 请划分此 session 的工作流阶段，输出 JSON 结果。`;
 }
 
+/** AI 工作流分析：按会话身份取行。framework 给了就精确命中那一行（同 taskId
+ *  的原生 / 抓取两行各分析各的）；不给时走 session-link 的默认选行规则，与
+ *  工作台、CLI 看到的是同一行。 */
 export async function analyzeWorkflow(
   taskId: string,
   provider: AIProviderConfig,
   prisma: import("@prisma/client").PrismaClient,
-): Promise<WorkflowTree> {
-  // TODO(方案一双行消歧): 裸 taskId findFirst 在同 sid 双行（原生+捕获）下可能
-  // 取到另一行——AI 分析 API 需补 framework 参数穿到这里（AGENTS.md 消歧规则）
-  const session = await prisma.session.findFirst({ where: { taskId } });
-  if (!session) throw new Error(`Session not found: ${taskId}`);
+  framework?: string | null,
+): Promise<WorkflowTree & { coverage: WorkflowCoverage }> {
+  const row = await resolveSessionRow(taskId, prisma, framework);
+  if (!row) throw new Error(`Session not found: ${taskId}`);
+  const rowId = row.ref.rowId;
 
   const turns = await prisma.turn.findMany({
-    where: { sessionId: session.id },
+    where: { sessionId: rowId },
     orderBy: [{ turnIndex: "asc" }],
     include: {
       toolCalls: {
@@ -230,10 +264,10 @@ export async function analyzeWorkflow(
   });
 
   const bridges = await prisma.interactionBridge.findMany({
-    where: { sessionId: session.id },
+    where: { sessionId: rowId },
   });
 
-  const turnDigest = buildTurnDigest(turns.map(t => ({
+  const { digest: turnDigest, coverage } = buildTurnDigestWithCoverage(turns.map(t => ({
     turnIndex: t.turnIndex,
     role: t.role,
     agentName: t.agentName,
@@ -248,10 +282,7 @@ export async function analyzeWorkflow(
     model: t.model,
     toolCalls: t.toolCalls.map(tc => ({ toolName: tc.toolName, state: tc.state })),
   })));
-
-  const filteredTurnsCount = turns.filter(t =>
-    !t.isSubagent && (t.role === "assistant" || t.role === "user" || t.role === "system")
-  ).length;
+  // 覆盖面与提示词里的条数说明同源：模型看到的是 analyzedTurns 条
 
   const bridgeDigest = buildBridgeDigest(bridges.map(b => ({
     id: b.id,
@@ -265,7 +296,7 @@ export async function analyzeWorkflow(
     dispatchTurnId: b.dispatchTurnId,
   })));
 
-  const userPrompt = buildUserPrompt(turnDigest, bridgeDigest, filteredTurnsCount, bridges.length, turns.length);
+  const userPrompt = buildUserPrompt(turnDigest, bridgeDigest, coverage.analyzedTurns, bridges.length, coverage.totalTurns);
 
   const chatUrl = buildChatUrl(provider.baseUrl);
 
@@ -487,6 +518,7 @@ export async function analyzeWorkflow(
       activeTimePct: totalDurationMs > 0 ? Math.round((totalActiveTimeMs / totalDurationMs) * 100) : 0,
       iterations,
     },
+    coverage,
   };
 }
 
@@ -499,4 +531,4 @@ function collectSteps(children: Array<WorkflowStepNode | WorkflowCheckpointNode 
   return steps;
 }
 
-export { buildTurnDigest, buildBridgeDigest, SYSTEM_PROMPT, buildUserPrompt };
+export { buildTurnDigest, buildTurnDigestWithCoverage, buildBridgeDigest, SYSTEM_PROMPT, buildUserPrompt };

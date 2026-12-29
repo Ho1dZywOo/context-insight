@@ -46,7 +46,6 @@ const FORBIDDEN: string[] = [
   '.context-insight',
   'CONTEXT_',
   'context-cpx',
-  'context-smart-agent',
   'context-mate-agent',
 ]
 
@@ -133,18 +132,17 @@ describe('cannbot 品牌变体打包（pack-cannbot.mjs）', () => {
     expect(r.stdout.trim()).toBe(`CANNBot-Insight v${VERSION}`)
   })
 
-  it('品牌泄漏哨兵：显示名 / Bay 名 / 别名 / 数据目录 / env 前缀 / 服务标识零残留', () => {
+  it('品牌泄漏哨兵：显示名 / Bay 名 / 别名 / 数据目录 / env 前缀 / 临时目录零残留', () => {
     const leaks = scanForbidden(extracted, FORBIDDEN)
     expect(leaks, `品牌泄漏:\n${leaks.join('\n')}`).toEqual([])
   })
 
-  it('格式契约保留：source type / x_lake 命名空间 / env·目录·服务标识品牌还原', () => {
+  it('格式契约保留：source type / x_lake 命名空间 / env·目录品牌还原', () => {
     // 数据格式契约：两品牌数据互通靠它们，变体不翻
     expect(read('src/lib/branding.ts')).toContain('BRAND_SOURCE_TYPE = "context-insight"')
     expect(read('src/lib/shared/envelope.ts')).toContain('x_lake')
-    // 品牌面还原：老用户的目录 / env / 服务标识习惯延续
+    // 品牌面还原：老用户的目录 / env 习惯延续
     expect(read('bin/cannbot-insight.mjs')).toContain("'.cannbot-insight'")
     expect(read('bin/cannbot-insight.mjs')).toContain('CANNBOT_INSIGHT_HOME')
-    expect(read('smart-agent/server.py')).toContain('cannbot-smart-agent')
   })
 })

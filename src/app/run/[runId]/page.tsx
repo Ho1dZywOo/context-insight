@@ -37,7 +37,7 @@ import { RunScoreTab } from "@/components/run/RunScoreTab";
 import { RunReplayTab } from "@/components/run/RunReplayTab";
 import { runMemberRowsOf, type RunMemberRow } from "@/lib/run/member-rows";
 import { normalizeRunIdParam } from "@/lib/run/identity";
-import { prefetchRunOverview } from "@/lib/run/overview-data";
+import { prefetchRunOverview, turnsTruncatedNotice, type RunOverviewPanelData } from "@/lib/run/overview-data";
 import { RunDataEpochContext } from "@/lib/run/data-epoch";
 import { METRIC_EMPTY, METRIC_SCALE, REDUNDANCY_BANDS, RUN_COLORS, RUN_STATUS_META, WATER_CRITICAL_PCT, bandLabel } from "@/components/run/run-theme";
 import { LENS_META, type LensKey } from "@/lib/run/run-metrics";
@@ -52,7 +52,7 @@ import { MARKDOWN_FILE, SQLITE_FILE, ZIP_FILE, fetchExportFile } from "@/lib/obs
 import { archiveExportFileName, dbExportFileName } from "@/lib/observe/export-name";
 import { useRunHostCaps } from "@/lib/run/host-caps";
 import { toast } from "sonner";
-import { notifyError } from "@/components/NoticeHud";
+import { notifyError, notifyNotice } from "@/components/NoticeHud";
 import { cn } from "@/lib/utils";
 import type { RunMemberIdentity, RunMemberStats } from "@/lib/collection/types";
 import type { RunTimeSummary } from "@/lib/observe/run-time-summary";
@@ -96,6 +96,16 @@ interface RunDetailResponse {
  *  经成员视图端点挂入；wire/replay 默认隐藏——调试视图，?a 展开对齐 session 页）。
  *  导航 = RunTabBar（凹槽分段控件）：渲染表/高级门/组件单一源在此 */
 const LEGEND_STATUSES = ["passed", "failed", "running", "carried"] as const;
+/** 导入警告条默认显示的条数，其余收在「还有 N 条警告」后面 */
+const IMPORT_WARNINGS_SHOWN = 5;
+
+/** Overview 预取完成后：轮次没取全（超过单页上限）就如实提示，取全了不出声 */
+function notifyOverviewTurnsTruncated(p: Promise<RunOverviewPanelData>): void {
+  void p.then(d => {
+    const msg = turnsTruncatedNotice("Overview", d.turns.length, d.turnsTotal);
+    if (msg) notifyNotice({ tone: "warning", title: "轮次未全部统计", description: msg });
+  }).catch(() => { /* 取数失败由面板自身呈现 */ });
+}
 
 function RunOverview({ viewModel }: { viewModel: RunViewModel }) {
   const stats: { label: string; value: string }[] = [
@@ -181,6 +191,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
   const [exportingMd, setExportingMd] = useState(false);
   const [exportingHtml, setExportingHtml] = useState(false);
   const [exportingArchive, setExportingArchive] = useState(false);
+  // 导入警告条默认只显示前几条，点开看全部
+  const [warningsExpanded, setWarningsExpanded] = useState(false);
   // tab/member 视图状态（state 权威 + URL 镜像，契约对齐离线降级路径）；
   // goBack/canBack 为条目栈出口——live 页面条目栈 = 浏览器历史（鼠标侧键/
   // 浏览器返回钮与本钮同一出口，popstate 恢复视图），离线导出降级内存栈
@@ -234,7 +246,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
     let cancelled = false;
     // Overview 面板预取与详情 fetch 同刻并行：面板五端点不等 run 详情往返
     // （详情未到也能先拉数据，tab 挂载时命中缓存即刻渲染）
-    void prefetchRunOverview(runId);
+    notifyOverviewTurnsTruncated(prefetchRunOverview(runId));
     (async () => {
       try {
         const res = await fetch(`/api/observe/run/${encodeURIComponent(runId)}`);
@@ -276,7 +288,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
     try {
       // 自取数 tab 经数据纪元原地重取：先换新 promise，订阅纪元的 Overview 消费
       // 缓存即取到刷新后数据（fresh 覆盖旧 promise，随后 setData + 纪元 bump）
-      void prefetchRunOverview(runId, { fresh: true });
+      notifyOverviewTurnsTruncated(prefetchRunOverview(runId, { fresh: true }));
       const res = await fetch(`/api/observe/run/${encodeURIComponent(runId)}`);
       if (!res.ok) return;
       setData(await res.json());
@@ -450,6 +462,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
           solo: run.kind === "solo", runId: run.runId, taskId: soloMember?.taskId ?? null, runName: run.name,
         }),
       });
+      // 用户在另存为对话框点了取消：没导出，不提示
+      if (file.status === "cancelled") return;
       toast.success("SQLite exported", {
         description: `${file.filename} — ${memberRows.length > 1 ? `含 ${memberRows.length} 个成员会话，` : ""}可经导入向导原样导回`,
       });
@@ -471,6 +485,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
           solo: run.kind === "solo", runId: run.runId, taskId: soloMember?.taskId ?? null, runName: run.name,
         }),
       });
+      if (file.status === "cancelled") return;
       toast.success("Archive exported", {
         description: `${file.filename} — 原始文件按原格式打包，包内 export-manifest.json 记录每个会话的文件与来源`,
       });
@@ -490,6 +505,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
         kind: MARKDOWN_FILE,
         fallbackName: `session_${soloMember.taskId}.md`,
       });
+      if (file.status === "cancelled") return;
       toast.success("Markdown exported", { description: file.filename });
     } catch (e) {
       notifyError("Export Markdown failed", e instanceof Error ? e.message : "Unknown error");
@@ -518,7 +534,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
       const filename = soloMember
         ? `session_${soloMember.taskId}.html`
         : `run_${runName.replace(/[\\/:*?"<>|\s]+/g, "_")}.html`;
-      downloadHtml(html, filename);
+      const saved = await downloadHtml(html, filename);
+      if (saved.status === "cancelled") return;
       toast.success("HTML exported", { description: `${filename} — 嵌入式工作台（离线可交互）` });
     } catch (e) {
       notifyError("Export HTML failed", e instanceof Error ? e.message : "Unknown error");
@@ -591,8 +608,18 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
       <RunDataEpochContext.Provider value={refreshEpoch}>
 
       {viewModel.warnings.length > 0 ? (
-        <div className="shrink-0 animate-in fade-in slide-in-from-bottom-2 duration-300 rounded-xl bg-amber-500/[0.08] px-3.5 py-2.5 text-xs leading-5 text-amber-700 dark:text-amber-400">
-          {viewModel.warnings.slice(0, 5).map(w => <p key={w}>⚠ {w}</p>)}
+        <div data-run-import-warnings className="shrink-0 animate-in fade-in slide-in-from-bottom-2 duration-300 rounded-xl bg-amber-500/[0.08] px-3.5 py-2.5 text-xs leading-5 text-amber-700 dark:text-amber-400">
+          {(warningsExpanded ? viewModel.warnings : viewModel.warnings.slice(0, IMPORT_WARNINGS_SHOWN)).map(w => <p key={w}>⚠ {w}</p>)}
+          {viewModel.warnings.length > IMPORT_WARNINGS_SHOWN ? (
+            <button
+              type="button"
+              data-run-import-warnings-toggle
+              className="cursor-pointer font-medium underline-offset-2 hover:underline"
+              onClick={() => setWarningsExpanded(v => !v)}
+            >
+              {warningsExpanded ? "收起" : `还有 ${viewModel.warnings.length - IMPORT_WARNINGS_SHOWN} 条警告`}
+            </button>
+          ) : null}
         </div>
       ) : null}
 

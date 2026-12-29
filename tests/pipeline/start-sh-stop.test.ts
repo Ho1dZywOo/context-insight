@@ -14,8 +14,8 @@
  *   1. --stop 击杀自家实例（cwd 在本 checkout 的 next 系进程）
  *   2. --stop 不误杀别人（cwd 在别处的 next 系进程原样存活）——多人隔离锁
  *   3. --stop 幂等（无实例运行时 exit 0）
- * 源断言（防回归锁）：HUP trap / BASE_PORT env 化 / cleanup 三 PID 覆盖 /
- * 端口登记写入 / --stop 先于 smart-agent 拉起。行为面真实 Ctrl+C/HUP 无法
+ * 源断言（防回归锁）：HUP trap / BASE_PORT env 化 / cleanup 两 PID 覆盖 /
+ * 端口登记写入 / --stop 先于 next 拉起。行为面真实 Ctrl+C/HUP 无法
  * 在 e2e 里可靠模拟（需要真终端会话），源断言 + --stop 行为组合覆盖。
  */
 import { describe, it, expect } from "vitest"
@@ -88,8 +88,8 @@ describe("start.sh --stop 与随会话清理（多人服务器）", () => {
     expect(startSrc).toContain('BASE_PORT="${CONTEXT_INSIGHT_PORT:-21025}"')
   })
 
-  it("源断言：cleanup 覆盖 BACKEND/NEXT/AGENT 三个子进程 PID", () => {
-    expect(startSrc).toContain("for label in BACKEND_PID NEXT_PID AGENT_PID")
+  it("源断言：cleanup 覆盖 BACKEND/NEXT 两个子进程 PID", () => {
+    expect(startSrc).toContain("for label in BACKEND_PID NEXT_PID")
   })
 
   it("源断言：服务就绪后写端口登记文件（发现契约写入端）", () => {
@@ -102,11 +102,11 @@ describe("start.sh --stop 与随会话清理（多人服务器）", () => {
     )
   })
 
-  it("源断言：--stop 分支先于 smart-agent 拉起（stop 不残留 agent）", () => {
+  it("源断言：--stop 分支先于 next 拉起（stop 不起服务）", () => {
     const stopIdx = startSrc.indexOf('if [ "$STOP_REQUESTED" = true ]')
-    const agentIdx = startSrc.indexOf("# Launch Python smart-agent")
+    const launchIdx = startSrc.indexOf('slog INFO start "Launching on port $PORT..."')
     expect(stopIdx).toBeGreaterThan(-1)
-    expect(agentIdx).toBeGreaterThan(stopIdx)
+    expect(launchIdx).toBeGreaterThan(stopIdx)
   })
 
   it("行为：--stop 击杀 cwd 在本 checkout 的 next 系进程", async () => {

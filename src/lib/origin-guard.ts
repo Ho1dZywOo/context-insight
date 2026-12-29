@@ -7,8 +7,8 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 // 浏览器跨源守卫（纯函数）：服务只绑 127.0.0.1 且 API 无鉴权（本地自用工具，
-// docs/multi-user-server.md），非浏览器调用方（CLI / TUI / cpx 自动导入 /
-// smart-agent）本来就不带 Origin/Referer 头，全放行；但用户浏览器里的恶意
+// docs/multi-user-server.md），非浏览器调用方（CLI / TUI / cpx 自动导入）
+// 本来就不带 Origin/Referer 头，全放行；但用户浏览器里的恶意
 // 网页可以拿 localhost 端口当靶子——no-cors 模式 POST text/plain 一样能被
 // request.json() 解析，借服务端触发导入/删除/上传等写副作用（响应虽被 CORS
 // 挡住不可读，破坏已经发生）。两条封堵：

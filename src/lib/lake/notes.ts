@@ -22,10 +22,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { ensureMirrorAsync, markLakePhase, revParseMain, runGit, runGitAsync, sessionFolderOf } from './mirror';
+import { lakeGitEnv } from './git-env';
 import { defaultLakeRemote } from './remote';
 import { redactRemoteSecrets } from './remote';
 import type { LakeRemote } from './remote';
 import { requirePushCredentials } from '@/lib/lake/auth';
+import { governFreeText } from './governance';
 import { readEnvelope, envelopeFields } from '@/lib/shared/envelope';
 import { createLogger } from '@/lib/logger';
 
@@ -58,18 +60,9 @@ export type LakeRecord = NoteEntry | ScorecardEntry
 /** 会话提交信息：上传时人工填写、落在该会话目录最后触碰 commit 的 message 里 */
 export interface SessionSubmitInfo { author: string | null; description: string | null; remark: string | null }
 
-// 提交人网关（会话与 bundle 上传共用）：commit message 需含「提交人:<姓名>」。
-// 提交人强制非空 —— 空提交人的 commit author 会顶替为机器身份 cannbot-insight，
-// 列表"用户名"列失真。网关层校验，Web/CLI/TUI 三端统一拦截。
-// 行内匹配：\s* 不跨行（\s 含 \n 会让"提交人:\n内容描述:x"吃下一行冒名通过）
-export function extractSubmitter(description: string | undefined): { submitter: string; error: string | null } {
-  const m = (description ?? '').match(/提交人[ \t]*[:：][ \t]*(.*)/);
-  const submitter = m ? m[1].trim() : '';
-  if (!submitter) {
-    return { submitter: '', error: '提交人不能为空：请在提交信息中填写「提交人: <姓名>」（如「提交人: 张三」），不能使用默认值' };
-  }
-  return { submitter, error: null };
-}
+// 提交人约定（会话与 bundle 上传共用）：实现与说明文案在 submit-info.ts（不依赖
+// git 与文件系统，CLI 发请求前用同一规则校验），这里 re-export 保持既有导入不变
+export { extractSubmitter, SUBMITTER_REQUIRED_MESSAGE } from './submit-info';
 
 /** 记录定位：recording 缺省 capture（存量兼容）；native 会话的记录落在
  *  <sid>.native/ 目录内——写错位会在裸目录制造幻影会话条目。 */
@@ -103,7 +96,7 @@ interface GitCapture { code: number | null; out: string; err: string }
 
 function captureGitAsync(dir: string, args: string[], timeoutMs = 120_000): Promise<GitCapture> {
   return new Promise(resolve => {
-    const child = spawn('git', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    const child = spawn('git', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], env: lakeGitEnv() });
     const chunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
@@ -308,20 +301,26 @@ function validateNoteText(text: string): string {
   return t;
 }
 
-export async function appendNote(s: SessionLoc, text: string, remote: LakeRemote = defaultLakeRemote()): Promise<LakeRecord[]> {
-  const t = validateNoteText(text);
+/** 备注写回的结果：记录列表 + redacted（原文里检出密钥、写入前已遮蔽——
+ *  调用方据此提示用户：数据仓里的文本与其输入的不同）。备注与编辑两条路径
+ *  都先过 governFreeText（与会话上传同一套清洗规则，见 governance.ts）：实验
+ *  记录常粘贴命令、日志与配置片段，原样推送会把密钥带进团队共享仓 */
+export interface NoteWriteResult { records: LakeRecord[]; redacted: boolean }
+
+export async function appendNote(s: SessionLoc, text: string, remote: LakeRemote = defaultLakeRemote()): Promise<NoteWriteResult> {
+  const { output: t, changed: redacted } = governFreeText(validateNoteText(text));
   const content = await enqueueWrite(s, notesPath(s), remote, old => {
     const base = old ? (old.endsWith('\n') ? old : `${old}\n`) : '';
     return `${base}${JSON.stringify({ ts: new Date().toISOString(), type: 'note', text: t })}\n`;
   }, 'note +1');
-  return parseRecords(content);
+  return { records: parseRecords(content), redacted };
 }
 
 /** 编辑既有 note 记录：按 (ts + 原文本) 定位行，替换文本、保留原 ts；不改写评分卡快照 */
 export async function editNote(
   s: SessionLoc, match: { ts: string; text: string }, newText: string, remote: LakeRemote = defaultLakeRemote(),
-): Promise<LakeRecord[]> {
-  const t = validateNoteText(newText);
+): Promise<NoteWriteResult> {
+  const { output: t, changed: redacted } = governFreeText(validateNoteText(newText));
   const content = await enqueueWrite(s, notesPath(s), remote, old => {
     if (!old) return null;
     const lines = old.split('\n');
@@ -334,7 +333,7 @@ export async function editNote(
     }
     return null;
   }, 'note edit');
-  return parseRecords(content);
+  return { records: parseRecords(content), redacted };
 }
 
 /** 评分卡快照：整类覆盖写——旧 scorecard 记录全部替换为本条（历史仍在 git 提交里，
@@ -449,7 +448,8 @@ async function writeLakeFileLocked(
     const idx = path.join(os.tmpdir(), `lake-index-${process.pid}-${Date.now()}`);
     try {
       markLakePhase('fetch', `推送实验记录（${s.sid}）…`);
-      const env = { ...process.env, GIT_INDEX_FILE: idx };
+      // 只传附加变量：git 子进程的基础环境（全局配置隔离、禁止终端提示）由 runGit 统一合并
+      const env = { GIT_INDEX_FILE: idx };
       runGit(`git read-tree "${parent}"`, dir, 120_000, { env });
       const blob = runGit('git hash-object -w --stdin', dir, 120_000, { env, input: content }).toString('utf8').trim();
       runGit(`git update-index --add --cacheinfo "100644,${blob},${relPath}"`, dir, 120_000, { env });

@@ -38,6 +38,8 @@ export interface TurnsSearchState {
 
 const RECENT_KEY = "turns-search-recent";
 const RECENT_MAX = 8;
+/** 工具过滤胶囊默认露出的个数（调用最多的在前），其余收在「还有 N 个」后面 */
+const TOOL_CHIPS_SHOWN = 12;
 
 function loadRecents(): string[] {
   try {
@@ -81,8 +83,9 @@ const FIELD_TAG: Record<TurnSearchItem["matchField"], { label: string; cls: stri
 
 // ── 命中过滤（旧 Trace 的 source/tools 筛选面恢复，run 页与离线查看器共用）──
 // 多维 AND：来源六类（用户/模型/工具输出/派发/子代理/桥接返回，按命中轮的
-// 角色与桥接事实分类）× 工具名（命中轮用过的工具全集，按命中数降序取前
-// 12）× thinking（思维链非空）——各维内多选（OR）、跨维相与；「全部」复位。
+// 角色与桥接事实分类）× 工具名（命中轮用过的工具全集，按命中数降序全量
+// 给出，面板默认露前一截、可展开）× thinking（思维链非空）——各维内多选
+// （OR）、跨维相与；「全部」复位。
 // 键盘走查（↑↓/Enter）与过滤后列表对齐由父层 visible 序列保证。
 
 const HIT_SOURCE_CONFIG = [
@@ -153,9 +156,9 @@ export function useTurnsHitsFilter(items: TurnSearchItem[], bridgeResponseTurnId
     for (const item of items) {
       for (const tn of item.toolNames ?? []) counts.set(tn, (counts.get(tn) ?? 0) + 1);
     }
+    // 全部工具都给出（调用多的在前）；面板里默认只露前一截，其余可展开
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 12)
       .map(([name, count]) => ({ key: `tool:${name}`, label: name, count }));
   }, [items]);
 
@@ -540,6 +543,13 @@ export function TurnHitsPanel({ state, hits, activeIdx, selectedTurnId, visited,
 }) {
   // 正文本词解析单点（多词/引号词全量高亮；算子与负词不参与文本定位）
   const positiveTerms = useMemo(() => parseTurnsQuery(state.keyword).positiveTerms, [state.keyword]);
+  // 工具过滤胶囊默认只露前一截（调用最多的在前），点「还有 N 个」看全部；
+  // 已选中但排在前一截之外的胶囊不收起（选了什么要一直看得见）
+  const [toolsExpanded, setToolsExpanded] = useState(false);
+  const head = toolOptions.slice(0, TOOL_CHIPS_SHOWN);
+  const tail = toolOptions.slice(TOOL_CHIPS_SHOWN);
+  const hidden = tail.filter(o => !filter.tools.includes(o.key.slice(5)));
+  const shownToolOptions = toolsExpanded ? toolOptions : [...head, ...tail.filter(o => filter.tools.includes(o.key.slice(5)))];
   return (
     // 玻璃浮层覆盖左列：节点列表在玻璃后虚化常驻（父层保持挂载并 inert），
     // 卡片全幅盖满左列（列表滚动条一并压进玻璃下，被盖列表 inert 期间滚动
@@ -595,7 +605,7 @@ export function TurnHitsPanel({ state, hits, activeIdx, selectedTurnId, visited,
             {toolOptions.length > 0 && (
               <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
                 <span className="w-7 shrink-0 text-[10px] text-muted-foreground/70">工具</span>
-                {toolOptions.map(o => (
+                {shownToolOptions.map(o => (
                   <FilterChip
                     key={o.key}
                     label={`${o.label} ${o.count}`}
@@ -603,6 +613,13 @@ export function TurnHitsPanel({ state, hits, activeIdx, selectedTurnId, visited,
                     onClick={() => onToggle(o.key)}
                   />
                 ))}
+                {hidden.length > 0 || (toolsExpanded && tail.length > 0) ? (
+                  <FilterChip
+                    label={toolsExpanded ? "收起" : `还有 ${hidden.length} 个`}
+                    active={false}
+                    onClick={() => setToolsExpanded(v => !v)}
+                  />
+                ) : null}
               </div>
             )}
           </div>

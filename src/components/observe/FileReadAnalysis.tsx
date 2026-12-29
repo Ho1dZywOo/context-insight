@@ -466,7 +466,15 @@ export function FileReadAnalysis({ taskId, endpoints, onNavigateToTurn }: FileRe
       const restoreBase = endpoints?.fileRestore ?? `/api/observe/session/file-restore?taskId=${encodeURIComponent(taskId)}`
       const r = await fetch(`${restoreBase}${restoreBase.includes("?") ? "&" : "?"}filePath=${encodeURIComponent(path)}`)
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
-      const d: RestoreResponse = await r.json()
+      // 离线档案对没收录的地址回一个空的 200：直接解析 JSON 会得到一句看不懂的
+      // 报错，这里换成能说明原因的提示
+      const text = await r.text()
+      let d: RestoreResponse
+      try {
+        d = JSON.parse(text) as RestoreResponse
+      } catch {
+        throw new Error("没有取到这个文件的还原数据（离线档案里未收录，或服务端返回了空内容）")
+      }
       setRestored(prev => new Map(prev).set(path, d))
     } catch (e) {
       setRestoreError(prev => new Map(prev).set(path, e instanceof Error ? e.message : String(e)))

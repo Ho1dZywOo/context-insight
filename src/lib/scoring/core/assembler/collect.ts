@@ -428,7 +428,7 @@ export async function collectForScoring(taskId: string, prisma: PrismaClient, fr
     select: {
       id: true, turnIndex: true, role: true, agentName: true, isSubagent: true, subagentSessionId: true,
       contentSummary: true, content: true, totalTokens: true, inputTokens: true, inputMessagesTokens: true,
-      latencyMs: true, createdAt: true, createdAt_ts: true, model: true,
+      latencyMs: true, createdAt: true, createdAt_ts: true, model: true, finishReason: true,
     },
   });
 

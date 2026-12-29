@@ -216,7 +216,8 @@ const InstructionGroup = memo(function InstructionGroup({
         </span>
         {failMembers.length > 0 ? (
           <span className="hidden shrink-0 items-center gap-1 sm:flex">
-            {failMembers.slice(0, 2).map(m => (
+            {/* 收起时只露前两个成员 + 余数；展开后全部列出（都是判了失败的成员，一个不藏） */}
+            {(expanded ? failMembers : failMembers.slice(0, 2)).map(m => (
               <span
                 key={m}
                 className="max-w-[110px] truncate rounded-full border border-red-500/25 bg-red-500/[0.07] px-1.5 py-0.5 text-[10px] leading-4 text-red-600 dark:text-red-400"
@@ -225,7 +226,7 @@ const InstructionGroup = memo(function InstructionGroup({
                 {m}
               </span>
             ))}
-            {failMembers.length > 2 ? (
+            {!expanded && failMembers.length > 2 ? (
               <span className="text-[10px] leading-4 text-red-600/70 dark:text-red-400/70">+{failMembers.length - 2}</span>
             ) : null}
           </span>

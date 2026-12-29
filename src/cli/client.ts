@@ -60,6 +60,13 @@ export class InsightClient {
     return { ...this.config };
   }
 
+  /** 会话身份 → run 端点动态段。所有「按 taskId 取会话」的请求都从这里拼：
+   *  给了 framework 就是 solo:<taskId>:<framework>（同 taskId 多行时精确命中
+   *  那一行），不给就是旧写法 solo:<taskId>（服务端按默认规则选行） */
+  private soloRunSegment(taskId: string, framework?: string | null): string {
+    return encodeURIComponent(soloRunIdOf(taskId, framework));
+  }
+
   private async request<T>(
     method: 'GET' | 'POST' | 'DELETE',
     apiPath: string,
@@ -122,29 +129,36 @@ export class InsightClient {
     throw lastError ?? new NetworkError('Unknown error');
   }
 
+  /** 会话列表（资产列表端点的会话视图）：固定 kind=session——不带 kind 时端点
+   *  返回会话与 run 混排，run 行没有会话字段。offset（按条跳过）优先于 page。 */
   async listSessions(opts?: {
     page?: number;
     pageSize?: number;
+    offset?: number;
     isSubagent?: boolean;
     user?: string;
   }): Promise<ApiSessionListResponse> {
-    const params: Record<string, string | number | boolean> = {};
+    const params: Record<string, string | number | boolean> = { kind: 'session' };
     if (opts?.page) params.page = opts.page;
     if (opts?.pageSize) params.pageSize = opts.pageSize;
+    if (opts?.offset != null) params.offset = opts.offset;
     if (opts?.isSubagent !== undefined) params.isSubagent = opts.isSubagent;
     if (opts?.user) params.user = opts.user;
     return this.request<ApiSessionListResponse>('GET', '/api/observe/data', params);
   }
 
-  async getSession(taskId: string): Promise<ApiSessionDetailResponse> {
+  /** 会话详情（solo run 成员视图）。framework：同 taskId 有多行（原生 / 抓取）时
+   *  指定看哪一行；不给则由服务端按默认规则选行 */
+  async getSession(taskId: string, framework?: string | null): Promise<ApiSessionDetailResponse> {
     // run-first 刀J：session 端点退役——按 taskId 的会话详情走其 solo run 的
     // 成员视图（member-detail 转发，响应形状与原 session 详情逐字段一致）
-    return this.request<ApiSessionDetailResponse>('GET', `/api/observe/run/${encodeURIComponent(soloRunIdOf(taskId))}/member-detail`);
+    return this.request<ApiSessionDetailResponse>('GET', `/api/observe/run/${this.soloRunSegment(taskId, framework)}/member-detail`);
   }
 
-  async getStats(taskId?: string): Promise<ApiGlobalStatsResponse | ApiSessionStatsResponse> {
+  async getStats(taskId?: string, framework?: string | null): Promise<ApiGlobalStatsResponse | ApiSessionStatsResponse> {
     const params: Record<string, string> = {};
     if (taskId) params.taskId = taskId;
+    if (taskId && framework) params.framework = framework;
     return this.request<ApiGlobalStatsResponse | ApiSessionStatsResponse>('GET', '/api/observe/stats', params);
   }
 
@@ -152,12 +166,13 @@ export class InsightClient {
     return this.request<ApiExecutionsResponse>('GET', '/api/observe/executions', { taskId });
   }
 
-  async getTurns(taskId: string, opts?: { isSubagent?: boolean; role?: string }): Promise<ApiTurnsResponse> {
-    // 成员富轮次（run member-turns 转发；taskId/framework 由 scope 成员消歧行注入）
+  async getTurns(taskId: string, opts?: { isSubagent?: boolean; role?: string; framework?: string | null }): Promise<ApiTurnsResponse> {
+    // 成员富轮次（run member-turns 转发；framework 由 scope 成员消歧行注入——
+    // 要看哪一行由 run id 指定）
     const params: Record<string, string | boolean> = {};
     if (opts?.isSubagent !== undefined) params.isSubagent = opts.isSubagent;
     if (opts?.role) params.role = opts.role;
-    return this.request<ApiTurnsResponse>('GET', `/api/observe/run/${encodeURIComponent(soloRunIdOf(taskId))}/member-turns`, params);
+    return this.request<ApiTurnsResponse>('GET', `/api/observe/run/${this.soloRunSegment(taskId, opts?.framework)}/member-turns`, params);
   }
 
   async getTurnDetail(turnId: string): Promise<ApiTurnDetailResponse> {
@@ -165,16 +180,16 @@ export class InsightClient {
     return this.request<ApiTurnDetailResponse>('GET', `/api/observe/turn/${encodeURIComponent(turnId)}`);
   }
 
-  async searchTurns(taskId: string, keyword: string): Promise<ApiSearchResponse> {
-    return this.request<ApiSearchResponse>('GET', `/api/observe/run/${encodeURIComponent(soloRunIdOf(taskId))}/turns/search`, { keyword });
+  async searchTurns(taskId: string, keyword: string, framework?: string | null): Promise<ApiSearchResponse> {
+    return this.request<ApiSearchResponse>('GET', `/api/observe/run/${this.soloRunSegment(taskId, framework)}/turns/search`, { keyword });
   }
 
-  async getWorkflow(taskId: string): Promise<WorkflowTree> {
-    return this.request<WorkflowTree>('GET', `/api/observe/run/${encodeURIComponent(soloRunIdOf(taskId))}/workflow`);
+  async getWorkflow(taskId: string, framework?: string | null): Promise<WorkflowTree> {
+    return this.request<WorkflowTree>('GET', `/api/observe/run/${this.soloRunSegment(taskId, framework)}/workflow`);
   }
 
-  async getBridges(taskId: string): Promise<ApiBridgesResponse> {
-    return this.request<ApiBridgesResponse>('GET', `/api/observe/run/${encodeURIComponent(soloRunIdOf(taskId))}/bridges`);
+  async getBridges(taskId: string, framework?: string | null): Promise<ApiBridgesResponse> {
+    return this.request<ApiBridgesResponse>('GET', `/api/observe/run/${this.soloRunSegment(taskId, framework)}/bridges`);
   }
 
   async importSession(source: string, filePath: string, sessionId: string): Promise<ApiImportResponse> {
@@ -242,9 +257,11 @@ export class InsightClient {
     });
   }
 
-  async analyzeWorkflow(taskId: string, provider: ApiAIProviderConfig): Promise<ApiAnalyzeWorkflowResponse> {
+  /** AI 工作流分析。framework：同 taskId 多行时分析指定的那一行（原生 / 抓取） */
+  async analyzeWorkflow(taskId: string, provider: ApiAIProviderConfig, framework?: string | null): Promise<ApiAnalyzeWorkflowResponse> {
     return this.request<ApiAnalyzeWorkflowResponse>('POST', '/api/ai/analyze-workflow', undefined, {
       taskId,
+      ...(framework ? { framework } : {}),
       provider,
     });
   }
@@ -259,21 +276,23 @@ export class InsightClient {
   // Exports a session to a standalone SQLite database. Same endpoint as the run
   // workbench's "export SQLite" action (run member scope), so the file is
   // byte-equivalent to what the web UI downloads and re-imports as-is.
-  async exportSession(taskId: string, outputPath: string): Promise<{ size: number }> {
-    return this.downloadToFile(taskId, 'export-db', outputPath, 120000);
+  // framework: which row to export when the same taskId has several rows
+  // (native + captured); omitted = server's default row.
+  async exportSession(taskId: string, outputPath: string, framework?: string | null): Promise<{ size: number }> {
+    return this.downloadToFile(taskId, 'export-db', outputPath, 120000, framework);
   }
 
   // Exports a session's original source files as a zip. Same endpoint as the run
   // workbench's "export original files" action; sessions whose originals are no
   // longer on disk are shipped as the 7z-compressed SQLite export instead.
-  async exportSessionArchive(taskId: string, outputPath: string): Promise<{ size: number }> {
+  async exportSessionArchive(taskId: string, outputPath: string, framework?: string | null): Promise<{ size: number }> {
     // 归档可过 GB：流式落盘（不整包进内存），时限按大件放宽
-    return this.downloadToFile(taskId, 'export-archive', outputPath, 1800000);
+    return this.downloadToFile(taskId, 'export-archive', outputPath, 1800000, framework);
   }
 
   // GET 一个 run 级文件端点并流式落盘（不整包进内存）。失败抛 ApiError。
-  private async downloadToFile(taskId: string, endpoint: string, outputPath: string, timeoutMs: number): Promise<{ size: number }> {
-    const url = new URL(`/api/observe/run/${encodeURIComponent(soloRunIdOf(taskId))}/${endpoint}`, this.config.baseUrl);
+  private async downloadToFile(taskId: string, endpoint: string, outputPath: string, timeoutMs: number, framework?: string | null): Promise<{ size: number }> {
+    const url = new URL(`/api/observe/run/${this.soloRunSegment(taskId, framework)}/${endpoint}`, this.config.baseUrl);
     const init: RequestInit = {
       method: 'GET',
       headers: this.config.authToken ? { Authorization: `Bearer ${this.config.authToken}` } : {},
@@ -321,10 +340,12 @@ export class InsightClient {
   // Exports a session to Markdown. Same code path as the web UI's "Export Markdown"
   // button and the audit pipeline's first step (exportSessionToMarkdown), so the
   // output is byte-identical to the run member-view export-md endpoint.
-  async exportSessionMarkdown(taskId: string, outputPath: string, framework?: string): Promise<{ size: number }> {
-    const url = new URL(`/api/observe/run/${encodeURIComponent(soloRunIdOf(taskId))}/export-md`, this.config.baseUrl);
+  // framework goes into the run id (solo:<taskId>:<framework>): the endpoint
+  // takes the row from the run scope and ignores taskId/framework query params,
+  // so passing framework as a query string silently exported the default row.
+  async exportSessionMarkdown(taskId: string, outputPath: string, framework?: string | null): Promise<{ size: number }> {
+    const url = new URL(`/api/observe/run/${this.soloRunSegment(taskId, framework)}/export-md`, this.config.baseUrl);
     url.searchParams.set('taskId', taskId);
-    if (framework) url.searchParams.set('framework', framework);
 
     const res = await fetch(url.toString(), {
       headers: {

@@ -41,6 +41,36 @@ export interface AssetListResult {
   runWarnings: string[];
 }
 
+
+/** 分页参数的唯一读法（SSR 首屏与 /api/observe/data 共用）：page / pageSize /
+ *  offset 任一缺失、不是数字或越界都落到默认值，不抛错、不出 NaN——
+ *  与轮次端点对非法分页参数的处理口径一致。 */
+export interface AssetPaging {
+  page: number;
+  pageSize: number;
+  /** 本页在归并时间线上的起点（条） */
+  skip: number;
+  /** 实际生效的 offset（没给 offset 时为 null，调用方据此决定回显什么） */
+  offset: number | null;
+}
+
+export function normalizeAssetPaging(input: {
+  page?: number | string | null;
+  pageSize?: number | string | null;
+  offset?: number | string | null;
+}): AssetPaging {
+  const positiveInt = (v: unknown, fallback: number): number => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+    return Number.isFinite(n) ? Math.floor(n) : fallback;
+  };
+  const pageSize = Math.min(100, Math.max(1, positiveInt(input.pageSize, 20)));
+  const rawOffset = input.offset;
+  const offset = rawOffset == null || rawOffset === '' ? null : Math.max(0, positiveInt(rawOffset, 0));
+  if (offset != null) return { page: Math.floor(offset / pageSize) + 1, pageSize, skip: offset, offset };
+  const page = Math.max(1, positiveInt(input.page, 1));
+  return { page, pageSize, skip: (page - 1) * pageSize, offset: null };
+}
+
 type MergeEntry =
   | { type: 'session'; row: SessionRow; sortKey: string }
   | { type: 'run'; item: RunAssetItem; sortKey: string };
@@ -58,15 +88,14 @@ export async function queryAssetList(
 ): Promise<AssetListResult> {
   const q = query.q?.trim() ?? '';
   const kind: AssetKindFilter = query.kind ?? 'all';
-  const page = Math.max(1, Number(query.page ?? 1));
-  const pageSize = Math.max(1, Math.min(100, Number(query.pageSize ?? 20)));
+  const { pageSize, skip } = normalizeAssetPaging(query);
   const runsHome = root ?? runsRoot();
   const filter = { q, user: query.user, isSubagent: query.isSubagent };
 
   if (kind === 'run') {
     const { items, warnings } = await listRunItems({ root: runsHome, prisma });
     const filtered = filterRunItems(items, q);
-    const slice = filtered.slice((page - 1) * pageSize, page * pageSize);
+    const slice = filtered.slice(skip, skip + pageSize);
     return {
       items: slice,
       total: filtered.length,
@@ -80,7 +109,7 @@ export async function queryAssetList(
   if (kind === 'session') {
     const rows = await listSessionRows(prisma, {
       ...filter,
-      skip: (page - 1) * pageSize,
+      skip,
       take: pageSize,
     }, scope);
     const [items, total, totalCount] = await Promise.all([
@@ -94,7 +123,7 @@ export async function queryAssetList(
   // kind=all：run 全量（量级小）+ 会话取到本页末尾，时间线归并后切片
   const [{ items: runItems, warnings }, rows] = await Promise.all([
     listRunItems({ root: runsHome, prisma }),
-    listSessionRows(prisma, { ...filter, take: page * pageSize }, scope),
+    listSessionRows(prisma, { ...filter, take: skip + pageSize }, scope),
   ]);
   const runFiltered = filterRunItems(runItems, q);
 
@@ -103,7 +132,7 @@ export async function queryAssetList(
     ...runFiltered.map(item => ({ type: 'run' as const, item, sortKey: item.importedAt ?? '' })),
   ];
   entries.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
-  const sliceEntries = entries.slice((page - 1) * pageSize, page * pageSize);
+  const sliceEntries = entries.slice(skip, skip + pageSize);
   const sliceRows = sliceEntries.filter((e): e is Extract<MergeEntry, { type: 'session' }> => e.type === 'session').map(e => e.row);
   const [enriched, total, totalCount] = await Promise.all([
     enrichSessionItems(prisma, sliceRows),

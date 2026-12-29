@@ -37,6 +37,11 @@ export interface ObserveScope {
   /** run 作用域的 run 标识（session 作用域缺省） */
   runId?: string;
   members: ObserveMemberRef[];
+  /** solo run（会话视图）选行的说明，bundle run 没有这个字段。pinned = runId 里
+   *  写明了 framework，成员行是精确命中的；false = runId 只给了 taskId，成员行是
+   *  按默认规则选的，candidates 是这个 taskId 在库里的全部 framework（同 sid
+   *  双行时消费者据此知道还有另一行没看） */
+  sessionSelection?: { pinned: boolean; candidates: string[] };
 }
 
 /** rowId → 成员（collector 查询结果归因用） */

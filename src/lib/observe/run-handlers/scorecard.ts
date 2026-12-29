@@ -21,6 +21,8 @@ import { prisma } from '@/lib/db';
 import { resolveRunScope } from '@/lib/run/observe/scope';
 import { cardMatchesFramework, deriveForUi, getDerivedScorecard, loadRegistry, reviewFailureMessage, reviewPartialNote, runScorecard, runScorecardWithLlm, scorecardStore, type ScoreReason } from '@/lib/scoring';
 import { assembleRunInput } from '@/lib/scoring/core/run-assembler';
+import { effectiveSoloFramework } from '@/lib/run/identity';
+import { readScorecard, scoringSubjectId } from '@/lib/scoring/core/subject-id';
 import { mateFailureNote, runScorecardWithMate } from '@/lib/scoring/core/run-mate';
 import { detectMateAgentTools, type MateAgentTool } from '@/lib/scoring/mate-agent/runner';
 import { pointKeyOf, recordAdjudication } from '@/lib/scoring/core/adjudicate';
@@ -33,10 +35,11 @@ import type { ReviewStatus } from '@/lib/scoring/core/review-status';
 const notFound = (runId: string) =>
   NextResponse.json({ error: `Run not found: ${runId}`, reason: 'run-not-found' }, { status: 404 });
 
-/** 评分端点的 solo 消歧参数：solo run 同一 taskId 可能两行（捕获 / 原生），
- *  framework 限定评哪一行；bundle run 无此参数 */
-const frameworkOf = (request: NextRequest): string | undefined =>
-  request.nextUrl.searchParams.get('framework') ?? undefined;
+/** 评分端点的 solo 消歧参数：solo run 同一 taskId 可能两行（原生 / 抓取），
+ *  framework 限定评哪一行——runId 里写明的优先（solo:<taskId>:<framework>），
+ *  旧写法才看 ?framework= 查询参数；bundle run 两者都没有 */
+const frameworkOf = (request: NextRequest, runId: string): string | undefined =>
+  effectiveSoloFramework(runId, request.nextUrl.searchParams.get('framework'));
 
 /** 没有出卡的原因，给页面看的一句话（评审流与普通响应共用） */
 function noCardMessage(runId: string, got: { card: Scorecard | null; reason: ScoreReason; reviewStatus?: ReviewStatus }): string {
@@ -60,7 +63,7 @@ export const GET = async (
   ctx: { params: Promise<{ runId: string }> },
 ) => {
   const { runId } = await ctx.params;
-  return respond(runId, await getDerivedScorecard(runId, { prisma, framework: frameworkOf(request) }));
+  return respond(runId, await getDerivedScorecard(runId, { prisma, framework: frameworkOf(request, runId) }));
 };
 
 export const POST = async (
@@ -69,7 +72,7 @@ export const POST = async (
 ) => {
   const { runId } = await ctx.params;
   if (!(await resolveRunScope(runId, prisma))) return notFound(runId);
-  return respond(runId, await runScorecard(runId, prisma, { framework: frameworkOf(request) }).then(async got => (got.card ? { card: await deriveForUi(got.card, await loadRegistry()), reason: got.reason } : got)));
+  return respond(runId, await runScorecard(runId, prisma, { framework: frameworkOf(request, runId) }).then(async got => (got.card ? { card: await deriveForUi(got.card, await loadRegistry()), reason: got.reason } : got)));
 };
 
 const NDJSON_HEADERS = {
@@ -111,7 +114,7 @@ async function doneCard(card: Scorecard): Promise<Scorecard> {
 }
 
 export async function semantic(request: NextRequest, runId: string): Promise<NextResponse> {
-  const framework = frameworkOf(request);
+  const framework = frameworkOf(request, runId);
   let apiKey = '';
   try {
     const body = await request.json() as { provider?: { baseUrl?: string; apiKey?: string; model?: string } };
@@ -142,7 +145,7 @@ export async function mateAgentGET(): Promise<NextResponse> {
 }
 
 export async function mateAgentPOST(request: NextRequest, runId: string): Promise<NextResponse> {
-  const framework = frameworkOf(request);
+  const framework = frameworkOf(request, runId);
   const body = await request.json().catch(() => ({})) as { tool?: string };
   const tool = body.tool as MateAgentTool;
   if (tool !== 'claude' && tool !== 'opencode') {
@@ -169,17 +172,17 @@ export const adjudicate = async (
   ctx: { params: Promise<{ runId: string }> },
 ) => {
   const { runId } = await ctx.params;
-  const framework = frameworkOf(request);
+  const framework = frameworkOf(request, runId);
   const body = await request.json() as {
     itemId?: string; member?: string; turnIndex?: number | null; label?: string; confirmed?: 'problem' | 'fine';
   };
   if (!body.itemId || typeof body.label !== 'string' || (body.confirmed !== 'problem' && body.confirmed !== 'fine')) {
     return NextResponse.json({ error: 'Missing itemId/label/confirmed（problem|fine）' }, { status: 400 });
   }
-  const card = await scorecardStore().get({ kind: 'run', id: runId });
+  // 评分卡按评分对象存（solo run 指明会话类型时各一行各一张）；旧写法下两行共用一个位置
+  const card = await readScorecard(scorecardStore(), runId, framework);
   if (!card) return NextResponse.json({ error: '还没有评分卡——先计算/评审出卡再确认' }, { status: 404 });
-  // solo 双行共用 solo:<taskId> 缓存键：槽里的卡可能已被另一行现算覆盖。装配
-  // framework 与本行不符 = 命中的是别行卡，按未出卡拒（与读缓存判定同源）。
+  // 装配 framework 与本行不符 = 读到的是另一行的卡，按未出卡拒（与读缓存判定同源）
   if (!cardMatchesFramework(card.meta, framework)) {
     return NextResponse.json({ error: '还没有评分卡——先计算/评审出卡再确认' }, { status: 404 });
   }
@@ -190,7 +193,8 @@ export const adjudicate = async (
     return NextResponse.json({ error: '卡上找不到该疑似点（或已不是疑似）——先重算评分卡' }, { status: 404 });
   }
 
-  recordAdjudication(runId, pointKeyOf(item.itemId, point), body.confirmed);
+  // 确认记在这次的评分对象下；评分卡是按旧 id 读到的时，仍记到卡自己的 id 下，下次读卡才对得上
+  recordAdjudication(card.subject.id, pointKeyOf(item.itemId, point), body.confirmed);
   logInfo('route:observe/run/scorecard/adjudicate', '人工复核判定', { runId, itemId: item.itemId, label: body.label, member: body.member ?? null, confirmed: body.confirmed });
   const registry = await loadRegistry();
   return NextResponse.json(await deriveForUi(card, registry));
@@ -198,7 +202,7 @@ export const adjudicate = async (
 
 /** 设为基线：把这个 run 的度量写成它的任务类型的基线。设基线时怎么量、评分时就怎么量（同一组度量函数） */
 export async function baseline(request: NextRequest, runId: string): Promise<NextResponse> {
-  const framework = frameworkOf(request);
+  const framework = frameworkOf(request, runId);
   try {
     const assembled = await assembleRunInput(runId, prisma, undefined, framework);
     if ('reason' in assembled) return assembled.reason === 'run-not-found' ? notFound(runId) : NextResponse.json({ error: '这个 run 里没有可评的会话' }, { status: 404 });
@@ -234,9 +238,9 @@ export async function baseline(request: NextRequest, runId: string): Promise<Nex
 }
 
 /** 基准测试填报：用户从基准测试排行榜抄总分（百分制）填到这个 run，评分时折算进「基准测试评分」子项 */
-export async function benchReportGET(_request: NextRequest, runId: string): Promise<NextResponse> {
+export async function benchReportGET(request: NextRequest, runId: string): Promise<NextResponse> {
   try {
-    const bench = await loadSessionBenchReport(runId);
+    const bench = await loadSessionBenchReport(scoringSubjectId(runId, frameworkOf(request, runId)));
     return NextResponse.json({ score: bench?.score ?? null, note: bench?.note ?? null, filledAt: bench?.filledAt ?? null });
   } catch (e) {
     logError('route:observe/run/scorecard/bench-report', 'bench-report 失败', { error: e instanceof Error ? e.message : String(e) });
@@ -253,7 +257,7 @@ export async function benchReportPOST(request: NextRequest, runId: string): Prom
     const file: SessionBenchReportFile = {
       schema: 'workflow-session-bench-report',
       version: 1,
-      sessionId: runId,
+      sessionId: scoringSubjectId(runId, frameworkOf(request, runId)),
       score,
       note: typeof note === 'string' && note.trim() ? note.trim() : undefined,
       filledAt: new Date().toISOString(),

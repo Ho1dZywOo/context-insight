@@ -23,8 +23,9 @@ import path from 'node:path';
 import { listBundles, materializeBundle, uploadBundleFolder, ensureLfsBootstrapForRead, type LakeRemote, type LakeBundleEntry, type UploadResult } from './mirror';
 import { defaultLakeRemote } from './remote';
 import { requirePushCredentials } from './auth';
-import { parseSubmitInfo, extractSubmitter } from './notes';
-import { governText, governJsonFile, GovernanceError, MAX_SESSION_BYTES } from './governance';
+import { parseSubmitInfo } from './notes';
+import { extractSubmitter } from './submit-info';
+import { governText, governJsonFile, governFreeText, GovernanceError, MAX_SESSION_BYTES } from './governance';
 import { xLake } from './export';
 import { stageInsightSession, validateCategory, type SessionRow } from './index';
 import { envelopeFields } from '../shared/envelope';
@@ -185,6 +186,8 @@ function governStagedBundle(stagingBundle: string, runId: string): void {
 export interface BundleUploadResult extends UploadResult {
   runId: string;
   sessionCount: number;
+  /** 提交说明里检出密钥、写入前已遮蔽（数据仓里的提交说明与用户填写的不完全相同） */
+  redacted: boolean;
   /** manifest 引用但 insight 无会话行（导入时缺文件/已删除）——上传继续，
    *  包内缺该正文，重导入侧呈现 missingFile（与会话级容忍一致） */
   missingSessions: string[];
@@ -209,6 +212,9 @@ export async function uploadLakeBundle(
   if (!/^[\w.-]+$/.test(runId)) throw new Error(`Invalid bundle id: "${runId}"`);
   const { submitter, error: submitterError } = extractSubmitter(description);
   if (submitterError) throw new Error(submitterError);
+  // 提交说明做密钥治理（与会话上传共用 governFreeText）：meta 快照与 commit message
+  // 都用治理后的文本
+  const { output: governedDescription, changed: redacted } = governFreeText(description ?? '');
   const rem = remote ?? defaultLakeRemote();
   requirePushCredentials(rem.pushUrl, rem.pushAuth);
   const categoryValue = validateCategory(rem, category);
@@ -263,14 +269,14 @@ export async function uploadLakeBundle(
     const scorecard = await getDerivedScorecard(runId, { prisma })
       .then(got => (got.card && got.card.status === 'completed' ? got.card : null))
       .catch(() => null);
-    synthesizeBundleMeta(stagingBundle, runId, stored.manifest, reportTotals, sessionCount, description ?? null, opGen, scorecard);
+    synthesizeBundleMeta(stagingBundle, runId, stored.manifest, reportTotals, sessionCount, governedDescription, opGen, scorecard);
     governStagedBundle(stagingBundle, runId);
     // 范式行由结构化字段注入（与会话上传同款；git %s 折叠 subject，须放空行后 body）
-    const commitMessage = description!.trim() + (categoryValue ? `\n\n范式: ${categoryValue}` : '') + `\n\nbundle: ${runId}`;
+    const commitMessage = governedDescription.trim() + (categoryValue ? `\n\n范式: ${categoryValue}` : '') + `\n\nbundle: ${runId}`;
     const result = await uploadBundleFolder(stagingRoot, runId, commitMessage, rem, categoryValue);
     const warnings = missingSessions.map(sid => `成员会话 ${sid} 不在 insight（导入缺文件或已删除），包内缺该正文`);
-    bundleLog.info('bundle upload done', { runId, submitter, category: categoryValue ?? '', opGen: opGen ?? null, unchanged: result.unchanged, sessions: sessionCount, missing: missingSessions.length, ms: Date.now() - t0 });
-    return { ...result, runId, sessionCount, missingSessions, warnings };
+    bundleLog.info('bundle upload done', { runId, submitter, category: categoryValue ?? '', opGen: opGen ?? null, redacted, unchanged: result.unchanged, sessions: sessionCount, missing: missingSessions.length, ms: Date.now() - t0 });
+    return { ...result, runId, sessionCount, redacted, missingSessions, warnings };
   } finally {
     fs.rmSync(stagingRoot, { recursive: true, force: true });
   }

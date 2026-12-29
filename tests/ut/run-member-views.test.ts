@@ -11,7 +11,9 @@
 // 会话 → 锁：①member 闸（多成员必填 / 不在 scope 拒 / run 不存在 404）；
 // ②委托既有 session 处理器（workflow / member-turns / export-md 真实形状，
 // 其余 query 参数透传）；③solo run 单成员缺省（免 member 直取）；
-// ④framework 随 scope 成员消歧行注入（同 sid 双行转发不串行）。
+// ④solo run 的选行：runId 只写 taskId（旧写法）时同 sid 双行按默认规则取原生行，
+// 结果里标明是默认选的；写明 framework（solo:<taskId>:<framework>）时精确取那一行，
+// 转发注入的 framework 随之变化、不串行。
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -26,6 +28,8 @@ import { GET as runMemberTurnsGET } from '@/app/api/observe/run/[runId]/member-t
 import { GET as runExportMdGET } from '@/app/api/observe/run/[runId]/export-md/route';
 import { GET as runMemberDetailGET } from '@/app/api/observe/run/[runId]/member-detail/route';
 import { GET as turnDetailGET } from '@/app/api/observe/turn/[turnId]/route';
+import { resolveRunScope } from '@/lib/run/observe/scope';
+import { soloRunIdOf } from '@/lib/run/identity';
 
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'insight-run-member-views-'));
 const ORIG_HOME = process.env.CONTEXT_INSIGHT_HOME;
@@ -38,6 +42,9 @@ const SOLO_SID = 'rfmv-solo-ses';
 const SOLO_DUAL = 'rfmv-solo-dual';
 const ALL_SIDS = [...MEMBER_SIDS, SOLO_SID, SOLO_DUAL];
 const MODEL = 'volc-gateway/glm-4.7';
+/** 同 sid 双行两行的 rowId（beforeAll 种子后回填），scope 成员断言用 */
+let dualNativeRowId = '';
+let dualProxyRowId = '';
 
 beforeAll(async () => {
   process.env.CONTEXT_INSIGHT_HOME = tmpHome;
@@ -102,6 +109,8 @@ beforeAll(async () => {
   const dualProxy = await prisma.session.findFirstOrThrow({
     where: { taskId: SOLO_DUAL, framework: 'opencode-proxy' }, select: { id: true },
   });
+  dualNativeRowId = dualNative.id;
+  dualProxyRowId = dualProxy.id;
   const memberARow = await sidRow(MEMBER_A);
   await prisma.turn.createMany({
     data: [
@@ -185,13 +194,30 @@ describe('run-first 刀I1：成员视图转发（session 独有能力的 run 对
     expect(turn.skillEvents[0].errorMessage).toBeNull();
   });
 
-  it('framework 随 scope 成员消歧行注入：同 sid 双行不串行（原生优先）', async () => {
+  it('solo run 只写 taskId（旧写法）：同 sid 双行按默认规则取原生行（opencode），结果里标明是默认选的', async () => {
     const res = await call(runMemberTurnsGET, `solo:${SOLO_DUAL}`, '?includeContent=true');
     expect(res.status).toBe(200);
     const body = await res.json();
     // 原生优先行（opencode）的轮次——不是 proxy 行
     expect(body.items).toHaveLength(1);
     expect(body.items[0].content).toBe('rfmv-dual-native-0');
+    const scope = (await resolveRunScope(`solo:${SOLO_DUAL}`, prisma))!;
+    expect(scope.members[0].framework).toBe('opencode');
+    expect(scope.sessionSelection).toEqual({ pinned: false, candidates: ['opencode', 'opencode-proxy'] });
+  });
+
+  it('solo run 写明 framework（solo:<taskId>:<framework>）：同 sid 双行精确取抓取那一行', async () => {
+    const res = await call(runMemberTurnsGET, soloRunIdOf(SOLO_DUAL, 'opencode-proxy'), '?includeContent=true');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0].content).toBe('rfmv-dual-proxy-0');
+    const scope = (await resolveRunScope(soloRunIdOf(SOLO_DUAL, 'opencode-proxy'), prisma))!;
+    expect(scope.members[0].framework).toBe('opencode-proxy');
+    expect(scope.members[0].rowId).toBe(dualProxyRowId);
+    expect(scope.sessionSelection).toEqual({ pinned: true, candidates: ['opencode-proxy'] });
+    // 两种写法各算各的作用域，缓存互不覆盖
+    expect((await resolveRunScope(`solo:${SOLO_DUAL}`, prisma))!.members[0].rowId).toBe(dualNativeRowId);
   });
 
   it('export-md：solo run 导出 Markdown 正文', async () => {
@@ -211,13 +237,20 @@ describe('run-first 刀J1：member-detail 转发 + 顶级 turn 详情', () => {
     expect(body.label).toBe('rfmv 独立会话');
   });
 
-  it('member-detail：framework 随 scope 成员消歧行注入（同 sid 双行原生优先）', async () => {
-    const res = await call(runMemberDetailGET, `solo:${SOLO_DUAL}`);
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.taskId).toBe(SOLO_DUAL);
-    expect(body.label).toBe('rfmv 双行原生');
-    expect(body.framework).toBe('opencode');
+  it('member-detail：solo run 只写 taskId 时同 sid 双行取默认行（原生），写明 framework 时取指定行', async () => {
+    const legacy = await call(runMemberDetailGET, `solo:${SOLO_DUAL}`);
+    expect(legacy.status).toBe(200);
+    const legacyBody = await legacy.json();
+    expect(legacyBody.taskId).toBe(SOLO_DUAL);
+    expect(legacyBody.label).toBe('rfmv 双行原生');
+    expect(legacyBody.framework).toBe('opencode');
+
+    const captured = await call(runMemberDetailGET, soloRunIdOf(SOLO_DUAL, 'opencode-proxy'));
+    expect(captured.status).toBe(200);
+    const capturedBody = await captured.json();
+    expect(capturedBody.taskId).toBe(SOLO_DUAL);
+    expect(capturedBody.label).toBe('rfmv 双行代理');
+    expect(capturedBody.framework).toBe('opencode-proxy');
   });
 
   it('member-detail：多成员 run 走 member 闸（member-required）', async () => {

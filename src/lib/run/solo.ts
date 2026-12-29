@@ -7,34 +7,52 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 // solo run 合成层（design: docs/design/run-first-architecture/design.md §3.2/3.3，
-// 刀H）。无 run 归属的 session 读取时合成为 `solo:<taskId>` 虚拟 run：不落盘
-// （run-store 只持有真 bundle），由最小 manifest → parseAndIndex →
+// 刀H）。无 run 归属的 session 读取时合成为 solo run（id 写法见 run/identity）：
+// 不落盘（run-store 只持有真 bundle），由最小 manifest → parseAndIndex →
 // buildViewModel 复用既有解析/布局/视图链——退化图（单节点/单 attempt/
 // 第 1 次运行带）零手写几何，结构工作台零改动消费。
 
 import type { PrismaClient } from '@prisma/client';
 import { BUNDLE_SCHEMA, BUNDLE_VERSION } from '@/lib/run/model';
 import { parseAndIndex, type RunIndex } from '@/lib/run/reader';
-import { sessionRefsByTaskIds } from '@/lib/run/session-link';
+import { resolveSessionRow, type SessionRowSelection } from '@/lib/run/session-link';
 import type { SessionRef } from '@/lib/run/model';
-import { soloRunIdOf } from '@/lib/run/identity';
+import { parseSoloRunId, soloRunIdOf } from '@/lib/run/identity';
 
 export interface SoloRunDetail {
   ref: SessionRef;
   index: RunIndex;
+  selection: SessionRowSelection;
 }
 
-/** solo:<taskId> 解析（会话不存在返回 null）。framework 显式传入时精确消歧
- *  （同 sid 双行：proxy + native），缺省走 sessionRefsByTaskIds 原生优先规则。 */
+/** solo run id → 会话行。按 taskId 定位会话的入口都从这里走，不再各自查库：
+ *  runId 写明了 framework 就精确命中；只写了 taskId 就按默认规则选行，并在
+ *  selection 里说明。queryFramework 只对旧写法（solo:<taskId>）生效，是评分、
+ *  导出端点早先支持的 `?framework=` 消歧参数；runId 里写了 framework 时以
+ *  runId 为准。会话不存在返回 null。 */
+export async function resolveSoloSession(
+  runId: string,
+  prisma: PrismaClient,
+  queryFramework?: string | null,
+): Promise<{ ref: SessionRef; selection: SessionRowSelection } | null> {
+  const identity = parseSoloRunId(runId);
+  if (!identity) return null;
+  const choice = await resolveSessionRow(identity.taskId, prisma, identity.framework ?? queryFramework);
+  if (choice || identity.framework == null) return choice;
+  // 旧链接里的 taskId 本身带冒号，被切成了「taskId:framework」而精确查找查无
+  // 此行：把整段当 taskId 再找一次（有行就按默认规则选，并如实标成默认选的）
+  return resolveSessionRow(`${identity.taskId}:${identity.framework}`, prisma);
+}
+
+/** solo run 详情（run 详情端点 / 节点实例端点用）；签名同 resolveSoloSession */
 export async function resolveSoloRun(
   prisma: PrismaClient,
-  taskId: string,
-  framework?: string,
+  runId: string,
+  queryFramework?: string | null,
 ): Promise<SoloRunDetail | null> {
-  const lookup = await sessionRefsByTaskIds([taskId], prisma, framework);
-  const ref = lookup.get(taskId);
-  if (!ref) return null;
-  return { ref, index: soloRunIndex(ref) };
+  const choice = await resolveSoloSession(runId, prisma, queryFramework);
+  if (!choice) return null;
+  return { ...choice, index: soloRunIndex(choice.ref) };
 }
 
 /** 最小合法 manifest → RunIndex：单 session 成员 + execute 图注解。

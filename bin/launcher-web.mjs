@@ -9,21 +9,21 @@
 
 // Web UI 启动流程——一个实例的完整生命周期，从占位到退出：
 //   门禁（prepareStart：同一数据目录只允许一个实例）→ 占住控制端点（互斥锁）→
-//   原生模块 / Prisma / 构建（步骤异步可打断）→ smart-agent → next start → 就绪
+//   原生模块 / Prisma / 构建（步骤异步可打断）→ next start → 就绪
 //   → 登记端口、开浏览器 → 运行期等信号 / 控制通道的 stop / 服务进程退出
 // 清理在占位成功的那一刻就绪：任何阶段收到 INT/TERM/HUP 或 --stop 都走同一条
-// 收尾（进行中的步骤进程、smart-agent、next 全部带走），不留「信号处理还没挂上」
+// 收尾（进行中的步骤进程、next 全部带走），不留「信号处理还没挂上」
 // 的窗口；步骤用异步 spawn 而非 spawnSync，信号能被及时处理。
 
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { platform } from 'node:os'
 import path from 'node:path'
-import { agentPortCandidates, isHttpHealthy, isSmartAgent, isTcpFree } from './ports.mjs'
+import { isHttpHealthy } from './ports.mjs'
 import { LauncherError, samePath, sleep } from './launcher-context.mjs'
 import { startControl } from './launcher-control.mjs'
-import { killProcesses, prepareStart, recycleRangeAgents } from './launcher-stop.mjs'
+import { killProcesses, prepareStart } from './launcher-stop.mjs'
 import { removeRecord, saveRecord } from './launcher-records.mjs'
 import { listProcesses, readCwd } from './launcher-proc.mjs'
 
@@ -67,7 +67,7 @@ export async function runWebUi(ctx, rawArgs, io) {
 class Stopped extends Error {}
 
 /**
- * 实例生命周期状态的唯一持有者：进行中的步骤、smart-agent、next 的句柄，
+ * 实例生命周期状态的唯一持有者：进行中的步骤、next 的句柄，
  * 控制通道的应答，以及幂等的收尾（多次触发只执行一次）。
  * done 在收尾完成时兑现为退出码。
  */
@@ -76,7 +76,6 @@ function createInstance(ctx, io) {
     phase: 'starting',
     startedAt: new Date().toISOString(),
     step: null,
-    agent: null,
     next: null,
     control: null,
     stopping: false,
@@ -92,7 +91,6 @@ function createInstance(ctx, io) {
     void (async () => {
       try {
         await killProcesses([
-          ...(state.agent?.pid ? [{ pid: state.agent.pid, group: true }] : []),
           ...(state.next?.pid ? [{ pid: state.next.pid }] : []),
           ...(state.step?.pid ? [{ pid: state.step.pid, group: true }] : []),
         ], '实例', io)
@@ -116,7 +114,6 @@ function createInstance(ctx, io) {
     pid: process.pid,
     state: state.phase,
     next: state.next?.pid ?? null,
-    agents: state.agent?.pid ? [state.agent.pid] : [],
     version: ctx.version,
     startedAt: state.startedAt,
   })
@@ -185,7 +182,6 @@ async function boot(ctx, instance, flags, io) {
     }
   }
 
-  state.agent = await startSmartAgent(ctx, io)
   await launchServer(ctx, instance, io)
 }
 
@@ -263,50 +259,6 @@ async function ensureNative(ctx, run, io) {
   await run('better-sqlite3 rebuild', 'npm', ['rebuild', 'better-sqlite3'])
 }
 
-async function startSmartAgent(ctx, io) {
-  if (!existsSync(path.join(ctx.pkgDir, 'smart-agent', 'server.py'))) return null
-  // 恒 clean：候选区间内自家的旧 smart-agent 先回收再起全新的（复用是残留泄漏的来源）
-  await recycleRangeAgents(ctx, [ctx.basePort], io)
-
-  let pythonBin = null
-  for (const c of ['python3', 'python']) {
-    if (spawnSync('sh', ['-c', `command -v ${c}`], { stdio: 'pipe' }).status === 0) { pythonBin = c; break }
-  }
-  if (!pythonBin) {
-    io.warn('未检测到 python3 —— smart-agent 后端跳过（audit v2/v3/v4 分析功能降级）')
-    return null
-  }
-  const candidates = agentPortCandidates(ctx.basePort)
-  let agentPort = null
-  for (const p of candidates) {
-    if (await isTcpFree(p)) { agentPort = p; break }
-    // 候选区间被别的 smart-agent 占着（不是本数据目录的，--stop 不会动它）：如实告警并避让
-    if (await isSmartAgent(p)) io.warn(`端口 ${p} 上已有一个不属于本数据目录的 smart-agent —— 避让`)
-  }
-  if (agentPort == null) {
-    io.warn(`smart-agent 端口 ${candidates[0]}-${candidates[candidates.length - 1]} 均被占用（已避让 next 的 ${ctx.basePort}），跳过`)
-    return null
-  }
-  io.log(`检测到 ${pythonBin}，启动 smart-agent (port ${agentPort})...`)
-  const child = spawn(pythonBin, ['server.py'], {
-    cwd: path.join(ctx.pkgDir, 'smart-agent'),
-    detached: true,
-    env: { ...process.env, CONTEXT_AGENT_PORT: String(agentPort) },
-    stdio: 'ignore',
-  })
-  child.unref()
-  for (let i = 0; i < 10; i++) {
-    if (await isSmartAgent(agentPort)) {
-      io.log('smart-agent ready ✓')
-      process.env.CONTEXT_AGENT_URL = `http://localhost:${agentPort}`
-      return child
-    }
-    await sleep(500)
-  }
-  io.warn('smart-agent 5s 内未就绪，跳过（后端仍可用）')
-  return child
-}
-
 async function launchServer(ctx, instance, io) {
   const { state } = instance
   const port = ctx.basePort
@@ -333,7 +285,6 @@ async function launchServer(ctx, instance, io) {
       port,
       launcher: process.pid,
       next: nextProc.pid,
-      agents: state.agent?.pid ? [state.agent.pid] : [],
       packageDir: ctx.pkgDir,
       product: ctx.pkgName,
       version: ctx.version,

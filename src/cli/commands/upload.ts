@@ -14,6 +14,7 @@ import { formatHeader, formatDivider, formatSuccess, formatWarning, theme } from
 import { BAY_NAME } from '@/lib/branding';
 import { sniffImportableFile, frameworkOfSource } from '@/lib/ingest/adapters/registry';
 import type { ApiImportableSession, ApiImportableSessionsResponse } from '../types';
+import { extractSubmitter } from '@/lib/lake/submit-info';
 import readline from 'node:readline';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -147,6 +148,18 @@ export function detectSourceType(filePath: string): string {
   return 'claude-jsonl';
 }
 
+// --json 非交互上传的提交信息前置校验：返回 null 表示可用，否则返回给用户看的
+// 问题说明。服务端网关同样强制（src/lib/lake/submit-info.ts），这里是同一规则的
+// 客户端前置，避免后端被拉起后才失败。
+export function jsonDescriptionProblem(description: string | undefined): string | null {
+  if (!description || !description.trim()) {
+    return `Error: --json requires --description with the submitter, e.g. --description '提交人: 张三\\n内容描述: 修复算子越界'`;
+  }
+  const { error } = extractSubmitter(description);
+  if (error) return `Error: ${error}`;
+  return null;
+}
+
 async function ensureBackend(client: InsightClient): Promise<boolean> {
   try {
     await client.listSessions({ pageSize: 1 });
@@ -222,6 +235,17 @@ export function uploadCommand(): Command {
       const client = new InsightClient(serverUrl, {
         timeout: +globalOpts.timeout || 120000,
       });
+
+      // --json 非交互：无法弹提示补提交信息，--description 缺失或没写提交人时
+      // 在探测/拉起后端之前就失败——否则后端被白白拉起、请求走到服务端才被拒
+      if (opts.json && !opts.list && (opts.session || opts.file)) {
+        const problem = jsonDescriptionProblem(opts.description);
+        if (problem) {
+          console.error(formatWarning(problem));
+          process.exit(1);
+          return;
+        }
+      }
 
       // Auto-start backend if not running
       const backendRunning = await ensureBackend(client);

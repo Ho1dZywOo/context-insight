@@ -13,6 +13,7 @@
 // 发现规则不在本模块：各源在 SourceDescriptor.listSessionFiles 自持，这里只做
 // 路由（sourceOfSessionRow 格式轴单点）与判定。
 
+import fs from 'node:fs';
 import { sourceOfSessionRow } from './adapters/registry';
 import type { SessionFileRef } from './adapters/contract';
 
@@ -45,4 +46,29 @@ export function resolveSessionFiles(session: SessionFilesSubject): SessionFilesR
   // 主文件在才算「原件还在」：只剩伴随件（meta / 子代理）的残局拼不回会话
   if (!refs.some(ref => ref.role === 'main')) return { kind: 'none', reason: 'source-missing' };
   return { kind: 'originals', refs };
+}
+
+/** 刷新会话时源已不在盘上（文件被删 / 被移 / 换了机器）。消息里带原路径，
+ *  路由据此回 404 并让用户看到是哪个文件没了。 */
+export class SessionSourceMissingError extends Error {
+  readonly sourcePath: string;
+  constructor(sourcePath: string) {
+    super(`源文件已不存在：${sourcePath}`);
+    this.name = 'SessionSourceMissingError';
+    this.sourcePath = sourcePath;
+  }
+}
+
+/** 刷新前判定「这次刷新要读的源还在不在」。没有会话级原件概念的源（opencode
+ *  共享库）看库文件；有会话级原件的源（claude / codex / DSH / 容器导出件）看
+ *  该会话的主文件——sourcePath 是目录时由各源按会话 id 定位，与刷新时
+ *  readSession 找文件的方式同源。 */
+export function missingSessionSource(session: SessionFilesSubject): boolean {
+  if (!session.sourcePath) return true;
+  const source = sourceOfSessionRow(session);
+  if (source?.listSessionFiles) {
+    const refs = source.listSessionFiles(session.sourcePath, session.taskId) ?? [];
+    return !refs.some(ref => ref.role === 'main');
+  }
+  return !fs.existsSync(session.sourcePath);
 }

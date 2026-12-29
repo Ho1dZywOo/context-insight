@@ -18,8 +18,9 @@ import { isProxyVersion } from '../shared/session-format';
 import { computeSessionActiveSplit } from '../active-time';
 import { defaultLakeRemote } from './remote';
 import { requirePushCredentials } from './auth';
-import { parseSubmitInfo, extractSubmitter, type SessionSubmitInfo } from './notes';
-import { governText, governJsonFile, GovernanceError, MAX_SESSION_BYTES } from './governance';
+import { parseSubmitInfo, type SessionSubmitInfo } from './notes';
+import { extractSubmitter } from './submit-info';
+import { governText, governJsonFile, governFreeText, GovernanceError, MAX_SESSION_BYTES } from './governance';
 import { exportSessionToClaudeJsonl, xLake } from './export';
 import { writeToolOutcomeFiles } from './tool-outcomes';
 import { readEnvelope, readEnvelopeWithLegacy, envelopeFields } from '../shared/envelope';
@@ -393,7 +394,9 @@ function governStagedSession(stagingDir: string, sid: string): void {
 }
 
 // 提交约定（mirror.parseCommitSubject 消费）：`提交人:<姓名> 内容描述:<描述>`。
-// extractSubmitter 实现挪至 notes.ts（会话与 bundle 上传共用），此处经导入使用。
+// extractSubmitter 实现在 submit-info.ts（会话与 bundle 上传共用，CLI 也用同一规则）。
+// 提交说明在进入数据仓前做密钥治理（governFreeText，会话与 bundle 上传共用）：
+// 提交说明同时落 commit message 与 meta 快照，与会话正文同一套清洗规则。
 
 // 范式目录网关（与提交人同级强制，会话/bundle 上传共用）：显式给 category
 // 时必须是数据仓现存顶层目录（动态白名单，防 typo 凭空造目录）。范式注册表
@@ -475,6 +478,12 @@ async function annotateSessionMeta(
   } catch { /* meta 缺失/畸形：跳过标注，不阻断上传 */ }
 }
 
+export interface SessionUploadResult extends UploadResult {
+  sid: string;
+  /** 提交说明里检出密钥、写入前已遮蔽（数据仓里的提交说明与用户填写的不完全相同） */
+  redacted: boolean;
+}
+
 export async function uploadLakeSession(
   prisma: PrismaLike,
   taskId: string,
@@ -487,10 +496,13 @@ export async function uploadLakeSession(
   // 否则裸 taskId findFirst 可能命中另一行（原生会话）——把错误数据传到
   // 共享数据仓；缺省回落单行解析（CLI/测试等单行场景）
   framework?: string | null,
-): Promise<UploadResult & { sid: string }> {
+): Promise<SessionUploadResult> {
   if (!/^[\w.-]+$/.test(taskId)) throw new Error(`Invalid session id: "${taskId}"`);
   const { submitter, error: submitterError } = extractSubmitter(description);
   if (submitterError) throw new Error(submitterError);
+  // 提交说明做密钥治理：之后所有落盘点（提交人快照、meta 快照、commit message）
+  // 都用治理后的文本，一处清洗
+  const { output: governedDescription, changed: redacted } = governFreeText(description ?? '');
   const rem = remote ?? defaultLakeRemote();
   // https 远端推送凭据前置检查（本地 bare 测试远端不受影响）：无凭据直接
   // fail-fast 给配置指引——放行到 git push 只会在 401/终端提示上挂死，且
@@ -519,17 +531,17 @@ export async function uploadLakeSession(
   try {
     // 提交信息快照与 commit message 同源：一次解析两处消费（meta 权威字段
     // + git log 人类可读）
-    const submit = parseSubmitInfo(description ?? null);
+    const submit = parseSubmitInfo(governedDescription);
     await annotateSessionMeta(stagingDir, sid, session, prisma, opGen, submit);
     governStagedSession(stagingDir, sid);
     // 范式行由服务端从结构化字段注入（git log 人类可读；列表 paradigm 以目录
     // 为准）。必须放在空行后的 body：git %s 会把 subject 折叠成单行，混进
     // subject 会污染 parseCommitSubject 的 description 提取
-    const commitMessage = description!.trim() + (categoryValue ? `\n\n范式: ${categoryValue}${baseline ? '（baseline）' : ''}` : '');
+    const commitMessage = governedDescription.trim() + (categoryValue ? `\n\n范式: ${categoryValue}${baseline ? '（baseline）' : ''}` : '');
     const tUp = Date.now();
     const result = await uploadFolder(stagingDir, sid, commitMessage, rem, categoryValue, baseline, recording);
-    lakeLog.info('upload done', { sid, recording, category: categoryValue, baseline: baseline ?? false, submitter, unchanged: result.unchanged, ms: Date.now() - tUp });
-    return { ...result, sid };
+    lakeLog.info('upload done', { sid, recording, category: categoryValue, baseline: baseline ?? false, submitter, redacted, unchanged: result.unchanged, ms: Date.now() - tUp });
+    return { ...result, sid, redacted };
   } finally {
     fs.rmSync(stagingDir, { recursive: true, force: true });
   }
@@ -565,7 +577,8 @@ export async function uploadLakeSessionWithNative(
   taskId: string,
   opts: UploadSessionPairOptions = {},
   remote?: LakeRemote,
-): Promise<UploadResult & { sid: string; native?: NativeUploadOutcome }> {
+): Promise<SessionUploadResult & { native?: NativeUploadOutcome }> {
+  // 原生对位与捕获行拿同一份提交说明、走同一治理，redacted 两边一致：取捕获行的结果即可
   const result = await uploadLakeSession(
     prisma, taskId, opts.description, remote, opts.category, opts.baseline, opts.opGen, opts.framework,
   );

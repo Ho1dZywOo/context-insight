@@ -98,7 +98,7 @@ describe('回收站服务（删除即归档、可逆恢复）', () => {
     expect(await prisma.session.count({ where: { taskId: SID } })).toBe(0)
   })
 
-  it('空会话（0 轮）恢复：imported:false 且快照保留（不静默抹除）', async () => {
+  it('空会话（0 轮）恢复：Session 行原样建回（label/query/framework/时间），快照移除', async () => {
     const taskId = 'ses-recycle-empty-001'
     // 清理历史遗留（重跑韧性）
     const stale = await prisma.session.findMany({ where: { taskId }, select: { id: true } })
@@ -106,24 +106,33 @@ describe('回收站服务（删除即归档、可逆恢复）', () => {
     for (const e of listRecycleEntries().filter(e => e.taskId === taskId)) purgeRecycleEntry(e.name)
 
     // 空会话：仅 Session 行、0 轮（占位会话「捕获中」删除后再恢复的场景）
-    const s = await prisma.session.create({ data: { taskId, framework: 'dsh', query: '占位会话（捕获中）' } })
+    const startTime = new Date('2026-10-20T08:00:00.000Z')
+    const s = await prisma.session.create({
+      data: { taskId, framework: 'dsh', label: '占位会话标签', query: '占位会话（捕获中）', model: 'glm-4.7', startTime },
+    })
     await cascadeDeleteSessionRows(prisma, [s.id])
     expect(await prisma.session.count({ where: { taskId } })).toBe(0)
 
     const entry = findByTask(taskId)!
     expect(entry).toBeTruthy()
-    const file = path.join(recycleRoot(), entry.name)
 
+    // 修复前：0 轮导出件按导入向导口径不落行，恢复恒 imported:false、快照永远留在回收站
     const r = await restoreRecycleEntry(entry.name, prisma)
-    expect(r.imported).toBe(false)
-    // imported:false 不删快照——否则空会话恢复会「静默成功」并永久抹掉快照
-    expect(fs.existsSync(file)).toBe(true)
-    expect(findByTask(taskId)).toBeTruthy()
-    // 0 轮会话无内容可导回，不应回流（不新增 Session 行）
-    expect(await prisma.session.count({ where: { taskId } })).toBe(0)
+    expect(r.imported).toBe(true)
+    const back = await prisma.session.findFirst({ where: { taskId } })
+    expect(back).toBeTruthy()
+    expect(back!.label).toBe('占位会话标签')
+    expect(back!.query).toBe('占位会话（捕获中）')
+    expect(back!.framework).toBe('dsh')
+    expect(back!.model).toBe('glm-4.7')
+    expect(back!.startTime.toISOString()).toBe(startTime.toISOString())
+    expect(await prisma.turn.count({ where: { sessionId: back!.id } })).toBe(0)
 
-    // 清理：本用例留下的快照
-    purgeRecycleEntry(entry.name)
+    // 快照随成功恢复移除
+    expect(findByTask(taskId)).toBeUndefined()
+
+    await cascadeDeleteSessionRows(prisma, [back!.id])
+    for (const e of listRecycleEntries().filter(e => e.taskId === taskId)) purgeRecycleEntry(e.name)
   })
 
   it('emptyRecycle 清空全部快照', async () => {

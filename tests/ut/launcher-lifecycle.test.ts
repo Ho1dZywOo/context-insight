@@ -56,9 +56,9 @@ async function freeBase(): Promise<number> {
         s.close(() => resolve(p))
       })
     })
-    if ((await isTcpFree(port)) && (await isTcpFree(port + 1))) return port
+    if (await isTcpFree(port)) return port
   }
-  throw new Error("20 次内未找到两连空闲端口")
+  throw new Error("20 次内未找到空闲端口")
 }
 
 function runLauncher(cliArgs: string[], home: string, base: number): SpawnSyncReturns<string> {
@@ -98,24 +98,6 @@ function stubNextServer(port: number, db: string): ChildProcess {
   }))
 }
 
-/** 假 smart-agent：argv0 换成 `python3 server.py`，工作目录是本包的 smart-agent/。 */
-const AGENT_STUB = `
-  require("node:http").createServer((q, s) => {
-    if (q.url === "/health") {
-      s.writeHead(200, { "content-type": "application/json" })
-      s.end(JSON.stringify({ service: "context-smart-agent" }))
-    } else { s.writeHead(404).end() }
-  }).listen(Number(process.env.STUB_PORT), "127.0.0.1")
-`
-function stubAgent(port: number): ChildProcess {
-  return track(spawn("bash", ["-c", 'exec -a "python3 server.py" node -e "$STUB_CODE"'], {
-    cwd: path.join(PKG_DIR, "smart-agent"),
-    detached: true,
-    stdio: "ignore",
-    env: { ...process.env, STUB_PORT: String(port), STUB_CODE: AGENT_STUB },
-  }))
-}
-
 async function isListening(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const s = net.createConnection({ port, host: "127.0.0.1" })
@@ -141,8 +123,8 @@ function isDead(pid: number | undefined): boolean {
 }
 
 /** 起一个活着的假启动器（占住控制端点、落实例记录），等它就绪。 */
-async function startFakeLauncher(home: string, base: number, nextPid: number, agentPid?: number): Promise<ChildProcess> {
-  const child = track(spawn(process.execPath, [FAKE_LAUNCHER, home, String(base), String(nextPid), agentPid ? String(agentPid) : "-"], {
+async function startFakeLauncher(home: string, base: number, nextPid: number): Promise<ChildProcess> {
+  const child = track(spawn(process.execPath, [FAKE_LAUNCHER, home, String(base), String(nextPid)], {
     stdio: ["ignore", "pipe", "pipe"],
   }))
   let output = ""
@@ -175,9 +157,8 @@ describe("控制通道：启动器活着 → 让它自己收尾", () => {
     const home = mkHome()
     const base = await freeBase()
     const server = stubNextServer(base, path.join(home, "insight.db"))
-    const agent = stubAgent(base + 1)
-    await waitListening("桩进程监听", base, base + 1)
-    const launcher = await startFakeLauncher(home, base, server.pid!, agent.pid!)
+    await waitListening("桩进程监听", base)
+    const launcher = await startFakeLauncher(home, base, server.pid!)
 
     // 控制通道里能看到这个实例的身份
     const status = await queryLauncher(ctxOf(home, base))
@@ -196,13 +177,12 @@ describe("控制通道：启动器活着 → 让它自己收尾", () => {
 })
 
 describe("启动器被 kill -9 后的回收", () => {
-  it("--stop 清掉陈旧 socket，按证据回收残留的 next-server 与 smart-agent", async () => {
+  it("--stop 清掉陈旧 socket，按证据回收残留的 next-server", async () => {
     const home = mkHome()
     const base = await freeBase()
     const server = stubNextServer(base, path.join(home, "insight.db"))
-    const agent = stubAgent(base + 1)
-    await waitListening("桩进程监听", base, base + 1)
-    const launcher = await startFakeLauncher(home, base, server.pid!, agent.pid!)
+    await waitListening("桩进程监听", base)
+    const launcher = await startFakeLauncher(home, base, server.pid!)
     launcher.kill("SIGKILL")
     await eventuallyTrue(() => launcher.signalCode === "SIGKILL", "假启动器被 kill -9")
 
@@ -214,7 +194,6 @@ describe("启动器被 kill -9 后的回收", () => {
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).not.toContain("通知运行中的启动器停止")
     expect(r.stdout).toContain(`next-server PID ${server.pid}`)
-    expect(r.stdout).toContain(`smart-agent (PID ${agent.pid}`)
     expect(r.stdout).toContain(`端口 ${base} 空闲`)
     expect(fs.existsSync(path.join(home, "instances", `${base}.json`))).toBe(false)
     expect(fs.existsSync(controlEndpoints(ctx)[0])).toBe(false)
@@ -265,8 +244,8 @@ describe("同一数据目录只允许一个实例", () => {
     const serverB = stubNextServer(second, path.join(home, "insight.db"))
     await waitListening("桩进程监听", base, second)
     const { saveRecord } = await import("../../bin/launcher-records.mjs")
-    saveRecord(ctxOf(home, base), { port: base, launcher: null, next: serverA.pid, agents: [], packageDir: PKG_DIR, product: "context-insight", version: "test", startedAt: null })
-    saveRecord(ctxOf(home, second), { port: second, launcher: null, next: serverB.pid, agents: [], packageDir: PKG_DIR, product: "context-insight", version: "test", startedAt: null })
+    saveRecord(ctxOf(home, base), { port: base, launcher: null, next: serverA.pid, packageDir: PKG_DIR, product: "context-insight", version: "test", startedAt: null })
+    saveRecord(ctxOf(home, second), { port: second, launcher: null, next: serverB.pid, packageDir: PKG_DIR, product: "context-insight", version: "test", startedAt: null })
 
     const r = runLauncher(["--stop"], home, base)
     expect(r.status, r.stderr).toBe(0)
@@ -365,9 +344,9 @@ describe("实例记录", () => {
   it("旧版单槽位 insight.pid 自动迁移为每端口记录，旧文件移除", () => {
     const home = mkHome()
     const base = 21514
-    fs.writeFileSync(path.join(home, "insight.pid"), JSON.stringify({ launcher: 111, next: 222, agents: [333], port: base, savedAt: "2026-11-01T00:00:00.000Z" }))
+    fs.writeFileSync(path.join(home, "insight.pid"), JSON.stringify({ launcher: 111, next: 222, port: base, savedAt: "2026-11-01T00:00:00.000Z" }))
     const records = listRecords(ctxOf(home, base))
-    expect(records).toEqual([expect.objectContaining({ port: base, launcher: 111, next: 222, agents: [333], startedAt: "2026-11-01T00:00:00.000Z" })])
+    expect(records).toEqual([expect.objectContaining({ port: base, launcher: 111, next: 222, startedAt: "2026-11-01T00:00:00.000Z" })])
     expect(fs.existsSync(path.join(home, "insight.pid"))).toBe(false)
     expect(fs.existsSync(path.join(home, "instances", `${base}.json`))).toBe(true)
     expect(listRecords(ctxOf(home, base))).toHaveLength(1)

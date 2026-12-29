@@ -11,7 +11,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { peekSqliteTables } from '../sqlite-detect';
 import type { SessionListItem, RawInteraction, ToolCallInfo, TokenUsage } from '../../shared/types';
-import type { SessionFileRef, SessionSourceMeta } from './contract';
+import type { SessionFileRef, SessionSourceMeta, StoredSessionRow, StoredToolCallFacts, StoredTurnFacts } from './contract';
 
 // 内容级识别（SourceDescriptor.detectContent 能力，格式轴）：ExportMeta
 // 格式头（producer 声明表）是强信号；存量旧件无此表回落 Prisma 大写表
@@ -92,11 +92,26 @@ export function listSessions(dbPath: string): SessionListItem[] {
   }
 }
 
-// 会话级身份声明（SourceDescriptor.readSessionMeta 能力，身份轴）：容器
-// 导出件里的会话身份在 Session 行（framework 可能带 -proxy 记录类后缀，
-// 导出时已定型——透传不重拼）。SELECT * 而非点名列（与 opencode 同款
-// 纪律）：导出件 schema 演进加列不炸旧读方，字段防御读取兜底。
-export function readSessionMeta(dbPath: string, sessionId: string): SessionSourceMeta | null {
+/** Session 行的列按类型防御读取：导出件 schema 分代际演进，缺列 / 列值为
+ *  非预期类型时取缺省，不因一列带丢整行。 */
+function readString(row: Record<string, unknown>, col: string): string | null {
+  const v = row[col];
+  return typeof v === 'string' ? v : null;
+}
+
+function readNumber(row: Record<string, unknown>, col: string): number {
+  const v = row[col];
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+function readNullableNumber(row: Record<string, unknown>, col: string): number | null {
+  const v = row[col];
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+// 会话行原样读出（SourceDescriptor.readSessionRow 能力）：SELECT * 而非点名列
+// （与 opencode 同款纪律）：导出件 schema 演进加列不炸旧读方，字段防御读取兜底。
+export function readSessionRow(dbPath: string, sessionId: string): StoredSessionRow | null {
   let db: Database.Database | null = null;
   try {
     db = new Database(dbPath, { readonly: true });
@@ -105,18 +120,96 @@ export function readSessionMeta(dbPath: string, sessionId: string): SessionSourc
   }
 
   try {
-    const row = db.prepare(
-      'SELECT * FROM "Session" WHERE taskId = ?'
-    ).get(sessionId) as Record<string, unknown> | undefined;
+    const row = db.prepare('SELECT * FROM "Session" WHERE taskId = ?').get(sessionId) as Record<string, unknown> | undefined;
     if (!row) return null;
 
     return {
       framework: typeof row.framework === 'string' ? row.framework : undefined,
-      version: typeof row.version === 'string' ? row.version : null,
-      parentId: typeof row.parentId === 'string' && row.parentId !== '' ? row.parentId : null,
-      title: typeof row.label === 'string' ? row.label : null,
-      directory: typeof row.directory === 'string' ? row.directory : null,
+      version: readString(row, 'version'),
+      parentId: (readString(row, 'parentId') || null),
+      title: readString(row, 'label'),
+      directory: readString(row, 'directory'),
+      summaryAdditions: readNumber(row, 'summaryAdditions'),
+      summaryDeletions: readNumber(row, 'summaryDeletions'),
+      summaryFiles: readNumber(row, 'summaryFiles'),
+      query: readString(row, 'query'),
+      model: readString(row, 'model'),
+      startTime: typeof row.startTime === 'string' ? row.startTime : new Date(0).toISOString(),
+      endTime: readString(row, 'endTime'),
+      totalTokens: readNumber(row, 'totalTokens'),
+      totalInputTokens: readNumber(row, 'totalInputTokens'),
+      totalOutputTokens: readNumber(row, 'totalOutputTokens'),
+      totalReasoningTokens: readNumber(row, 'totalReasoningTokens'),
+      totalCacheReadTokens: readNumber(row, 'totalCacheReadTokens'),
+      totalCacheWriteTokens: readNumber(row, 'totalCacheWriteTokens'),
+      totalCost: readNumber(row, 'totalCost'),
+      totalLatencyMs: readNumber(row, 'totalLatencyMs'),
+      totalToolCallCount: readNumber(row, 'totalToolCallCount'),
+      totalLlmCallCount: readNumber(row, 'totalLlmCallCount'),
+      totalSkillLoadCount: readNumber(row, 'totalSkillLoadCount'),
+      totalSubagentCount: readNumber(row, 'totalSubagentCount'),
     };
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+// 会话级身份声明（SourceDescriptor.readSessionMeta 能力，身份轴）：容器
+// 导出件里的会话身份在 Session 行（framework 可能带 -proxy 记录类后缀，
+// 导出时已定型——透传不重拼）。由 readSessionRow 派生，两个能力读同一行。
+export function readSessionMeta(dbPath: string, sessionId: string): SessionSourceMeta | null {
+  const row = readSessionRow(dbPath, sessionId);
+  if (!row) return null;
+  return {
+    framework: row.framework,
+    version: row.version,
+    parentId: row.parentId,
+    title: row.title,
+    directory: row.directory,
+    summaryAdditions: row.summaryAdditions,
+    summaryDeletions: row.summaryDeletions,
+    summaryFiles: row.summaryFiles,
+  };
+}
+
+// 逐轮落库事实（SourceDescriptor.readStoredTurns 能力）：导出件是库快照，
+// 输入消息快照 / 上下文占用 / 首 token 时延 / 采样参数 / 工具调用错误结论
+// 这些列 RawInteraction 带不回来，按 turnIndex + toolCallId 原样交给 data-service 盖回。
+export function readStoredTurns(dbPath: string, sessionId: string): StoredTurnFacts[] | null {
+  let db: Database.Database | null = null;
+  try {
+    db = new Database(dbPath, { readonly: true });
+  } catch {
+    return null;
+  }
+
+  try {
+    const session = db.prepare('SELECT id FROM "Session" WHERE taskId = ?').get(sessionId) as { id: string } | undefined;
+    if (!session) return null;
+    const turns = db.prepare('SELECT * FROM "Turn" WHERE sessionId = ? ORDER BY turnIndex').all(session.id) as Record<string, unknown>[];
+    const toolCalls = turns.length > 0
+      ? (db.prepare(`SELECT * FROM "ToolCall" WHERE turnId IN (${turns.map(() => '?').join(',')})`).all(...turns.map(t => t.id as string)) as Record<string, unknown>[])
+      : [];
+    const toolCallsByTurn = new Map<string, StoredToolCallFacts[]>();
+    for (const tc of toolCalls) {
+      const list = toolCallsByTurn.get(tc.turnId as string) ?? [];
+      list.push({ toolCallId: tc.toolCallId as string, errorType: readString(tc, 'errorType'), errorMessage: readString(tc, 'errorMessage') });
+      toolCallsByTurn.set(tc.turnId as string, list);
+    }
+    return turns.map(t => ({
+      turnIndex: readNumber(t, 'turnIndex'),
+      contentJson: readString(t, 'contentJson'),
+      inputMessagesJson: readString(t, 'inputMessagesJson'),
+      inputMessagesCount: readNumber(t, 'inputMessagesCount'),
+      inputMessagesTokens: readNumber(t, 'inputMessagesTokens'),
+      contextWindowPct: readNullableNumber(t, 'contextWindowPct'),
+      ttftMs: readNullableNumber(t, 'ttftMs'),
+      temperature: readNullableNumber(t, 'temperature'),
+      maxTokens: readNullableNumber(t, 'maxTokens'),
+      toolCalls: toolCallsByTurn.get(t.id as string) ?? [],
+    }));
   } catch {
     return null;
   } finally {
@@ -168,6 +261,12 @@ export function readSession(dbPath: string, sessionId: string): RawInteraction[]
         resultJson: tc.resultJson,
         state: tc.state,
       };
+      // 工具起止时刻是快照里的事实（原生导入时从来源解析出来的），原样带回；
+      // 缺列 / 空值的旧导出件不带，切分管线照旧降级
+      const startedMs = tc.startedAt ? new Date(tc.startedAt).getTime() : NaN;
+      const completedMs = tc.completedAt ? new Date(tc.completedAt).getTime() : NaN;
+      if (!Number.isNaN(startedMs)) info.startedAt = startedMs;
+      if (!Number.isNaN(completedMs)) info.completedAt = completedMs;
       if (!toolCallsByTurn.has(tc.turnId)) toolCallsByTurn.set(tc.turnId, []);
       toolCallsByTurn.get(tc.turnId)!.push(info);
     }
@@ -272,6 +371,8 @@ interface ToolCallRow {
   argsJson: string | null;
   resultJson: string | null;
   state: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
 }
 
 interface SkillEventRow {

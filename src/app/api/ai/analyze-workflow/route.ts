@@ -15,8 +15,10 @@ import { logInfo } from '@/lib/logger';
 
 export const POST = withRouteLog('ai/analyze-workflow', async (request: NextRequest) => {
   const body = await request.json();
-  const { taskId, provider } = body as {
+  // framework：同 taskId 有多行（原生 + 抓取）时指定分析哪一行；不给按默认规则选行
+  const { taskId, framework, provider } = body as {
     taskId: string;
+    framework?: string | null;
     provider: AIProviderConfig;
   };
 
@@ -29,8 +31,8 @@ export const POST = withRouteLog('ai/analyze-workflow', async (request: NextRequ
   }
 
   const t0 = Date.now();
-  logInfo('route:ai/analyze-workflow', 'workflow 分析开始', { taskId, model: provider.model ?? '' });
-  const result = await analyzeWorkflow(taskId, provider, prisma);
+  logInfo('route:ai/analyze-workflow', 'workflow 分析开始', { taskId, framework: framework ?? '', model: provider.model ?? '' });
+  const result = await analyzeWorkflow(taskId, provider, prisma, framework);
   logInfo('route:ai/analyze-workflow', 'workflow 分析完成', { taskId, ms: Date.now() - t0 });
 
   return NextResponse.json({ result });

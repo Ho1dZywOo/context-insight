@@ -48,7 +48,7 @@ describe('exportMdCommand', () => {
     expect(options).toContain('--json');
   });
 
-  it('exportSessionMarkdown GETs export-md endpoint with taskId + framework and writes the file', async () => {
+  it('exportSessionMarkdown GETs export-md endpoint; framework travels in the solo run id (the forwarded handler ignores a framework query param)', async () => {
     let fetchedUrl = '';
     mockFetch.mockImplementationOnce((url: string) => {
       fetchedUrl = url;
@@ -59,10 +59,11 @@ describe('exportMdCommand', () => {
     const client = new InsightClient('http://localhost:21025', { retries: 0 });
     const result = await client.exportSessionMarkdown('f3bb027a-xyz', tmp, 'claude-code');
 
-    // URL hits the solo run member-view export endpoint, with taskId + framework params
-    expect(fetchedUrl).toContain('/api/observe/run/solo%3Af3bb027a-xyz/export-md');
+    // solo run id 写法 solo:<taskId>:<framework>（整体编码进动态段）——同 taskId
+    // 双行时导出的是指定的那一行
+    expect(fetchedUrl).toContain('/api/observe/run/solo%3Af3bb027a-xyz%3Aclaude-code/export-md');
     expect(fetchedUrl).toContain('taskId=f3bb027a-xyz');
-    expect(fetchedUrl).toContain('framework=claude-code');
+    expect(fetchedUrl).not.toContain('framework=');
 
     // File written byte-identical to the endpoint response
     expect(fs.existsSync(tmp)).toBe(true);

@@ -214,7 +214,8 @@ const skillsVariant = vi.hoisted(() => ({ current: null as null | { skills: unkn
 vi.stubGlobal('fetch', vi.fn(async (url: string) => {
   fetchCalls.push(url);
   const u = new URL(url, 'http://localhost');
-  const json = (body: unknown) => ({ ok: true, json: async () => body });
+  // 与真实 Response 一致：json() 与 text() 都有（组件有的地方先读文本再解析）
+  const json = (body: unknown) => ({ ok: true, json: async () => body, text: async () => JSON.stringify(body) });
   if (u.pathname === '/api/observe/run/minidemo01') {
     return json({
       run: {

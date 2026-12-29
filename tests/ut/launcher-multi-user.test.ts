@@ -29,7 +29,6 @@ import { saveRecord } from "../../bin/launcher-records.mjs"
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PKG_DIR = path.resolve(__dirname, "../..")
 const LAUNCHER = path.join(PKG_DIR, "bin", "context-insight.mjs")
-const SMART_AGENT_DIR = path.join(PKG_DIR, "smart-agent")
 const binSource = (name: string) => fs.readFileSync(path.join(PKG_DIR, "bin", name), "utf8")
 
 const cleanups: Array<() => void> = []
@@ -55,13 +54,13 @@ function ephemeralPort(): Promise<number> {
   })
 }
 
-/** BASE 与候选区间 BASE+1~+3 全空的起点。 */
+/** 取一个空闲的固定端口起点。 */
 async function freeBase(): Promise<number> {
   for (let i = 0; i < 20; i++) {
     const b = await ephemeralPort()
-    if ((await isTcpFree(b)) && (await isTcpFree(b + 1)) && (await isTcpFree(b + 2)) && (await isTcpFree(b + 3))) return b
+    if (await isTcpFree(b)) return b
   }
-  throw new Error("20 次内未找到四连空闲端口段")
+  throw new Error("20 次内未找到空闲端口")
 }
 
 function occupy(port: number): Promise<net.Server> {
@@ -165,60 +164,36 @@ async function stubNextServer(opts: StubOptions): Promise<ChildProcess> {
   return child
 }
 
-/** 假 smart-agent：argv0 换成 `python3 server.py`，/proc cmdline 形态与真实 agent 一致。 */
-const AGENT_STUB = `
-  require("node:http").createServer((q, s) => {
-    if (q.url === "/health") {
-      s.writeHead(200, { "content-type": "application/json" })
-      s.end(JSON.stringify({ service: "context-smart-agent" }))
-    } else { s.writeHead(404).end() }
-  }).listen(Number(process.env.STUB_PORT), "127.0.0.1")
-`
-async function stubAgent(port: number, cwd = SMART_AGENT_DIR): Promise<ChildProcess> {
-  const child = track(spawn("bash", ["-c", 'exec -a "python3 server.py" node -e "$STUB_CODE"'], {
-    cwd,
-    detached: true,
-    stdio: "ignore",
-    env: { ...process.env, STUB_PORT: String(port), STUB_CODE: AGENT_STUB },
-  }))
-  await eventuallyTrue(() => listening(port), `smart-agent 桩监听 ${port}`)
-  return child
-}
-
-function writeRecord(home: string, base: number, nextPid: number, agentPids: number[]): void {
+function writeRecord(home: string, base: number, nextPid: number): void {
   const ctx = resolveContext({ CONTEXT_INSIGHT_HOME: home, CONTEXT_INSIGHT_PORT: String(base) })
-  saveRecord(ctx, { port: base, launcher: null, next: nextPid, agents: agentPids, packageDir: PKG_DIR, product: "context-insight", version: "test", startedAt: null })
+  saveRecord(ctx, { port: base, launcher: null, next: nextPid, packageDir: PKG_DIR, product: "context-insight", version: "test", startedAt: null })
 }
 
 describe("ctxi --stop（归属证据模型：证明不了属于本数据目录的一律不杀）", () => {
-  it("开了本数据目录库的 next-server + 记录在案的 smart-agent 全部回收，记录清除", async () => {
+  it("开了本数据目录库的 next-server 回收，记录清除", async () => {
     const home = mkHome()
     const base = await freeBase()
     const db = path.join(home, "insight.db")
     const server = await stubNextServer({ port: base, cwd: mkHome(), db, identityHome: home })
-    const agent = await stubAgent(base + 1)
-    writeRecord(home, base, server.pid!, [agent.pid!])
+    writeRecord(home, base, server.pid!)
 
     const r = runLauncher(["--stop"], home, base)
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).toContain(`next-server PID ${server.pid}`)
     expect(await eventuallyDead(server.pid)).toBe(true)
-    expect(await eventuallyDead(agent.pid)).toBe(true)
     expect(fs.existsSync(path.join(home, "instances", `${base}.json`))).toBe(false)
     expect(r.stdout).toContain(`端口 ${base} 空闲`)
   })
 
-  it("没有任何记录也能回收（客户场景：kill -9 后记录缺失）——库文件与端口相邻就是证明", async () => {
+  it("没有任何记录也能回收（客户场景：kill -9 后记录缺失）——库文件就是证明", async () => {
     const home = mkHome()
     const base = await freeBase()
     const server = await stubNextServer({ port: base, cwd: mkHome(), db: path.join(home, "insight.db") })
-    const agent = await stubAgent(base + 1)
 
     const r = runLauncher(["--stop"], home, base)
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).toContain("打开了本数据目录的库")
     expect(await eventuallyDead(server.pid)).toBe(true)
-    expect(await eventuallyDead(agent.pid)).toBe(true)
   })
 
   it("同安装目录、别的数据目录的 next-server 不杀（归属键是数据目录，不是安装目录）", async () => {
@@ -259,33 +234,12 @@ describe("ctxi --stop（归属证据模型：证明不了属于本数据目录�
     expect(isDead(server.pid)).toBe(false)
   })
 
-  it("候选区间里不属于本数据目录的 smart-agent 不杀", async () => {
-    const home = mkHome()
-    const base = await freeBase()
-    const agent = await stubAgent(base + 1, mkHome())
-
-    const r = runLauncher(["--stop"], home, base)
-    expect(r.status, r.stderr).toBe(0)
-    expect(isDead(agent.pid)).toBe(false)
-  })
-
   it("记录里 next 指向的进程不监听端口 → 只凭记录不杀（PID 复用后不误杀无关进程）", async () => {
     const home = mkHome()
     const base = await freeBase()
     // 普通进程：不监听端口、不开库、cwd 也不在本包（PID 回绕后被分给它的典型形态）
     const sleeper = track(spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: mkHome(), stdio: "ignore" }))
-    writeRecord(home, base, sleeper.pid!, [])
-
-    const r = runLauncher(["--stop"], home, base)
-    expect(r.status, r.stderr).toBe(0)
-    expect(isAliveProcess(sleeper.pid)).toBe(true)
-  })
-
-  it("记录里 agents 指向的进程不监听端口 → 只凭记录不杀（组杀也不落到无关进程头上）", async () => {
-    const home = mkHome()
-    const base = await freeBase()
-    const sleeper = track(spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: mkHome(), stdio: "ignore" }))
-    writeRecord(home, base, 999999, [sleeper.pid!])
+    writeRecord(home, base, sleeper.pid!)
 
     const r = runLauncher(["--stop"], home, base)
     expect(r.status, r.stderr).toBe(0)
@@ -372,11 +326,6 @@ describe("源断言（回归锁）", () => {
     expect(binSource("launcher-web.mjs")).not.toContain("findFreePort")
   })
 
-  it("smart-agent 恒 clean——启动前回收候选区间自家的旧 agent", () => {
-    expect(binSource("launcher-web.mjs")).toContain("recycleRangeAgents")
-    expect(binSource("launcher-web.mjs")).not.toContain("不重复 spawn")
-  })
-
   it("击杀升级路径：TERM 宽限 → SIGKILL（next-server 无视 TERM 实测）", () => {
     expect(binSource("launcher-stop.mjs")).toContain("'SIGKILL'")
   })
@@ -387,10 +336,5 @@ describe("源断言（回归锁）", () => {
     expect(src).toContain("proof.push('http-identity')")
     expect(src).toContain("if (proof.length === 0) continue")
     expect(src).not.toMatch(/proof\.push\('install-dir'\)/)
-  })
-
-  it("非 Linux 回收区间 agent 也走证据模型，不按端口应答直接击杀", () => {
-    expect(binSource("launcher-stop.mjs")).not.toContain("isSmartAgent")
-    expect(binSource("launcher-instances.mjs")).toContain("'smart-port'")
   })
 })

@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AppLink as Link } from '@/components/layout/navigation'
 import { BAY_NAME } from '@/lib/branding'
 import { frameworkDisplayName, isProxyVersion } from '@/lib/shared/session-format'
+import { soloRunHref, soloRunIdOf } from '@/lib/run/identity'
 import type { AssetItem, AssetKindFilter, RunAssetItem, SessionAssetItem } from '@/lib/collection/types'
 import { displayModel } from '@/lib/collection/model-display'
 import { AssetIcon, modelIconId, type AssetIconId } from '@/components/collection/AssetIcon';
@@ -711,7 +712,7 @@ export function AssetList({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <Link
-              href={`/run/solo:${encodeURIComponent(item.taskId)}`}
+              href={soloRunHref(item.taskId, item.framework)}
               className="truncate text-sm font-medium text-foreground transition-colors hover:text-primary hover:underline"
             >
               {item.query ?? item.taskId}
@@ -944,7 +945,9 @@ export function AssetList({
               size="sm"
               className="rounded-full"
               onClick={() => {
-                const url = `/compare?sessions=${encodeURIComponent(selectedSessions[0].taskId)},${encodeURIComponent(selectedSessions[1].taskId)}`
+                // 对比的两个会话各用自己的身份（solo run id 带 framework）：同 taskId
+                // 的原生行和抓取行也能互相比较，不会两边都取到同一行
+                const url = `/compare?sessions=${encodeURIComponent(soloRunIdOf(selectedSessions[0].taskId, selectedSessions[0].framework))},${encodeURIComponent(soloRunIdOf(selectedSessions[1].taskId, selectedSessions[1].framework))}`
                 beginNavigation(url)
                 router.push(url)
               }}

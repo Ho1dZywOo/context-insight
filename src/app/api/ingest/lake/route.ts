@@ -192,6 +192,10 @@ export async function POST(request: NextRequest) {
           framework: typeof framework === 'string' ? framework : undefined,
           withNative: withNative === true,
         }, remote);
+        // 视图聚合层缓存失效：数据湖列表缓存 60s、镜像拉取缓存 15s，不失效的话
+        // 刚上传的会话要等缓存过期才出现在列表里；勾了同步上传原生会话时原生
+        // 行已导入 insight，观测侧按会话行算的缓存同样要失效
+        invalidateObservationCaches();
         return NextResponse.json(result);
       } catch (err) {
         if (err instanceof GovernanceError) {
@@ -236,6 +240,7 @@ export async function POST(request: NextRequest) {
       const opGenValue = opGen === 'success' || opGen === 'failure' ? opGen : undefined;
       try {
         const result = await uploadLakeBundle(prisma, runId, description, remote, typeof category === 'string' ? category : undefined, opGenValue);
+        invalidateObservationCaches();
         return NextResponse.json(result);
       } catch (err) {
         if (err instanceof GovernanceError) {
@@ -377,6 +382,8 @@ export async function POST(request: NextRequest) {
       if (typeof text === 'string' && writeKind !== 'edit' && writeKind !== 'opgen') noteText = text;
       try {
         let records;
+        // 备注原文里检出密钥时写入前已遮蔽：响应带 redacted，前端据此提示用户
+        let redacted = false;
         if (writeKind === 'scorecard') {
           // recording 消歧仅在真双记录（仓内两位并存）时传下去：快照必须取本记录行
           // 的卡（capture=捕获行）。单记录位仓（存量裸目录）不传——其 DB 行 framework
@@ -387,21 +394,30 @@ export async function POST(request: NextRequest) {
           records = await putScorecard(session, card);
         } else if (writeKind === 'edit') {
           if (!edit.ts || !edit.text) return NextResponse.json({ error: 'ts and text required' }, { status: 400 });
-          records = await editNote(session, { ts: edit.ts, text: edit.text }, edit.newText);
+          const edited = await editNote(session, { ts: edit.ts, text: edit.text }, edit.newText);
+          records = edited.records;
+          redacted = edited.redacted;
         } else if (writeKind === 'opgen') {
           if (opGen === 'invalid') return NextResponse.json({ error: "value must be 'success' | 'failure' | null" }, { status: 400 });
           await setOpGen(session, opGen);
         } else {
           if (!noteText.trim()) return NextResponse.json({ error: 'text required' }, { status: 400 });
-          records = await appendNote(session, noteText);
+          const appended = await appendNote(session, noteText);
+          records = appended.records;
+          redacted = appended.redacted;
         }
         invalidateObservationCaches();
-        logInfo('route:ingest/lake', 'lake 记录已推送', { sid, kind: writeKind, paradigm: session.paradigm });
-        return NextResponse.json({ sid, records });
+        logInfo('route:ingest/lake', 'lake 记录已推送', { sid, kind: writeKind, paradigm: session.paradigm, redacted });
+        return NextResponse.json({ sid, records, redacted });
       } catch (e) {
         if (e instanceof NotesConflictError) {
           logWarn('route:ingest/lake', '写入冲突', { sid, error: e.message });
           return NextResponse.json({ error: e.message }, { status: 409 });
+        }
+        if (e instanceof GovernanceError) {
+          // 备注清洗后仍有密钥残留：拒绝写入（与上传熔断同一口径）
+          logWarn('route:ingest/lake', '备注写入熔断拒绝', { sid, error: e.message });
+          return NextResponse.json({ error: e.message, governance: true }, { status: 422 });
         }
         logError('route:ingest/lake', '写入失败', { sid, error: e instanceof Error ? e.message : String(e) });
         return NextResponse.json({ error: e instanceof Error ? e.message : 'append failed' }, { status: 502 });

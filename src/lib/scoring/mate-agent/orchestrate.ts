@@ -13,6 +13,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { MATE_DIMENSIONS, runMateAgentDimension, mateDimensionsOf, llmItemsOf, dimensionLabel, type MateAgentRunOptions } from './runner';
 import type { MateAgentParsed, MateAgentItem } from './coerce';
+import type { ReviewErrorKind } from '../core/review-error';
 
 export interface OrchestrateProgress {
   done: number;
@@ -25,6 +26,8 @@ export interface OrchestrateResult {
   totalMs: number;
   /** 各维解析失败信息（维度 -> 失败原因） */
   failures: Record<string, string>;
+  /** 各维度失败的归因（与 failures 是同一批维度）：连不上、被拒绝、回答格式不合要求、评分程序出错 */
+  failureKinds: Record<string, ReviewErrorKind>;
 }
 
 /**
@@ -52,11 +55,13 @@ export async function runMateAgentOrchestrated(
     .sort((a, b) => (DIM_START_ORDER[a] ?? 9) - (DIM_START_ORDER[b] ?? 9));
   const results = new Map<string, MateAgentItem[] | null>();
   const failures: Record<string, string> = {};
+  const failureKinds: Record<string, ReviewErrorKind> = {};
   let cursor = 0;
   let done = 0;
   const t0 = Date.now();
   // 额度用完、CLI 不可用这类失败，后面的维度跑下去也一样：记下原因，剩下的维度不再起进程
   let fatalReason: string | null = null;
+  let fatalKind: ReviewErrorKind = 'internal';
 
   const worker = async () => {
     for (;;) {
@@ -66,6 +71,7 @@ export async function runMateAgentOrchestrated(
       let items: MateAgentItem[] | null = null;
       if (fatalReason) {
         failures[dim] = fatalReason;
+        failureKinds[dim] = fatalKind;
         results.set(dim, null);
         done++;
         onProgress?.({ done, total: dims.length, current: `${dim} ${dimensionLabel(opts.defs, dim)}` });
@@ -74,11 +80,18 @@ export async function runMateAgentOrchestrated(
       try {
         const r = await runMateAgentDimension(taskId, prisma, dim, opts, opts.defs ? llmItemsOf(opts.defs, dim) : []);
         items = r.items;
-        if (r.parseError) failures[dim] = r.parseError;
-        if (r.nonRetryable && items == null) fatalReason = r.parseError ?? 'CLI 不可用';
+        if (r.parseError) {
+          failures[dim] = r.parseError;
+          failureKinds[dim] = r.errorKind ?? 'internal';
+        }
+        if (r.nonRetryable && items == null) {
+          fatalReason = r.parseError ?? 'CLI 不可用';
+          fatalKind = r.errorKind ?? 'internal';
+        }
       } catch (err) {
         items = null;
         failures[dim] = err instanceof Error ? err.message : '运行失败';
+        failureKinds[dim] = 'internal';
       }
       results.set(dim, items);
       done++;
@@ -93,5 +106,5 @@ export async function runMateAgentOrchestrated(
     summary: '',
     dimensions: dims.map(dim => ({ dimensionId: dim, items: results.get(dim) ?? [] })),
   };
-  return { parsed, totalMs: Date.now() - t0, failures };
+  return { parsed, totalMs: Date.now() - t0, failures, failureKinds };
 }

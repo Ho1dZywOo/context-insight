@@ -18,6 +18,7 @@ export function exportCommand(): Command {
   cmd
     .description('Export session: standalone SQLite database (default, re-importable) or original source files as a zip (--archive)')
     .option('--session <taskId>', 'Session taskId to export')
+    .option('--framework <name>', 'Row framework when the same taskId has several rows (native vs captured); omitted = server default row')
     .option('--archive', 'Export the session\'s original source files (incl. subagents) as a zip instead of the SQLite database')
     .option('--output <path>', 'Output file path (default: ./context_session_<taskId>.db | .zip)')
     .option('--json', 'Output result as JSON')
@@ -33,22 +34,23 @@ export function exportCommand(): Command {
       }
 
       const taskId = opts.session;
+      const framework: string | undefined = opts.framework;
       const archive = Boolean(opts.archive);
       // 缺省输出名与工作台导出菜单同源（export-name 单一源）
-      const nameInput = { solo: true, runId: soloRunIdOf(taskId), taskId };
+      const nameInput = { solo: true, runId: soloRunIdOf(taskId, framework), taskId };
       const outputPath = opts.output ?? path.join(process.cwd(), archive ? archiveExportFileName(nameInput) : dbExportFileName(nameInput));
 
       if (!opts.json) {
-        console.log(formatHeader(`Export Session${archive ? ' (original files)' : ''}: ${taskId}`));
+        console.log(formatHeader(`Export Session${archive ? ' (original files)' : ''}: ${taskId}${framework ? ` [${framework}]` : ''}`));
         console.log(formatDivider());
       }
 
       const result = archive
-        ? await client.exportSessionArchive(taskId, outputPath)
-        : await client.exportSession(taskId, outputPath);
+        ? await client.exportSessionArchive(taskId, outputPath, framework)
+        : await client.exportSession(taskId, outputPath, framework);
 
       if (opts.json) {
-        console.log(JSON.stringify({ taskId, kind: archive ? 'archive' : 'db', filePath: outputPath, size: result.size }, null, 2));
+        console.log(JSON.stringify({ taskId, framework: framework ?? null, kind: archive ? 'archive' : 'db', filePath: outputPath, size: result.size }, null, 2));
         return;
       }
 

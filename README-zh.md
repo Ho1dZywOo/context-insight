@@ -58,7 +58,6 @@ context-insight            # 首次：自动 build + migrate（约 30s-2min）�
 - `ctxi --stop` 停掉本数据目录的全部实例——包括启动器被 `kill -9` 后残留的后台进程。只停能证明属于本数据目录的进程；端口上若是别的进程，报出它的 PID、不代杀
 - CLI 子命令直接透传：`context-insight upload --file … --list` / `sessions`；短别名 `ctxi`
 - 命令行评分（给 opsbot 这类外部程序调用，不需要网页服务在运行）：`ctxi score <运行 id>` 拉起一次完整评审（规则层 + 大模型），标准输出一份评分报告（与页面「导出评分」同一格式），进度写到标准错误；`--format text` 输出给人看的简版结论，`--out <文件>` 另存一份。也可以直接给一个 workflow bundle 目录（`ctxi score <目录>`）：先校验它是不是有效的 bundle，再把会话导入 insight 后评审。评审模型按 `--llm-base-url / --llm-api-key / --llm-model` → 环境变量 `CONTEXT_INSIGHT_LLM_BASE_URL / CONTEXT_INSIGHT_LLM_API_KEY / CONTEXT_INSIGHT_LLM_MODEL` → 数据目录下的 `llm.json` 依次查找，都没有时退出并说明缺什么。评审模型连不上、多数子项没拿到结论时，命令以状态码 1 退出，在标准错误上说明原因，不输出报告；只有少数子项没评出来时照常输出报告，并在标准错误上说明是哪几项、为什么缺什么
-- Python 3 可选（存在则启动 smart-agent 分析后端，缺失静默降级）
 - 审计引擎：`npm install -g context-sift` 安装 `sift` 命令（预编译二进制，无需 Python；首次运行自动装好 sift-guide 技能，供 Claude Code / opencode 使用）；cannbot 用户装 `cannbot-sift`（命令同为 `sift`，二者装其一即可）
 - 别名品牌：`npm install -g cannbot-insight` —— 同一工具以 CANNBot-Insight 品牌名发布（命令 `cannbot-insight` / `cbi`，数据目录 `~/.cannbot-insight/`）；会话数据与 context-insight 完全互通（共享同一格式标识）
 
@@ -90,6 +89,8 @@ context-insight            # 首次：自动 build + migrate（约 30s-2min）�
 - DSH: `~/.dsh/sessions/`（`session.v4.jsonl` / `.jsonl.zstd`；子代理会话自动并入主会话）
 
 Web UI 还支持：从 run 工作台页头把 run 导出为独立、可原样导回的 SQLite 文件（run 全员成员会话装进同一份文件——solo 会话为 `context_session_<taskId>.db`，多成员 run 为 `context_session_run_<name>.db`，与 `ctxi export` 命令产出同一份文件）、把 run 的原始文件按原格式打包为 zip（含子代理文件，与盘上字节一致；本机已无原文件的会话——含 opencode 的共享库——改以 7z 压缩的 SQLite 导出件代替，包内 `export-manifest.json` 逐会话记明；`ctxi export --archive`）、导出 session 为 Markdown，以及从 run 工作台页头导出完全离线可交互的 HTML bundle（内嵌真实 run 工作台——solo 与多成员 run 均可导出）。四种导出收在 run 工作台页头的同一个「导出」菜单里。LLM 接入面板内置常见提供商 Base URL 速查。
+
+同一个会话同时有原生记录和抓取记录时，列表里显示为两行，各自打开各自的记录（链接里带有会话类型）；`ctxi session` / `ctxi export` / `ctxi export-md` 用 `--framework` 指定打开哪一行。
 
 ### 方式二：CLI 导入 + Web 分析
 

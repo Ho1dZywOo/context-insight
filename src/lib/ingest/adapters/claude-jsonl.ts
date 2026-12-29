@@ -769,8 +769,12 @@ export function readSubagentInteractions(dirPath: string, sessionId: string): Ra
 // 解析 + 伴随 meta + listSubagentSessions 发现的子代理文件及其 meta。发现规则
 // 与 readSubagents 同源（同一个 listSubagentSessions），文件保持盘上真实形态。
 export function listSessionFiles(dirPath: string, sessionId: string): SessionFileRef[] | null {
-  const main = resolveCaptureFile(dirPath);
-  // dirPath 是 sessions 根目录（列表导入）时没有「这一个会话的主文件」可指
+  // dirPath 可以是会话主文件（单文件直导），也可以是 sessions 根目录（列表导入
+  // 落库的 sourcePath 是目录）——后者按会话 id 定位主文件，与 readSession 同一个
+  // findSessionFile，目录形态的行才判得出「主文件还在不在」
+  const main = fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory()
+    ? findSessionFile(dirPath, sessionId)
+    : resolveCaptureFile(dirPath);
   if (!main || !fs.statSync(main).isFile()) return [];
   const refs: SessionFileRef[] = [{ role: 'main', filePath: main, relPath: path.basename(main) }];
   pushIfFile(refs, 'meta', metaPathOf(main), '');

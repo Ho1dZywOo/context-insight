@@ -88,7 +88,6 @@ logs
 
 # temp files (compressed trajectories, analysis outputs)
 /tmp/
-smart-agent/tmp/
 
 # vercel
 .vercel

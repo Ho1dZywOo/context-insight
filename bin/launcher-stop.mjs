@@ -10,15 +10,15 @@
 // 停止编排——按「启动器还在不在」自动选路，两条路都通向同一个结果：
 //   控制通道：启动器活着 → 请它自己收尾（它最清楚自己的子进程），等它退出
 //   证据回收：启动器没了（kill -9 / 断电 / 旧版本）→ launcher-instances 按证据
-//             认领残留进程，逐个停掉
-// 之后统一做候选区间 smart-agent 清理与记录整理。绝不盲杀：占端口的若不是自家
-// 实例，报清它是谁（另一个数据目录的 insight 实例 / 无关进程）并给出处置命令。
+//             认领残留的 next-server，逐个停掉
+// 之后统一做记录整理。绝不盲杀：占端口的若不是自家实例，报清它是谁
+// （另一个数据目录的 insight 实例 / 无关进程）并给出处置命令。
 
 import { isTcpFree } from './ports.mjs'
 import { LauncherError, sleep } from './launcher-context.mjs'
 import { queryLauncher, reclaimStaleEndpoint, request } from './launcher-control.mjs'
 import { fetchIdentity, identityOfHome } from './launcher-identity.mjs'
-import { describeEvidence, discoverOwn, inAgentRange, shapeOf } from './launcher-instances.mjs'
+import { describeEvidence, discoverOwn, shapeOf } from './launcher-instances.mjs'
 import { findPortOwnerPid, isAlive } from './launcher-proc.mjs'
 import { removeRecord } from './launcher-records.mjs'
 
@@ -28,8 +28,8 @@ const PORT_RELEASE_WAIT_MS = 10000
 
 /**
  * 停掉一组进程；返回是否真的动了手（全部已退出 → false）。
- * entries 元素 { pid, group }：group=true 优先组杀（detached 的 smart-agent 是
- * 独立进程组组长），回退单杀；TERM → 3s 宽限 → KILL 升级。
+ * entries 元素 { pid, group }：group=true 优先组杀（独立进程组的子进程，
+ * 如构建步骤），回退单杀；TERM → 3s 宽限 → KILL 升级。
  */
 export async function killProcesses(entries, label, io) {
   const alive = entries.filter((e) => Number.isInteger(e.pid) && e.pid > 0 && e.pid !== process.pid && isAlive(e.pid))
@@ -80,12 +80,6 @@ export async function stopOwnInstances(ctx, io) {
     io.log(`回收未正常退出的实例（端口 ${server.port ?? ctx.basePort}，next-server PID ${server.pid}；依据：${describeEvidence(server.evidence)}）`)
     if (await killProcesses([{ pid: server.pid }], 'next-server', io)) stopped++
   }
-  for (const agent of own.agents) {
-    io.log(`回收未正常退出的 smart-agent (PID ${agent.pid}；依据：${describeEvidence(agent.evidence)})`)
-    if (await killProcesses([{ pid: agent.pid, group: true }], 'smart-agent', io)) stopped++
-  }
-  const bases = [ctx.basePort, ...own.records.map((r) => r.port), ...own.nextServers.map((s) => s.port).filter(Number.isInteger)]
-  stopped += await recycleRangeAgents(ctx, bases, io, new Set(own.agents.map((a) => a.pid)))
   await pruneRecords(ctx, own.records)
   if (stopped === 0 && !holder) io.log(`没有运行中的自家实例（数据目录 ${ctx.dataDir}）`)
   return stopped
@@ -115,23 +109,6 @@ export async function prepareStart(ctx, { killExisting, io }) {
   if (!(await isTcpFree(ctx.basePort))) {
     throw new LauncherError(occupantLines(ctx, await diagnosePort(ctx, ctx.basePort), '被占用').join('\n'))
   }
-}
-
-/**
- * 候选区间内自家的 smart-agent 清理（next 启动前的恒 clean 与 --stop 收尾共用）。
- * 只认 discoverOwn 证明了属于本数据目录的（record / adjacent）：非 Linux 没有 /proc
- * 全表扫描，agent 候选由 discoverOwn 里「候选区间端口上的 smart-agent 应答」补上，
- * 击杀仍走 record / adjacent 证明——定位得到 pid 但证明不了的一律不杀。
- */
-export async function recycleRangeAgents(ctx, basePorts, io, skip = new Set()) {
-  let killed = 0
-  const { agents } = await discoverOwn(ctx)
-  for (const agent of agents) {
-    if (skip.has(agent.pid) || !inAgentRange(agent.port, basePorts)) continue
-    io.log(`回收候选区间的 smart-agent (port ${agent.port}, PID ${agent.pid})`)
-    if (await killProcesses([{ pid: agent.pid, group: true }], 'smart-agent', io)) killed++
-  }
-  return killed
 }
 
 /** 占用端口的到底是谁：本数据目录的自家实例 / 另一个 insight 实例 / 无关进程。 */

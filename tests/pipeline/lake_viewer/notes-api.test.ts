@@ -522,3 +522,76 @@ describe('归属 meta 快照优先（D 根治层）', () => {
     }
   });
 });
+
+// 备注与编辑写入前的密钥治理：实验记录常粘贴命令、日志与配置片段，原样推送
+// 会把密钥带进团队共享仓。写入前按与会话正文同一套规则遮蔽，响应带 redacted；
+// 清洗后仍有残留则拒绝写入（422 + governance）
+describe('备注密钥治理（appendNote / editNote）', () => {
+  const NOTE_SECRETS = [
+    'sk-ant-api03-AAAA1111BBBB2222CCCC3333DDDD4444EEEE5',
+    'LTAIABCD1234EFGH5678IJKL',
+    'AAAABBBBCCCCDDDD12345678',
+  ];
+  const SESSION = 'ele-base0009';
+  const notesBlob = () => execSync(`git -C "${BARE}" show "main:elementwise/baseline/${SESSION}/${SESSION}.notes.jsonl"`).toString('utf8');
+
+  it('带密钥的备注：仓内文本已遮蔽，响应 redacted=true', async () => {
+    const POST = await lakePOST();
+    const text = `导出命令 ANTHROPIC_API_KEY=${NOTE_SECRETS[0]} 阿里云 ${NOTE_SECRETS[1]}，请求头 Authorization: Bearer ${NOTE_SECRETS[2]}`;
+    const res = await POST(notesReq(SESSION, { kind: 'note', text }));
+    expect(res.status).toBe(200);
+    const body = await res.json() as { records: ApiRecord[]; redacted: boolean };
+    expect(body.redacted).toBe(true);
+    const stored = body.records.filter(r => r.type === 'note').slice(-1)[0]?.text ?? '';
+    for (const s of NOTE_SECRETS) {
+      expect(stored).not.toContain(s);
+      expect(notesBlob()).not.toContain(s);
+    }
+    // 前后各留 4 位，其余遮蔽
+    expect(stored).toContain('sk-a…EEE5');
+    expect(stored).toContain('Bearer AAAA…5678');
+  });
+
+  it('干净的备注：原文落仓，redacted=false', async () => {
+    const POST = await lakePOST();
+    const res = await POST(notesReq(SESSION, { kind: 'note', text: '干净的备注，不含密钥' }));
+    expect(res.status).toBe(200);
+    expect((await res.json() as { redacted: boolean }).redacted).toBe(false);
+    expect(notesBlob()).toContain('干净的备注，不含密钥');
+  });
+
+  it('编辑成带密钥的文本：同样遮蔽后再落仓，redacted=true', async () => {
+    const POST = await lakePOST();
+    const before = await (await POST(notesReq(SESSION))).json() as { records: ApiRecord[] };
+    const target = before.records.find(r => r.type === 'note' && r.text === '干净的备注，不含密钥');
+    expect(target).toBeTruthy();
+
+    const res = await POST(notesReq(SESSION, {
+      kind: 'edit', ts: target?.ts, text: target?.text, newText: `改成带密钥的 DASHSCOPE_API_KEY=${NOTE_SECRETS[1]}`,
+    }));
+    expect(res.status).toBe(200);
+    const body = await res.json() as { records: ApiRecord[]; redacted: boolean };
+    expect(body.redacted).toBe(true);
+    const edited = body.records.find(r => r.ts === target?.ts);
+    expect(edited?.text).toBe('改成带密钥的 DASHSCOPE_API_KEY=LTAI…IJKL');
+    expect(notesBlob()).not.toContain(NOTE_SECRETS[1]);
+  });
+
+  it('清洗后仍有残留：拒绝写入（422 + governance），仓内记录不变', async () => {
+    const POST = await lakePOST();
+    const before = notesBlob();
+    // 残留形态由治理层判定，这里让治理函数报残留，锁路由的拒绝分支
+    const governance = await import('../../../src/lib/lake/governance');
+    const spy = vi.spyOn(governance, 'governFreeText').mockImplementationOnce(() => {
+      throw new governance.GovernanceError('拒绝写入：清洗后仍检出疑似密钥残留。');
+    });
+    try {
+      const res = await POST(notesReq(SESSION, { kind: 'note', text: '无法完全清洗的文本' }));
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ governance: true });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(notesBlob()).toBe(before);
+  });
+});

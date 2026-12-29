@@ -34,11 +34,12 @@ export const GET = withRouteLog(
       );
     }
     try {
-      // solo:<taskId>（刀H）：单例合成 run 的节点实例（退化图单节点）
+      // solo run：单例合成 run 的节点实例（退化图单节点）。framework 写在 runId
+      // 里（solo:<taskId>:<framework>）；旧写法才看 ?framework=
       if (isSoloRunId(runId)) {
         const taskId = soloTaskIdOf(runId)!;
-        const framework = searchParams.get('framework') ?? undefined;
-        const solo = await resolveSoloRun(prisma, taskId, framework);
+        const framework = searchParams.get('framework');
+        const solo = await resolveSoloRun(prisma, runId, framework);
         if (!solo) {
           return NextResponse.json({ error: `Session not found: ${taskId}`, reason: 'session-not-found' }, { status: 404 });
         }

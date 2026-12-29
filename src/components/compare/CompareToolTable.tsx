@@ -21,6 +21,16 @@ import { Badge } from "@/components/ui/badge"
 interface ToolStat {
   count: number
   successCount: number
+  /** 输出里有报错迹象、没有确认失败的调用次数（不计入失败，也不计入成功） */
+  suspected?: number
+}
+
+/** 成功率单元格：有疑似失败时在悬停里说明，数字本身只写成功的占比 */
+function successCell(s: ToolStat): { text: string; title: string } {
+  if (s.count === 0) return { text: "—", title: "" }
+  const text = `${((s.successCount / s.count) * 100).toFixed(0)}%`
+  const title = s.suspected ? `${s.suspected} 次输出有报错迹象、未确认失败（不计入成功）` : `${s.successCount} / ${s.count}`
+  return { text, title }
 }
 
 interface CompareToolTableProps {
@@ -75,18 +85,16 @@ export function CompareToolTable({ toolStatsA, toolStatsB }: CompareToolTablePro
                 const a = toolStatsA[toolName] ?? { count: 0, successCount: 0 }
                 const b = toolStatsB[toolName] ?? { count: 0, successCount: 0 }
                 const diff = b.count - a.count
+                const aSuccess = successCell(a)
+                const bSuccess = successCell(b)
 
                 return (
                   <TableRow key={toolName}>
                     <TableCell className="text-xs font-medium">{toolName}</TableCell>
                     <TableCell className="text-xs text-center tabular-nums">{a.count}</TableCell>
-                    <TableCell className="text-xs text-center tabular-nums">
-                      {a.count > 0 ? `${((a.successCount / a.count) * 100).toFixed(0)}%` : "—"}
-                    </TableCell>
+                    <TableCell className="text-xs text-center tabular-nums" title={aSuccess.title}>{aSuccess.text}</TableCell>
                     <TableCell className="text-xs text-center tabular-nums">{b.count}</TableCell>
-                    <TableCell className="text-xs text-center tabular-nums">
-                      {b.count > 0 ? `${((b.successCount / b.count) * 100).toFixed(0)}%` : "—"}
-                    </TableCell>
+                    <TableCell className="text-xs text-center tabular-nums" title={bSuccess.title}>{bSuccess.text}</TableCell>
                     <TableCell className="text-xs text-center">
                       <Badge variant={diffVariant(diff)}>{formatDiff(diff)}</Badge>
                     </TableCell>

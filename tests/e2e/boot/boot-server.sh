@@ -11,14 +11,13 @@
 #
 # 刻意不复用 ./start.sh：它是用户日常启动器，会杀掉本仓所有自家 next 实例
 # （cwd 锚定——会把用户正在用的 21025 实例一并 SIGTERM）、写端口登记、装
-# 代理、拉 smart-agent、开浏览器。E2E 要的是一个安静的、环境隔离的、可
+# 代理、开浏览器。E2E 要的是一个安静的、环境隔离的、可
 # 重复的被测服务，这里走 next start 的最小集：
 #
 #   1. prisma/e2e.db 每次重建（migrations 重放）——run-to-run 确定性基线，
 #      与 dev.db（用户生产库）/test.db（vitest 库）物理隔离
 #   2. .next-e2e 构建按 BUILD_ID 新鲜度复用（隔离产物目录，判定与 start.sh
-#      同款，排除 export-view.js——它是每次启动重写的构建产物）：首跑全量
-#      构建，之后源码未变秒过
+#      共用 scripts/build-stale-check.sh）：首跑全量构建，之后构建输入未变秒过
 #   3. public/export-view.js 重建（离线 HTML 导出的运行时依赖）
 #   4. exec next start 绑 127.0.0.1:E2E_PORT（默认 21100，避开 dev 21025）
 #
@@ -53,13 +52,17 @@ rm -f "$DB" "$DB-wal" "$DB-shm" "$DB-journal"
 npx prisma migrate deploy
 
 # --- 2) 构建：BUILD_ID 新鲜度复用（源码/配置比 BUILD_ID 新才重建；判定
-# 只看隔离产物目录 .next-e2e，不碰生产 .next） ---
+# 只看隔离产物目录 .next-e2e，不碰生产 .next）。哪些文件算构建输入与 start.sh
+# 共用 scripts/build-stale-check.sh（prisma/ 下的运行数据库不算）；判定脚本
+# 自身出错按「需要重建」处理 ---
 NEED_BUILD=true
 if [ -f ".next-e2e/BUILD_ID" ]; then
-  STALE="$(find src prisma public package.json next.config.ts tsconfig.json -newer .next-e2e/BUILD_ID ! -path 'public/export-view.js' -print -quit 2>/dev/null || true)"
+  STALE="$(bash "$SCRIPT_DIR/scripts/build-stale-check.sh" .next-e2e/BUILD_ID "$SCRIPT_DIR" 2>/dev/null)" || STALE="<check-failed>"
   if [ -z "$STALE" ]; then
     NEED_BUILD=false
     echo "[e2e-boot] build cached — skip"
+  else
+    echo "[e2e-boot] build stale ($STALE) — rebuilding"
   fi
 fi
 if [ "$NEED_BUILD" = true ]; then

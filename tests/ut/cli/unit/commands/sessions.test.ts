@@ -19,6 +19,8 @@ vi.spyOn(InsightClient.prototype, 'listSessions').mockImplementation(mockListSes
 const mockConsoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
 
 const sampleSession: ApiSessionListItem = {
+  kind: 'session',
+  key: 'session:s1',
   sessionId: 's1',
   taskId: 'task-001',
   query: 'Fix the bug in login',
@@ -115,14 +117,34 @@ describe('sessionsCommand', () => {
     expect(parsed.total).toBe(1);
   });
 
-  it('offset converts to page number correctly', () => {
-    const offset = 40;
-    const limit = 20;
-    const page = Math.floor(offset / limit) + 1;
-    expect(page).toBe(3);
+  it('--offset 原样交给端点（offset 优先于 page，不再换算成页号），汇总行写明偏移', async () => {
+    mockListSessions.mockResolvedValueOnce({ items: [], total: 95, page: 1, pageSize: 20, offset: 7 });
 
-    const offset2 = 0;
-    const page2 = Math.floor(offset2 / limit) + 1;
-    expect(page2).toBe(1);
+    await sessionsCommand().parseAsync(['node', 'sessions', '--offset', '7', '--limit', '20']);
+
+    // 7 不是 20 的整数倍：按页号取会跳到第 1 页，这里必须按条偏移
+    expect(mockListSessions).toHaveBeenCalledWith({ offset: 7, pageSize: 20, user: undefined });
+    expect(mockListSessions.mock.calls[0][0]).not.toHaveProperty('page');
+    const lines = mockConsoleLog.mock.calls.map(c => String(c[0]));
+    expect(lines.some(l => l.includes('Total: 95 sessions │ Page 1 │ Offset 7'))).toBe(true);
+  });
+
+  it('不带 --offset：只传 pageSize（端点按首页取），汇总行不带偏移', async () => {
+    mockListSessions.mockResolvedValueOnce(sampleResponse);
+
+    await sessionsCommand().parseAsync(['node', 'sessions', '--limit', '20']);
+
+    expect(mockListSessions).toHaveBeenCalledWith({ offset: 0, pageSize: 20, user: undefined });
+    const lines = mockConsoleLog.mock.calls.map(c => String(c[0]));
+    expect(lines.some(l => l.includes('Page 1 │ Tokens: 15.0K'))).toBe(true);
+    expect(lines.some(l => l.includes('Offset'))).toBe(false);
+  });
+
+  it('--offset 给了非法值：按 0 处理，不把 NaN 传给端点', async () => {
+    mockListSessions.mockResolvedValueOnce(sampleResponse);
+
+    await sessionsCommand().parseAsync(['node', 'sessions', '--offset', 'abc']);
+
+    expect(mockListSessions).toHaveBeenCalledWith({ offset: 0, pageSize: 20, user: undefined });
   });
 });

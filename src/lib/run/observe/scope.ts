@@ -19,10 +19,11 @@
 import type { PrismaClient } from '@prisma/client';
 import { LruCache } from '@/lib/lru-cache';
 import type { ObserveMemberRef, ObserveScope } from '@/lib/observe/scope';
-import { joinSessionRefs, sessionRefsByTaskIds } from '@/lib/run/session-link';
+import { joinSessionRefs } from '@/lib/run/session-link';
+import { resolveSoloSession } from '@/lib/run/solo';
 import { readRun } from '@/lib/run/run-store';
 import { memberShortNames } from '@/lib/run/member-rows';
-import { isSoloRunId, soloTaskIdOf } from '@/lib/run/identity';
+import { isSoloRunId } from '@/lib/run/identity';
 
 const scopeCache = new LruCache<string, ObserveScope>(16, 60_000);
 
@@ -36,26 +37,27 @@ export function invalidateRunScopeCache(): void {
  *  （reader.sessionMembers，图注解可选）；按 rowId 去重——同一会话被多个
  *  成员位引用（如 execute 兼 verify，罕见）时优先图位结构归因，保证
  *  collectors 的 IN 查询不双计。
- *  solo:<taskId>（刀H）：不读 run-store，直接从 Prisma 合成单成员作用域
- *  （单主 Agent 固定展示为 主Agent）。 */
+ *  solo run（写法见 run/identity）：不读 run-store，经 solo.ts 的
+ *  resolveSoloSession 取会话行合成单成员作用域（单主 Agent 固定展示为 主Agent）。
+ *  runId 里写明 framework 的，缓存键里就带着它，同 taskId 的两行各算各的作用域。 */
 export async function resolveRunScope(runId: string, prisma: PrismaClient): Promise<ObserveScope | null> {
   const cached = scopeCache.get(runId);
   if (cached) return cached;
   if (isSoloRunId(runId)) {
-    const taskId = soloTaskIdOf(runId)!;
-    const lookup = await sessionRefsByTaskIds([taskId], prisma);
-    const ref = lookup.get(taskId);
-    if (!ref) return null;
+    const choice = await resolveSoloSession(runId, prisma);
+    if (!choice) return null;
+    const taskId = choice.ref.taskId;
     const scope: ObserveScope = {
       kind: 'run',
       runId,
       members: [{
-        rowId: ref.rowId,
+        rowId: choice.ref.rowId,
         taskId,
-        framework: ref.framework,
+        framework: choice.ref.framework,
         label: '主Agent',
         structure: null,
       }],
+      sessionSelection: choice.selection,
     };
     scopeCache.set(runId, scope);
     return scope;

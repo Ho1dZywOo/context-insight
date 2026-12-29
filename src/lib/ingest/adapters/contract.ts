@@ -116,6 +116,53 @@ export interface SessionSourceMeta {
   summaryFiles?: number;
 }
 
+/** 导出件里一个会话的 Session 行原样读出（readSessionRow 能力的产出）。
+ *  回收站恢复 0 轮会话时据此把行建回来——轮次为空就没有可重新推导的
+ *  交互，行上的事实只能从快照读。 */
+export interface StoredSessionRow extends SessionSourceMeta {
+  query: string | null;
+  model: string | null;
+  startTime: string;
+  endTime: string | null;
+  totalTokens: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalReasoningTokens: number;
+  totalCacheReadTokens: number;
+  totalCacheWriteTokens: number;
+  totalCost: number;
+  totalLatencyMs: number;
+  totalToolCallCount: number;
+  totalLlmCallCount: number;
+  totalSkillLoadCount: number;
+  totalSubagentCount: number;
+}
+
+/** 一条工具调用在导出件里落库的事实（StoredTurnFacts.toolCalls 的元素） */
+export interface StoredToolCallFacts {
+  toolCallId: string;
+  errorType: string | null;
+  errorMessage: string | null;
+}
+
+/** 导出件里一轮落库的事实（readStoredTurns 能力的产出）。容器导出件是
+ *  insight 自己的库快照：有些列是导入时从原始来源算出来的，重新读回时
+ *  RawInteraction 通道带不回来（输入消息快照、上下文占用、首 token 时延、
+ *  采样参数、内容块 JSON、工具调用的错误结论）。读回方按 turnIndex /
+ *  toolCallId 对位，把这些列原样盖回重新切分的轮上。 */
+export interface StoredTurnFacts {
+  turnIndex: number;
+  contentJson: string | null;
+  inputMessagesJson: string | null;
+  inputMessagesCount: number;
+  inputMessagesTokens: number;
+  contextWindowPct: number | null;
+  ttftMs: number | null;
+  temperature: number | null;
+  maxTokens: number | null;
+  toolCalls: StoredToolCallFacts[];
+}
+
 // 源描述符：身份 + 解析 + 可选能力。新框架接入 = 实现一个本接口 + registry
 // 注册一行，API 路由 / data-service / normalize / refresh 零改动。
 export interface SourceDescriptor {
@@ -160,6 +207,15 @@ export interface SourceDescriptor {
    *  声明覆盖缺省（opencode-db 的 session 表标题/目录/版本）。返回 null =
    *  该会话无声明（落库链走 extractVersion/源级缺省兜底）。 */
   readSessionMeta?(dbPath: string, sessionId: string): SessionSourceMeta | null;
+  /** 整个 Session 行原样读出（见 StoredSessionRow）。目前只有容器导出件
+   *  实现：回收站恢复 0 轮会话时行上没有可从轮次重推的事实。返回 null =
+   *  件里没有这个会话 / 读不出。 */
+  readSessionRow?(dbPath: string, sessionId: string): StoredSessionRow | null;
+  /** 逐轮落库的事实原样读出（见 StoredTurnFacts）。只有「自己就是库快照」
+   *  的容器源实现——原生来源（jsonl / opencode 库）没有这些列，照常由
+   *  切分管线现算。返回 null = 件里没有该会话的轮 / 读不出（旧导出件也
+   *  有 Turn 表，缺列按空值读，不会因 schema 代际差异整体失败）。 */
+  readStoredTurns?(dbPath: string, sessionId: string): StoredTurnFacts[] | null;
   /** 文件级识别（browse-directory 的 importableType 判定）。注册表声明序
    * 即优先级——前缀精确嗅探（rollout-/context_session_）必须排在扩展名
    * 兜底（claude-jsonl）之前。 */

@@ -14,7 +14,9 @@
 // fetch 应答的存活不变量，锁死映射防漂移。
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { gatherRunExportData, assembleEmbeddedHtml, urlKeyOf } from '@/lib/observe/export-html';
+import { PrismaClient } from '@prisma/client';
+import { gatherRunExportData, assembleEmbeddedHtml, urlKeyOf, restorableFilePathsOf } from '@/lib/observe/export-html';
+import { analyzeFileReadsForRows } from '@/lib/observe/collectors/files';
 
 const sessionRef = {
   taskId: 'exp-t1', framework: 'claude-code', rowId: 'row-1', turns: 3, totalTokens: 120,
@@ -65,7 +67,7 @@ describe('run 工作台离线导出：gather（工作台同一 URL 构造器取�
     vi.stubGlobal('fetch', (u: string) => {
       calls.push(u);
       if (u === '/api/observe/run/run%3Aexp') return Promise.resolve(json({ run: { runId: 'run:exp', kind: 'run' }, viewModel }));
-      if (u.includes('/file-reads')) return Promise.resolve(json({ files: [{ filePath: '/a/b.ts' }, { filePath: '/a/b.ts' }], summary: {} }));
+      if (u.includes('/file-reads')) return Promise.resolve(json({ files: [{ path: '/a/b.ts' }, { path: '/a/b.ts' }], summary: {} }));
       if (u.includes('/member-detail')) {
         return Promise.resolve(json({
           sessionId: 'row-1',
@@ -147,6 +149,59 @@ describe('run 工作台离线导出：gather（工作台同一 URL 构造器取�
     expect(payload.memberTurns[0].items).toEqual([]);
     // 失败端点不入档案（离线侧该能力缺位而非坏数据）
     expect(Object.keys(payload.archive)).not.toContain(urlKeyOf('/api/observe/run/run%3Aexp/scorecard?taskId=exp-t1&framework=claude-code&member=exp-t1'));
+  });
+
+  // 真实采集器驱动：file-reads 的清单来自 analyzeFileReadsForRows（测试库里的
+  // Read / shell 读取行），不再手写响应——清单字段名以采集器为准，导出按它归档
+  it('Files 页签逐文件还原：file-reads 清单来自真实采集器，每个文件都归档 file-restore', async () => {
+    const prisma = new PrismaClient();
+    const SID = 'exp-files-it';
+    await prisma.session.deleteMany({ where: { taskId: SID } });
+    const session = await prisma.session.create({ data: { taskId: SID, framework: 'claude-code' } });
+    const turn = await prisma.turn.create({ data: { sessionId: session.id, turnIndex: 0, role: 'assistant' } });
+    const read = (toolCallId: string, filePath: string) => ({
+      turnId: turn.id, toolCallId, toolName: 'read', state: 'ok',
+      argsJson: JSON.stringify({ filePath }), resultJson: 'line 1\nline 2',
+    });
+    await prisma.toolCall.createMany({
+      data: [
+        read('tc-1', '/src/a.ts'),
+        read('tc-2', '/src/a.ts'),
+        read('tc-3', '/src/deep/b.py'),
+        { turnId: turn.id, toolCallId: 'tc-4', toolName: 'bash', state: 'ok', argsJson: JSON.stringify({ command: 'cat /src/c.md' }), resultJson: 'c\n' },
+      ],
+    });
+    try {
+      const fileReads = await analyzeFileReadsForRows(prisma, [session.id]);
+      expect(fileReads.files.length).toBeGreaterThanOrEqual(3);
+      const paths = restorableFilePathsOf(fileReads);
+      expect(paths).toEqual([...new Set(fileReads.files.map(f => f.path))]);
+
+      vi.stubGlobal('fetch', (u: string) => {
+        calls.push(u);
+        if (u === '/api/observe/run/run%3Aexp') return Promise.resolve(json({ run: { runId: 'run:exp', kind: 'run' }, viewModel }));
+        if (u === '/api/observe/run/run%3Aexp/file-reads') return Promise.resolve(json(fileReads));
+        if (u.includes('/file-restore')) {
+          const filePath = decodeURIComponent(u.split('filePath=')[1]);
+          return Promise.resolve(json({ path: filePath, lines: [{ n: 1, content: 'line 1', source: 'read' }], maxLine: 1, opsUsed: 1 }));
+        }
+        return Promise.resolve(json({ ok: true }));
+      });
+
+      const payload = await gatherRunExportData('run:exp');
+
+      // 每个文件一条 file-restore 请求，键与 Files 页签发出的地址逐字一致
+      const restoreCalls = calls.filter(u => u.includes('/file-restore'));
+      expect(restoreCalls).toHaveLength(paths.length);
+      for (const p of paths) {
+        const key = urlKeyOf(`/api/observe/run/run%3Aexp/file-restore?filePath=${encodeURIComponent(p)}`);
+        expect(restoreCalls).toContain(`/api/observe/run/run%3Aexp/file-restore?filePath=${encodeURIComponent(p)}`);
+        expect(payload.archive[key]).toMatchObject({ path: p });
+      }
+    } finally {
+      await prisma.session.deleteMany({ where: { taskId: SID } });
+      await prisma.$disconnect();
+    }
   });
 });
 

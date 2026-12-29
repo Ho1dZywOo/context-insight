@@ -200,13 +200,75 @@ describe('uploadCommand (commander.parseAsync 驱动 action 流程)', () => {
     mockUploadSession.mockResolvedValueOnce(sampleUploadResult);
     const cmd = uploadCommand();
     await cmd.parseAsync(
-      ['--session', 'ses_abc123', '--description', 'desc', '--json'],
+      ['--session', 'ses_abc123', '--description', '提交人: gxh\n内容描述: desc', '--json'],
       { from: 'user' },
     );
-    expect(mockUploadSession).toHaveBeenCalledWith('ses_abc123', 'desc', undefined, undefined, undefined, undefined);
+    expect(mockUploadSession).toHaveBeenCalledWith('ses_abc123', '提交人: gxh\n内容描述: desc', undefined, undefined, undefined, undefined);
     const jsonCall = mockConsoleLog.mock.calls.find(c => typeof c[0] === 'string' && c[0].trimStart().startsWith('{'));
     expect(jsonCall).toBeDefined();
     expect(JSON.parse(jsonCall![0] as string)).toEqual(sampleUploadResult);
+  });
+
+  // --json 非交互：提交信息缺失时必须在探测/拉起后端之前失败——后端不该被
+  // 白白拉起，请求也不该走到服务端才被网关拒绝
+  it('--session <id> --json（无 --description）：不探测后端直接 process.exit(1) + 写法指引', async () => {
+    const cmd = uploadCommand();
+    await cmd.parseAsync(['--session', 'ses_abc123', '--json'], { from: 'user' });
+    expect(mockProcessExit).toHaveBeenCalledWith(1);
+    expect(mockListSessions).not.toHaveBeenCalled();
+    expect(mockUploadSession).not.toHaveBeenCalled();
+    expect(mockConsoleLog).not.toHaveBeenCalled();
+    const err = mockConsoleError.mock.calls.map(c => String(c[0])).join('\n');
+    expect(err).toContain('--description');
+    expect(err).toContain('提交人: 张三');
+  });
+
+  it('--file <path> --json（无 --description）：同样前置失败，不发列表/导入请求', async () => {
+    const cmd = uploadCommand();
+    await cmd.parseAsync(['--file', '/path/to/sessions.db', '--json'], { from: 'user' });
+    expect(mockProcessExit).toHaveBeenCalledWith(1);
+    expect(mockListSessions).not.toHaveBeenCalled();
+    expect(mockListImportableSessions).not.toHaveBeenCalled();
+    expect(mockConsoleError).toHaveBeenCalledWith(expect.stringContaining('--description'));
+  });
+
+  it('--session <id> --json --description 缺「提交人:」：提示补提交人，不探测后端', async () => {
+    const cmd = uploadCommand();
+    await cmd.parseAsync(
+      ['--session', 'ses_abc123', '--description', '内容描述: 没有.submit人', '--json'],
+      { from: 'user' },
+    );
+    expect(mockProcessExit).toHaveBeenCalledWith(1);
+    expect(mockListSessions).not.toHaveBeenCalled();
+    expect(mockConsoleError).toHaveBeenCalledWith(expect.stringContaining('提交人'));
+  });
+
+  it('--session <id> --json --description「提交人:」后为空：同样前置失败', async () => {
+    const cmd = uploadCommand();
+    await cmd.parseAsync(
+      ['--session', 'ses_abc123', '--description', '提交人:   \n内容描述: x', '--json'],
+      { from: 'user' },
+    );
+    expect(mockProcessExit).toHaveBeenCalledWith(1);
+    expect(mockListSessions).not.toHaveBeenCalled();
+  });
+
+  it('--file <path> --list --json：只列会话，不要求 --description', async () => {
+    mockListImportableSessions.mockResolvedValueOnce(sampleImportable);
+    const cmd = uploadCommand();
+    await cmd.parseAsync(['--file', '/path/to/sessions.db', '--source', 'opencode-db', '--list', '--json'], { from: 'user' });
+    expect(mockProcessExit).not.toHaveBeenCalled();
+    expect(mockListImportableSessions).toHaveBeenCalledWith('opencode-db', '/path/to/sessions.db');
+  });
+
+  it('交互模式（非 --json，无 --description）：不前置拦截，照常进入提示流程', async () => {
+    mockGetSession.mockResolvedValueOnce(sampleSessionDetail);
+    mockUploadSession.mockResolvedValueOnce(sampleUploadResult);
+    mockCreateInterface.mockReturnValue(queueRl(['default', 'default', 'default', 'default', 'default', '1', 'n']));
+    const cmd = uploadCommand();
+    await cmd.parseAsync(['--session', 'ses_abc123'], { from: 'user' });
+    expect(mockProcessExit).not.toHaveBeenCalled();
+    expect(mockUploadSession).toHaveBeenCalled();
   });
 
   it('--file <path> --source opencode-db --session-id <id> --yes --description：listImportable → import → upload 顺序', async () => {

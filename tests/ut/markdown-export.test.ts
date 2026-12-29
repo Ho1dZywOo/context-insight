@@ -87,3 +87,41 @@ describe('markdown-export（fixture 驱动，不依赖本机数据）', () => {
     expect(second).toBe(first);
   });
 });
+
+describe('markdown-export 工具调用成败（与界面同一判定口径）', () => {
+  const SID2 = 'markdown-export-outcome-it';
+
+  afterAll(async () => {
+    await prisma.session.deleteMany({ where: { taskId: SID2 } }).catch(() => {});
+  });
+
+  it('确定的失败写 Error（state 正常但从输出判出的失败也算）；疑似失败只写提示；成功不写', async () => {
+    await prisma.session.deleteMany({ where: { taskId: SID2 } });
+    const session = await prisma.session.create({ data: { taskId: SID2, framework: 'claude-code' } });
+    const turn = await prisma.turn.create({ data: { sessionId: session.id, turnIndex: 0, role: 'assistant' } });
+    const call = (toolCallId: string, extra: Record<string, unknown>) => ({
+      turnId: turn.id, toolCallId, toolName: 'bash', state: 'ok',
+      argsJson: JSON.stringify({ command: 'echo ok' }), resultJson: 'ok\n', ...extra,
+    });
+    await prisma.toolCall.createMany({
+      data: [
+        // 1. 成功
+        call('tc-ok', {}),
+        // 2. 来源记录的失败（state = error，类别来自来源）
+        call('tc-src-err', { state: 'error', errorType: 'not_found', errorMessage: 'file missing', resultJson: 'No such file' }),
+        // 3. 来源状态正常、从输出内容判出的失败（行上只记类别）
+        call('tc-content-err', { errorType: 'exec_failed', argsJson: JSON.stringify({ command: 'cat missing.txt' }), resultJson: 'cat: missing.txt: No such file or directory' }),
+        // 4. 疑似失败（不当作失败）
+        call('tc-suspected', { errorType: 'suspected', resultJson: 'some error-like text in output' }),
+      ],
+    });
+    const md = await exportSessionToMarkdown(SID2, prisma);
+
+    expect(md).toContain('*Error: not_found - file missing*');
+    expect(md).toContain('*Error: exec_failed');
+    expect(md).toContain('*Warning: 输出里有报错迹象，未能确认这次调用失败*');
+    // 恰好两条 Error（1 条疑似不计），成功的那条没有任何结论行
+    expect(md.match(/\*Error: /g)).toHaveLength(2);
+    expect(md.match(/\*Warning: /g)).toHaveLength(1);
+  });
+});

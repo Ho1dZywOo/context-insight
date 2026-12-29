@@ -35,7 +35,7 @@ const SOURCE_EXT = 'cpp|cc|cxx|c|h|hpp|hh|py|sh|bash|ya?ml|cmake|java|go|rs|ts|t
 const SOURCE_PATH_RE = new RegExp('(^|[/\\s\'"=])((?:[A-Za-z]:)?[^\\s\'"=]*\\.(?:' + SOURCE_EXT + '))(?=$|[/\\s\'"`;|&)])', 'gi');
 
 /** 路径在不在给定目录里 */
-function insideAny(path: string, dirs: readonly string[]): boolean {
+export function insideAny(path: string, dirs: readonly string[]): boolean {
   if (!path.startsWith('/') && !/^[A-Za-z]:[/\\]/.test(path)) return true;
   return dirs.some(d => {
     const root = d.replace(/[/\\]+$/, '');

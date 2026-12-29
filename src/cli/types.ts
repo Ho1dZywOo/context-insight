@@ -6,18 +6,21 @@
 // INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
+/** 资产列表端点（kind=session）的会话行：与 SessionAssetItem 的会话字段逐字段一致 */
 export interface ApiSessionListItem {
+  kind: 'session';
+  key: string;
   sessionId: string;
   taskId: string;
   query: string | null;
-  startTime: string | null;
+  startTime: string;
   endTime: string | null;
-  totalTokens: number | null;
-  totalCost: number | null;
-  totalLatencyMs: number | null;
-  totalToolCallCount: number | null;
-  totalSkillLoadCount: number | null;
-  totalSubagentCount: number | null;
+  totalTokens: number;
+  totalCost: number;
+  totalLatencyMs: number;
+  totalToolCallCount: number;
+  totalSkillLoadCount: number;
+  totalSubagentCount: number;
   model: string | null;
   user: string | null;
   framework: string | null;
@@ -27,6 +30,9 @@ export interface ApiSessionListResponse {
   items: ApiSessionListItem[];
   total: number;
   page: number;
+  pageSize?: number;
+  /** 按 offset 请求时回显（条） */
+  offset?: number;
 }
 
 export interface ApiAgentItem {
@@ -410,6 +416,8 @@ export interface ApiUploadResponse {
   sid: string;
   folder: string;
   unchanged: boolean;
+  // 提交说明里检出密钥并已遮蔽（落盘的文本与输入的不同）
+  redacted?: boolean;
   // 同步上传原生会话结果（--with-native 时返回；捕获行已上传，原生结果独立）
   native?: {
     status: 'uploaded' | 'not-found' | 'failed';
@@ -426,7 +434,16 @@ export interface ApiAIProviderConfig {
 }
 
 export interface ApiAnalyzeWorkflowResponse {
-  result: WorkflowTree;
+  result: WorkflowTree & {
+    // 这次分析覆盖了会话的多少：输入有长度上限，超出的轮次模型看不到
+    coverage?: {
+      totalTurns: number;
+      candidateTurns: number;
+      analyzedTurns: number;
+      lastTurnIndex: number | null;
+      truncated: boolean;
+    };
+  };
 }
 
 export interface ApiTestProviderResponse {
@@ -500,5 +517,9 @@ export interface ApiRunDetailResponse {
       warnings: string[];
     } | null;
   };
+  /** solo run（会话视图）才有：这一行是不是按 taskId + framework 精确命中的。
+   *  pinned=false 表示请求只给了 taskId、同 taskId 有多行，服务端按默认规则选了
+   *  一行，candidates 是全部可选的 framework */
+  sessionSelection?: { pinned: boolean; candidates: string[] };
   viewModel: unknown;
 }

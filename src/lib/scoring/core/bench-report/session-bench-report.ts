@@ -15,6 +15,7 @@ import { promises as fs } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { insightDataHome } from '../../../ingest/import-paths';
+import { scoringSubjectReadIds } from '../subject-id';
 
 const BENCH_REPORT_SCHEMA = 'workflow-session-bench-report';
 const LEGACY_BENCH_REPORT_SCHEMA = 'workflow-session-op-bench';
@@ -56,17 +57,19 @@ export async function loadSessionBenchReport(sessionId: string): Promise<Session
   // 读序：新目录（严格新 schema）→ 旧目录（新旧 schema 都认）。命中旧 schema
   // 归一成新形态返回——消费方只见单一 schema，写侧永远落新目录。
   // 文件名主体 = 对象 id，run 的 id 带冒号时换成下划线（与评分卡存储同一规则）
-  const fileId = sessionId.replace(/:/g, '_');
-  for (const [dir, schemas] of [
-    [benchReportDir(), [BENCH_REPORT_SCHEMA]],
-    [legacyBenchReportDir(), [BENCH_REPORT_SCHEMA, LEGACY_BENCH_REPORT_SCHEMA]],
-  ] as const) {
-    try {
-      const raw = JSON.parse(await fs.readFile(path.join(dir, `${fileId}.json`), 'utf-8')) as unknown;
-      if (isValidBenchReportShape(raw, schemas)) {
-        return { ...raw, schema: BENCH_REPORT_SCHEMA };
-      }
-    } catch { /* 无/坏文件 → 下一候选 */ }
+  // 评分对象换了 id（solo run 带上会话类型）时，旧 id 下填过的成绩照样读取
+  for (const fileId of scoringSubjectReadIds(sessionId).map(id => id.replace(/:/g, '_'))) {
+    for (const [dir, schemas] of [
+      [benchReportDir(), [BENCH_REPORT_SCHEMA]],
+      [legacyBenchReportDir(), [BENCH_REPORT_SCHEMA, LEGACY_BENCH_REPORT_SCHEMA]],
+    ] as const) {
+      try {
+        const raw = JSON.parse(await fs.readFile(path.join(dir, `${fileId}.json`), 'utf-8')) as unknown;
+        if (isValidBenchReportShape(raw, schemas)) {
+          return { ...raw, schema: BENCH_REPORT_SCHEMA, sessionId };
+        }
+      } catch { /* 无/坏文件 → 下一候选 */ }
+    }
   }
   return null;
 }

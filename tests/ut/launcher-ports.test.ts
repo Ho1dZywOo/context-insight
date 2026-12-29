@@ -7,17 +7,16 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 
 /**
- * 启动器端口编排 IT（bin/ports.mjs，真实 socket）。
+ * 启动器端口工具 IT（bin/ports.mjs，真实 socket）。
  *
- * 客户 bug：npm 安装后启动报 EADDRINUSE 21026——BASE(21025) 被占时 next 滚到
- * BASE+1，smart-agent 钉死 BASE+1 且先于 next spawn，python 抢先绑定 → next
- * start 绑定同端口崩溃。端口分配必须互相避让（现 next 固定 BASE_PORT 不漂移，
- * 避让保留为结构保险）。
+ * 客户 bug：npm 安装后启动报 EADDRINUSE 21026——早期 BASE 被占时 next 会滚到
+ * 相邻端口，与固定钉在 BASE+1 的进程撞车。现在 next 固定 BASE_PORT 不漂移，
+ * 端口被占由启动器报占用者并退出；这里的三个工具是判空闲、判就绪、定位属主的依据。
  */
 import { describe, it, expect } from "vitest"
 import net from "node:net"
 import http from "node:http"
-import { isTcpFree, isHttpHealthy, isSmartAgent, findPortOwnerPid } from "../../bin/ports.mjs"
+import { isTcpFree, isHttpHealthy, findPortOwnerPid } from "../../bin/ports.mjs"
 
 function ephemeralPort(): Promise<number> {
   return new Promise((resolve) => {
@@ -65,45 +64,6 @@ describe("启动器端口编排（bin/ports.mjs）", () => {
     expect(await isHttpHealthy(port, "/nope")).toBe(false)
     await new Promise<void>((resolve) => server.close(() => resolve()))
     expect(await isHttpHealthy(port)).toBe(false)
-  })
-
-  it("isSmartAgent 正身判定：通用 /health（2xx 但无服务标识）不认，带 context-smart-agent 标识才认", async () => {
-    const dead = await ephemeralPort()
-    expect(await isSmartAgent(dead)).toBe(false)
-
-    // 通用 /health 服务三种形态：纯文本 "ok"、JSON 无 service 字段、非 2xx
-    const plain = http.createServer((req, res) => {
-      if (req.url === "/health") res.writeHead(200).end("ok")
-      else res.writeHead(404).end()
-    })
-    const actuator = http.createServer((req, res) => {
-      if (req.url === "/health") res.writeHead(200).end('{"status":"ok"}')
-      else res.writeHead(404).end()
-    })
-    const notFound = http.createServer((req, res) => res.writeHead(404).end())
-    const agent = http.createServer((req, res) => {
-      if (req.url === "/health") {
-        res.writeHead(200).end('{"status":"ok","service":"context-smart-agent"}')
-      } else {
-        res.writeHead(404).end()
-      }
-    })
-    await Promise.all([
-      new Promise<void>((r) => plain.listen(0, "127.0.0.1", r)),
-      new Promise<void>((r) => actuator.listen(0, "127.0.0.1", r)),
-      new Promise<void>((r) => notFound.listen(0, "127.0.0.1", r)),
-      new Promise<void>((r) => agent.listen(0, "127.0.0.1", r)),
-    ])
-    try {
-      expect(await isSmartAgent((plain.address() as net.AddressInfo).port)).toBe(false)
-      expect(await isSmartAgent((actuator.address() as net.AddressInfo).port)).toBe(false)
-      expect(await isSmartAgent((notFound.address() as net.AddressInfo).port)).toBe(false)
-      expect(await isSmartAgent((agent.address() as net.AddressInfo).port)).toBe(true)
-    } finally {
-      await Promise.all([plain, actuator, notFound, agent].map(
-        (s) => new Promise<void>((r) => s.close(() => r())),
-      ))
-    }
   })
 
   it("findPortOwnerPid：定位端口监听属主 PID，释放后无属主（--stop 击杀锚定）", async () => {
